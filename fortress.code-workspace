@@ -1,0 +1,115 @@
+{
+	"extensions": {
+		"recommendations": [
+			"anthropic.claude-code",
+			"daylerees.rainglow",
+			"dpkshrma.insert-iso-timestamp",
+			"flesler.url-encode",
+			"ftonato.password-generator",
+			"mhutchie.git-graph",
+			"ms-python.debugpy",
+			"ms-python.python",
+			"ms-python.vscode-python-envs",
+			"ms-toolsai.datawrangler",
+			"ms-toolsai.jupyter-keymap",
+			"ms-toolsai.jupyter-renderers",
+			"ms-toolsai.jupyter",
+			"ms-toolsai.vscode-jupyter-cell-tags",
+			"ms-toolsai.vscode-jupyter-slideshow",
+			"redhat.vscode-yaml",
+			"tyriar.luna-paint",
+		]
+	},
+	"folders": [
+		{
+			"name": "@iamsupercb/fortress",
+			"path": "."
+		},
+		{
+			"name": "fortress/claude",
+			"path": ".claude"
+		},
+		// {
+		// 	"name": "fortress/chromium",
+		// 	"path": "chromium"
+		// },
+		{
+			"name": "fortress/docs",
+			"path": "docs"
+		},
+		// {
+		// 	"name": "fortress/docker",
+		// 	"path": "docker"
+		// },
+		{
+			"name": "fortress/dotfiles",
+			"path": ".dotfiles"
+		},
+		// {
+		// 	"name": "fortress/python",
+		// 	"path": "python"
+		// },
+		// {
+		// 	"name": "fortress/react",
+		// 	"path": "react"
+		// },
+		// {
+		// 	"name": "fortress/workbench",
+		// 	"path": "workbench"
+		// },
+	],
+	"settings": {
+		"claudeCode.useCtrlEnterToSend": true,
+		"dataWrangler.experiments.copilot.enabled": false,
+		"dataWrangler.outputRenderer.enabled": false,
+		"dataWrangler.outputRenderer.enabledTypes": {
+			"pandas.core.frame.DataFrame": false,
+			"pandas.core.series.Series": false,
+			"pandas.DataFrame": false,
+			"pandas.Series": false
+		},
+		"dataWrangler.panels.displayOnTabFocus": false,
+		"editor.formatOnPaste": true,
+		"editor.formatOnSave": true,
+		"editor.insertSpaces": true,
+		"editor.tabSize": 2,
+		"files.exclude": {
+			".claude/": true,
+			".dotfiles/": true,
+			// "chromium/": true,
+			"docker/": true,
+			"docs/": true,
+			// "python/": true,
+			// "react/": true,
+			// "workbench/": true
+		},
+		"python-envs.pythonProjects": [
+			{
+				"envManager": "ms-python.python:venv",
+				"packageManager": "ms-python.python:uv",
+				"path": "."
+			}
+		],
+		"redhat.telemetry.enabled": false,
+		"remote.autoForwardPorts": false,
+		"window.autoDetectColorScheme": true,
+		"workbench.activityBar.location": "top",
+		"workbench.browser.openLocalhostLinks": true,
+		"workbench.colorCustomizations": {
+			"statusBar.background": "#ee9d46",
+			"statusBar.foreground": "#000000"
+		},
+		"workbench.editorAssociations": {
+			"*.copilotmd": "vscode.markdown.preview.editor",
+			"*.ipynb": "jupyter-notebook",
+			"*.json": "default",
+			"*.md": "vscode.markdown.preview.editor",
+			"file:/**/*.csv": "jupyter-data-wrangler"
+		},
+		"workbench.preferredDarkColorTheme": "Carbonight (rainglow)",
+		"workbench.preferredHighContrastColorTheme": "Carbonight Contrast (rainglow)",
+		"workbench.preferredHighContrastLightColorTheme": "Carbonight Light (rainglow)",
+		"workbench.preferredLightColorTheme": "Carbonight Light (rainglow)",
+		"workbench.sideBar.location": "right"
+	}
+}
