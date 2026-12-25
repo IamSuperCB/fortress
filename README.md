@@ -12,7 +12,7 @@ On Ubuntu or Debian:
 .dotfiles/install-ubuntu.sh --check    # change nothing; exit 1 and name what is missing
 ```
 
-Then open `iamsupercb.code-workspace` in VS Code.
+Then open `fortress.code-workspace` in VS Code.
 
 ## Workspaces
 
@@ -20,9 +20,18 @@ Then open `iamsupercb.code-workspace` in VS Code.
 | --- | --- |
 | [`.claude/`](.claude/) | Claude Code instructions and skills |
 | [`.dotfiles/`](.dotfiles/) | Installer for the development tools |
+| [`chromium/`](chromium/) | Browser extension (Manifest V3), a skeleton for now |
+| [`docker/`](docker/) | Nothing yet |
 | [`docs/`](docs/) | Documentation |
+| [`python/`](python/) | The `iamsupercb` library and the `solitude` and `multitude` apps, skeletons for now |
+| [`react/`](react/) | Web UI (Vite, React, TypeScript), a skeleton for now |
+| [`workbench/`](workbench/) | VS Code extension, a skeleton for now |
 
 
 ## License
 
-MIT, see [`LICENSE`](LICENSE).
+Copyright (C) 2026 I am Super CB
+
+This program is free software: you can redistribute it and/or modify it under the terms of version 3 of the GNU
+General Public License as published by the Free Software Foundation (`GPL-3.0-only`). It is distributed without any
+warranty. The full text is in [`LICENSE`](LICENSE).

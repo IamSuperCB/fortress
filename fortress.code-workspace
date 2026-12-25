@@ -29,34 +29,34 @@
 			"name": "fortress/claude",
 			"path": ".claude"
 		},
-		// {
-		// 	"name": "fortress/chromium",
-		// 	"path": "chromium"
-		// },
+		{
+			"name": "fortress/chromium",
+			"path": "chromium"
+		},
 		{
 			"name": "fortress/docs",
 			"path": "docs"
 		},
-		// {
-		// 	"name": "fortress/docker",
-		// 	"path": "docker"
-		// },
+		{
+			"name": "fortress/docker",
+			"path": "docker"
+		},
 		{
 			"name": "fortress/dotfiles",
 			"path": ".dotfiles"
 		},
-		// {
-		// 	"name": "fortress/python",
-		// 	"path": "python"
-		// },
-		// {
-		// 	"name": "fortress/react",
-		// 	"path": "react"
-		// },
-		// {
-		// 	"name": "fortress/workbench",
-		// 	"path": "workbench"
-		// },
+		{
+			"name": "fortress/python",
+			"path": "python"
+		},
+		{
+			"name": "fortress/react",
+			"path": "react"
+		},
+		{
+			"name": "fortress/workbench",
+			"path": "workbench"
+		},
 	],
 	"settings": {
 		"claudeCode.useCtrlEnterToSend": true,
@@ -76,12 +76,12 @@
 		"files.exclude": {
 			".claude/": true,
 			".dotfiles/": true,
-			// "chromium/": true,
+			"chromium/": true,
 			"docker/": true,
 			"docs/": true,
-			// "python/": true,
-			// "react/": true,
-			// "workbench/": true
+			"python/": true,
+			"react/": true,
+			"workbench/": true
 		},
 		"python-envs.pythonProjects": [
 			{

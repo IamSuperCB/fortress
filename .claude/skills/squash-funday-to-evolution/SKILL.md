@@ -89,7 +89,8 @@ from the repository root.
 
      ```bash
      OLD=$(cd python && uv version --short)
-     BASE_MAJOR=$(git show "$BASE:python/pyproject.toml" | sed -n 's/^version = "\([0-9]*\)\..*"$/\1/p')
+     BASE_MAJOR=$(git show "$BASE:python/pyproject.toml" 2>/dev/null | sed -n 's/^version = "\([0-9]*\)\..*"$/\1/p')
+     BASE_MAJOR=${BASE_MAJOR:-0}   # a base with no project yet (the very first release) counts as major 0
      if [ "${OLD%%.*}" -gt "$BASE_MAJOR" ]; then LEVEL="${OLD%%.*}.0.0"; else LEVEL=minor; fi
      NEW=$(.claude/scripts/bump-version.sh "$LEVEL" --dry-run)
      ```

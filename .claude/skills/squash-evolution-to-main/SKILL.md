@@ -146,27 +146,31 @@ Every guard stops with a one-line reason and changes nothing (until step 1).
    restore --staged --worktree --` and stop; `funday` stays equal to `main` and nothing is
    lost. The next `/commit-funday-session` bumps the patch (`1.0.1`) as usual.
 7. **Prepare the virgin-projects question (read-only).** A virgin project is the bootstrap
-   skeleton of the repository: the project as it was in the root commit.
+   skeleton of the repository: the project as it is in the commit tagged `skeleton`.
 
    ```bash
-   ROOT_COMMIT=$(git rev-list --max-parents=0 funday | tail -1)
-   for p in python react chromium workbench; do
-     echo "$p: skeleton $(git ls-tree -r --name-only "$ROOT_COMMIT" -- "$p" | wc -l) files, now $(git ls-files "$p" | wc -l)"
-   done
+   SKELETON=$(git rev-parse -q --verify 'refs/tags/skeleton^{commit}') || echo "no skeleton tag"
+   if [ -n "$SKELETON" ]; then
+     for p in python react chromium workbench; do
+       echo "$p: skeleton $(git ls-tree -r --name-only "$SKELETON" -- "$p" | wc -l) files, now $(git ls-files "$p" | wc -l)"
+     done
+   fi
    ```
 
-   If no project has fewer files in the root commit than now, the root commit is not a skeleton
-   (for example after `hard-reset-git-repo`): say so and offer only answer 3 below.
+   There is no usable skeleton, so say why and offer only answer 3 below, when any of these holds:
+   there is no `skeleton` tag (for example after `hard-reset-git-repo`); any project has **0 files**
+   in it (restoring would fail after the project had been removed); or no project has fewer files in
+   it than now.
 
    Then look up recommended **stable** versions (never pre-releases) for the direct dependencies
-   of the skeleton manifests, which you read from the root commit with
-   `git show "$ROOT_COMMIT:<project>/package.json"` and `git show "$ROOT_COMMIT:python/pyproject.toml"`:
+   of the skeleton manifests, which you read from the tagged commit with
+   `git show "$SKELETON:<project>/package.json"` and `git show "$SKELETON:python/pyproject.toml"`:
    - npm projects: `npm view <package> dist-tags.latest` for each name in `dependencies` and
      `devDependencies` (skip a result containing `-`). `@types/node` is the exception: it must
      match the Node.js you run (`node --version`), so recommend the newest release within the
      skeleton's own major (`npm view @types/node@<major> version`) and show the latest major
      only as information.
-   - Python: extract `python/` from the root commit into a scratch directory with `git archive`
+   - Python: extract `python/` from the tagged commit into a scratch directory with `git archive`
      and run `uv tree --outdated --depth 1` there, which reads the lock and asks the index for the
      latest release of each direct dependency (`(latest: ...)` appears only when the locked one is
      older; otherwise the locked version is the latest); nothing is installed and no `.venv` is
@@ -194,7 +198,7 @@ Every guard stops with a one-line reason and changes nothing (until step 1).
 
    ```bash
    git rm -r -q -- python react chromium workbench          # tracked files only; ignored folders such as .venv and node_modules stay
-   git restore --source="$ROOT_COMMIT" --staged --worktree -- python react chromium workbench
+   git restore --source="$SKELETON" --staged --worktree -- python react chromium workbench
    ```
 
    - **Answer 1 only:** in each skeleton manifest replace the dependency ranges with the
@@ -213,7 +217,7 @@ Every guard stops with a one-line reason and changes nothing (until step 1).
      docker` must both print nothing. If they print anything, run `git restore --staged
      --worktree -- python react chromium workbench`, report and stop.
    - Commit with `$REPO Session - virgin projects (v$NEXT)`. Body: the four projects restored
-     from root commit `<short hash>` with the file counts (skeleton against before), the version
+     from the `skeleton` tag (`<short hash>`) with the file counts (skeleton against before), the version
      table (old range, new range, `major jump` flags; or "the skeleton's own versions"), that
      `.claude/`, `docs/`, `.dotfiles/` and `docker/` are exactly as committed at `v$NEW`, that the
      previous generation stays reachable by tag `v$NEW`, `main`, the minor-release tags and the
