@@ -24,8 +24,13 @@ Made on 2026-12-25.
 | --- | --- | --- |
 | 1 | Each project holds a copy of `LICENSE`, and a test checks the copies match | A build made from a subfolder would otherwise ship without it |
 | 1 | Each skeleton has one smoke test | `pytest` fails when there are no tests |
-| 2 | A secret is not written when owner-only permissions can't be set | It could stay readable by others |
-| 2 | Secret fields are marked by type as well as recognised by name | Name matching alone misses new fields |
+| 2 | No config document is written when owner-only permissions can't be set, since any may hold a secret. A data folder on a Windows drive under WSL can't be used without the `metadata` mount option | A secret could stay readable by others |
+| 2, 3 | Secret fields are marked by type as well as recognised by name. `config show` must redact through the document's model where one exists | Name matching alone misses new fields |
+| 2 | `osinfo.current()` looks at the system on first use, in place of `CURRENT` set at import | Reading the distribution file at import breaks the rule that nothing happens on import |
+| 2 | The log level applies to this library's loggers; other packages log warnings and up | Their debug lines can hold secrets or patient data |
+| 2 | A `StorageError` for a file or folder that can't be written or kept private | Every user-facing failure is a `CoreError` |
+| 2 | Writing a document never creates a profile | A mistyped name would otherwise make one |
+| 2 | `delete` and `reset` refuse a profile folder that is a link | They would act on a folder outside the data folder |
 | 2, 8 | A profile that an SCP AE title serves can't be deleted | The listener would be left pointing at nothing |
 | 3 | `config set` validates the documents the app knows | It could write an invalid settings document |
 | 3 | Server paths may appear in local command output, including `overview`. See the rule in [`REQUIREMENTS.md`](REQUIREMENTS.md#every-step) | The inherited rule banned what `overview` is defined to return |
@@ -81,11 +86,22 @@ Their indirect dependencies are MIT, Apache-2.0, BSD, ISC and, for `lightningcss
 shipped), MPL-2.0. All are compatible with `GPL-3.0-only`. The web builds list what they bundle in
 `dist/THIRD-PARTY-LICENSES.md`.
 
+Added in step 2 (2026-12-25), the first runtime packages:
+
+| Where | Packages | Licence |
+| --- | --- | --- |
+| `python/` | `typer` (command lines) and `pydantic` (secret field types; the library first imports it with its first model) | MIT |
+| Indirect | `annotated-doc`, `annotated-types`, `markdown-it-py`, `mdurl`, `pydantic-core`, `rich`, `typing-inspection` | MIT |
+| Indirect | `shellingham` | ISC |
+| Indirect | `typing-extensions` | PSF-2.0 |
+
+All are compatible with `GPL-3.0-only`.
+
 Python packages planned and not yet added, with the licence PyPI declared on 2026-12-25:
 
 | Package | Licence |
 | --- | --- |
-| `typer`, `pydantic`, `fastapi`, `pyjwt`, `msal` | MIT |
+| `fastapi`, `pyjwt`, `msal` | MIT |
 | `uvicorn` | BSD-3-Clause |
 | `cryptography` | Apache-2.0 OR BSD-3-Clause |
 | `python-pam` | None declared on PyPI: check its repository before adding |

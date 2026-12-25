@@ -8,7 +8,8 @@ One uv project, `iamsupercb`, with three packages under `src/`:
 | `solitude` | The single-user app |
 | `multitude` | The multi-user app |
 
-The packages are empty skeletons: there are no commands or server yet.
+The library's core is built (see [its README](src/iamsupercb/README.md)). The apps are still empty: there are no
+commands or server yet.
 
 ## Commands
 

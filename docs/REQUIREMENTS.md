@@ -41,11 +41,11 @@ A step is accepted when its boxes below are ticked, the checks are clean and the
 
 ## Step 2: Library core
 
-- [ ] Data lives under `<base>/iamsupercb/<app>/`; a relative `XDG_DATA_HOME` is ignored.
-- [ ] Profile names are case-insensitive, and `default` always exists.
-- [ ] When several processes create a document at once, all get the first write.
-- [ ] Secrets are redacted by key name and by field type.
-- [ ] A secret is not written when owner-only permissions can't be set.
+- [x] Data lives under `<base>/iamsupercb/<app>/`; a relative `XDG_DATA_HOME` is ignored.
+- [x] Profile names are case-insensitive, and `default` always exists.
+- [x] When several processes create a document at once, all get the first write.
+- [x] Secrets are redacted by key name and by field type.
+- [x] A secret is not written when owner-only permissions can't be set.
 
 ## Step 3: Command line and the two apps
 
