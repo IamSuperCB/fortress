@@ -1,0 +1,85 @@
+import { isValidElement, memo, useMemo, type ReactNode } from 'react'
+import ReactMarkdown, { type Components } from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+
+import { target } from './links.ts'
+import { Mermaid } from './Mermaid.tsx'
+import { NoteImage } from './NoteImage.tsx'
+
+const PLUGINS = [remarkGfm]
+
+/** A note as it reads. HTML written in it is not turned into elements. */
+export const Preview = memo(function Preview({
+  content,
+  from,
+  loadImage,
+  onOpen,
+}: {
+  content: string
+  /** The note's path, which its links start from. */
+  from: string
+  loadImage: (path: string) => Promise<Blob>
+  onOpen: (path: string) => void
+}) {
+  const components = useMemo<Components>(
+    () => ({
+      a({ href = '', id, children }) {
+        if (href.startsWith('#')) {
+          // Within the page. The address after `#` says which page this is, so it stays.
+          return (
+            <a
+              href={href}
+              id={id}
+              onClick={(event) => {
+                event.preventDefault()
+                document.getElementById(href.slice(1))?.scrollIntoView()
+              }}
+            >
+              {children}
+            </a>
+          )
+        }
+        const to = target(from, href)
+        if (to.kind === 'external') {
+          return (
+            <a href={to.address} target="_blank" rel="noopener noreferrer">
+              {children}
+            </a>
+          )
+        }
+        if (to.kind === 'note') {
+          return (
+            <button className="link" onClick={() => onOpen(to.path)}>
+              {children}
+            </button>
+          )
+        }
+        return <span title={href}>{children}</span>
+      },
+      img({ src, alt = '' }) {
+        const to = target(from, typeof src === 'string' ? src : '')
+        if (to.kind === 'file') {
+          return <NoteImage key={to.path} path={to.path} alt={alt} load={loadImage} />
+        }
+        // A picture fetched from elsewhere would tell its server who opened the note.
+        return <span className="muted">[picture not shown: {alt || 'from elsewhere'}]</span>
+      },
+      pre({ children }) {
+        if (isValidElement<{ className?: string; children?: ReactNode }>(children)) {
+          if (children.props.className === 'language-mermaid') {
+            return <Mermaid chart={String(children.props.children ?? '')} />
+          }
+        }
+        return <pre>{children}</pre>
+      },
+    }),
+    [from, loadImage, onOpen],
+  )
+  return (
+    <div className="preview">
+      <ReactMarkdown remarkPlugins={PLUGINS} components={components}>
+        {content}
+      </ReactMarkdown>
+    </div>
+  )
+})

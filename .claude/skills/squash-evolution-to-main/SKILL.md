@@ -106,34 +106,37 @@ Every guard stops with a one-line reason and changes nothing (until step 1).
    - Also write the **tag message** to a second temp file: the first line `$REPO v$NEW`, a
      blank line, then the summary, the `Releases:` and the `Version:` lines (not `Squashed:`
      or attribution), so `git show v$NEW` reads as release notes.
-4. **Squash into `main`, bump, commit, tag.**
+4. **Squash into `main`, bump, commit, tag.** One command, which stops at its first failure
+   (never run the git commands by hand instead):
 
    ```bash
-   git switch main
-   git merge --squash evolution
-   git diff --cached --quiet evolution          # staged tree must equal evolution's tree
-   [ "$(.claude/scripts/bump-version.sh minor)" = "$NEW" ]    # writes every copy; same number as step 0
-   .claude/scripts/bump-version.sh --files | xargs git add
-   (cd python && uv run --no-sync pytest -q --no-cov tests/test_versions.py)
-   git commit -F <msgfile>                      # never --no-verify
-   git tag -a "v$NEW" -F <tagmsgfile>           # annotated, on the new main commit
+   .claude/scripts/release.sh squash evolution main minor "$NEW" <msgfile> <tagmsgfile>
    ```
 
-   If anything fails before the commit: run `git reset --hard HEAD` (this also undoes the
-   bump, because the tree was clean), `git switch funday`, report, and stop; `evolution`,
-   `funday` and the backups are untouched. If the commit succeeded but tagging failed, say so,
-   leave the commit, and give the exact `git tag` command; do not undo the commit.
-5. **Reset `evolution` and `funday` to `main`.** `git switch evolution`, `git reset --hard
-   main`, `git switch funday`, `git reset --hard main`. Verify `git rev-parse main evolution
-   funday` prints the same hash three times and `git status --porcelain` is empty.
+   It squashes `evolution` onto `main`, checks the staged tree equals `evolution`'s, bumps every
+   copy to `$NEW`, runs the version test, commits (never `--no-verify`), tags `v$NEW` with the
+   tag message, returns to `funday` and prints the new commit. If it fails before the commit,
+   every branch is as it was: report its message and stop. If it says the commit was made but
+   not tagged, report the `git tag` command it prints; do not undo the commit.
+5. **Reset `evolution` and `funday` to `main`.** Only after step 4 succeeded:
+
+   ```bash
+   .claude/scripts/release.sh reset "$NEW" main evolution funday
+   ```
+
+   It refuses unless `main` is the commit tagged `v$NEW` and both backups hold their branches,
+   and it ends on `funday`. Verify `git rev-parse main evolution funday` prints the same hash
+   three times and `git status --porcelain` is empty.
 6. **Start the new iteration on `funday`** (it now equals `main`; `evolution` stays at `main`
    and is not touched again).
 
    ```bash
-   [ "$(.claude/scripts/bump-version.sh "$NEXT")" = "$NEXT" ]   # writes every copy
-   (cd python && uv run --no-sync pytest -q --no-cov tests/test_versions.py)
-   .claude/scripts/bump-version.sh --files | xargs git add
-   git commit -F <msgfile>                                      # never --no-verify
+   # Chained, so that a failure stops it. `bump-version.sh` writes every copy.
+   [ "$(git branch --show-current)" = funday ] &&
+     [ "$(.claude/scripts/bump-version.sh "$NEXT")" = "$NEXT" ] &&
+     (cd python && uv run --no-sync pytest -q --no-cov tests/test_versions.py) &&
+     .claude/scripts/bump-version.sh --files | xargs git add &&
+     git commit -F <msgfile>                                      # never --no-verify
    ```
 
    Message (temp file in the scratchpad): first line
@@ -146,27 +149,31 @@ Every guard stops with a one-line reason and changes nothing (until step 1).
    restore --staged --worktree --` and stop; `funday` stays equal to `main` and nothing is
    lost. The next `/commit-funday-session` bumps the patch (`1.0.1`) as usual.
 7. **Prepare the virgin-projects question (read-only).** A virgin project is the bootstrap
-   skeleton of the repository: the project as it was in the root commit.
+   skeleton of the repository: the project as it is in the commit tagged `skeleton`.
 
    ```bash
-   ROOT_COMMIT=$(git rev-list --max-parents=0 funday | tail -1)
-   for p in python react chromium workbench; do
-     echo "$p: skeleton $(git ls-tree -r --name-only "$ROOT_COMMIT" -- "$p" | wc -l) files, now $(git ls-files "$p" | wc -l)"
-   done
+   SKELETON=$(git rev-parse -q --verify 'refs/tags/skeleton^{commit}') || echo "no skeleton tag"
+   if [ -n "$SKELETON" ]; then
+     for p in python react chromium workbench; do
+       echo "$p: skeleton $(git ls-tree -r --name-only "$SKELETON" -- "$p" | wc -l) files, now $(git ls-files "$p" | wc -l)"
+     done
+   fi
    ```
 
-   If no project has fewer files in the root commit than now, the root commit is not a skeleton
-   (for example after `hard-reset-git-repo`): say so and offer only answer 3 below.
+   There is no usable skeleton, so say why and offer only answer 3 below, when any of these holds:
+   there is no `skeleton` tag (for example after `hard-reset-git-repo`); any project has **0 files**
+   in it (restoring would fail after the project had been removed); or no project has fewer files in
+   it than now.
 
    Then look up recommended **stable** versions (never pre-releases) for the direct dependencies
-   of the skeleton manifests, which you read from the root commit with
-   `git show "$ROOT_COMMIT:<project>/package.json"` and `git show "$ROOT_COMMIT:python/pyproject.toml"`:
+   of the skeleton manifests, which you read from the tagged commit with
+   `git show "$SKELETON:<project>/package.json"` and `git show "$SKELETON:python/pyproject.toml"`:
    - npm projects: `npm view <package> dist-tags.latest` for each name in `dependencies` and
      `devDependencies` (skip a result containing `-`). `@types/node` is the exception: it must
      match the Node.js you run (`node --version`), so recommend the newest release within the
      skeleton's own major (`npm view @types/node@<major> version`) and show the latest major
      only as information.
-   - Python: extract `python/` from the root commit into a scratch directory with `git archive`
+   - Python: extract `python/` from the tagged commit into a scratch directory with `git archive`
      and run `uv tree --outdated --depth 1` there, which reads the lock and asks the index for the
      latest release of each direct dependency (`(latest: ...)` appears only when the locked one is
      older; otherwise the locked version is the latest); nothing is installed and no `.venv` is
@@ -193,8 +200,10 @@ Every guard stops with a one-line reason and changes nothing (until step 1).
    until the first release of the new generation replaces it):
 
    ```bash
-   git rm -r -q -- python react chromium workbench          # tracked files only; ignored folders such as .venv and node_modules stay
-   git restore --source="$ROOT_COMMIT" --staged --worktree -- python react chromium workbench
+   # Tracked files only: ignored folders such as .venv and node_modules stay.
+   [ "$(git branch --show-current)" = funday ] &&
+     git rm -r -q -- python react chromium workbench &&
+     git restore --source="$SKELETON" --staged --worktree -- python react chromium workbench
    ```
 
    - **Answer 1 only:** in each skeleton manifest replace the dependency ranges with the
@@ -213,7 +222,7 @@ Every guard stops with a one-line reason and changes nothing (until step 1).
      docker` must both print nothing. If they print anything, run `git restore --staged
      --worktree -- python react chromium workbench`, report and stop.
    - Commit with `$REPO Session - virgin projects (v$NEXT)`. Body: the four projects restored
-     from root commit `<short hash>` with the file counts (skeleton against before), the version
+     from the `skeleton` tag (`<short hash>`) with the file counts (skeleton against before), the version
      table (old range, new range, `major jump` flags; or "the skeleton's own versions"), that
      `.claude/`, `docs/`, `.dotfiles/` and `docker/` are exactly as committed at `v$NEW`, that the
      previous generation stays reachable by tag `v$NEW`, `main`, the minor-release tags and the
@@ -245,9 +254,9 @@ Every guard stops with a one-line reason and changes nothing (until step 1).
 - Never push (not `main`, not `evolution`, not `funday`, not the backups, not a tag).
 - Never `--no-verify`, never amend, never delete a branch or a tag; create no tag except `v$NEW`
   (the new generation's first tag is made later by `/squash-funday-to-evolution`).
-- The only forced operations are replacing the two backups in step 1 and the two
-  `git reset --hard main` of `evolution` and `funday` in step 5 (plus `git reset --hard HEAD` to
-  back out a failed step 4).
+- The only forced operations are replacing the two backups in step 1 and the resets of
+  `evolution` and `funday` to `main` in step 5 (`release.sh` also backs out a failed step 4 with
+  `git reset --hard HEAD`).
 - The only deletion is the tracked files of `python/`, `react/`, `chromium/` and `workbench/` in
   step 8, after an explicit answer 1 or 2. The skill never names `.claude/`, `docs/`,
   `.dotfiles/`, `docker/`, `media/` or the root files in a command that changes them.

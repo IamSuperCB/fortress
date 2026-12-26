@@ -58,9 +58,9 @@ commit as part of this skill; leave changes for the user to review.
    commit the docs were written against. The release skills
    (`/squash-funday-to-evolution`) read it to check the docs
    are not older than the code: after the stamped commit only `docs/**` and the
-   version files may change. Run this skill on a clean tree (the docs
-   themselves may be dirty) so the stamp is true; if other files are
-   uncommitted, say so in the report, because the stamp then describes `HEAD`
+   project's version in the version files may change. Run this skill on a clean
+   tree (the docs themselves may be dirty) so the stamp is true; if other files
+   are uncommitted, say so in the report, because the stamp then describes `HEAD`
    and the squash will reject the docs until they are regenerated.
 
 4. **Write `docs/IMPLEMENTATION_PROMPTS.md`** — a numbered sequence of

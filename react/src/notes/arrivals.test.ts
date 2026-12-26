@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import { arrived, placed, receive, type Arrival } from './arrivals.ts'
+
+test('a link goes where it was asked for, or at the end once that place has changed', () => {
+  const arrival = { link: '![p](x.png)', before: 'one ' }
+  assert.equal(placed('one two', arrival), 'one ![p](x.png)two')
+  assert.equal(placed('one two and more', arrival), 'one ![p](x.png)two and more')
+  assert.equal(placed('One two', arrival), 'One two![p](x.png)')
+  assert.equal(placed('typed', { link: '![p](x.png)', before: '' }), '![p](x.png)typed')
+})
+
+test('what arrives is taken once, by the view that is up or the next one', () => {
+  const taken: string[] = []
+  const take = (arrivals: Arrival[]) => taken.push(...arrivals.map((each) => each.link))
+  arrived('note', { link: 'early', before: '' })
+  const end = receive('note', take)
+  arrived('note', { link: 'while up', before: '' })
+  arrived('another', { link: 'elsewhere', before: '' })
+  end()
+  arrived('note', { link: 'while away', before: '' })
+  assert.deepEqual(taken, ['early', 'while up'])
+  receive('note', take)()
+  receive('note', take)()
+  assert.deepEqual(taken, ['early', 'while up', 'while away'])
+})
+
+test('a view that ends after the next began leaves the next in place', () => {
+  const taken: string[] = []
+  const endOld = receive('twice', () => taken.push('old'))
+  const endNew = receive('twice', () => taken.push('new'))
+  endOld()
+  arrived('twice', { link: 'x', before: '' })
+  assert.deepEqual(taken, ['new'])
+  endNew()
+})

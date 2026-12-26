@@ -14,6 +14,8 @@ only when asked (`/<skill-name>`); none of them runs on its own, and none of the
 | `CLAUDE.md` | Instructions Claude reads in every session: keep notebook cells clean (no debug prints, no dead cells; the full checklist runs in the commit skill), never auto-commit, commit only when explicitly asked. |
 | `skills/<name>/SKILL.md` | One folder per skill; the file is the skill's front matter (name, when to use it) and its step-by-step instructions. |
 | `scripts/bump-version.sh` | The one list of places the project version lives. `bump-version.sh <patch\|minor\|major\|x.y.z> [--dry-run]` writes (or only prints) the next version in every copy; `--files` prints the copies. The release skills call it, and `python/tests/test_versions.py` checks its list against what the test reads. |
+| `scripts/docs-stale.sh` | `<base> <tip>`: lists why `docs/ARCHITECTURE.md` and `docs/IMPLEMENTATION_PROMPTS.md` are older than the code, and exits 1 when they are. `squash-funday-to-evolution` runs it. |
+| `scripts/release.sh` | `squash` and `reset`: the branch-changing steps of the two squash skills, which stop at the first failure. A reset is refused unless the release is tagged and the branch is backed up. `python/tests/test_release_scripts.py` runs both scripts on a made-up repository. |
 | `scripts/scan-secrets.sh` | `--cached` or `<from> <to>`: lists key files, private-key headers, cloud and GitHub tokens and `password = "..."` assignments in a diff. The commit and squash skills run it and flag every hit. |
 
 ## Skills
@@ -22,7 +24,7 @@ only when asked (`/<skill-name>`); none of them runs on its own, and none of the
 | --- | --- |
 | commit-funday-session | Commits the staged changes as "<repo> Session" (plus optional text). Only on `funday`; refuses when the project versions disagree; runs the tests for the staged `python/`, `react/`, `chromium/` and `workbench/` paths first; bumps the patch version of every copy and includes it in the commit (the only files it stages itself); never pushes. |
 | squash-funday-to-evolution | Squash-merges `funday` into `evolution` (created at `main` on the first run) as one commit, bumps the minor version (or releases `X.0.0` when `funday` started a new major), tags it `v<new version>` with the release notes as the tag message, and resets `funday` to `evolution`. Never touches `main`. Needs a clean tree and docs that are not older than the code (see below). Copies `funday` to a local `funday-backup` first; never pushes (it prints the commands). |
-| squash-evolution-to-main | Closes a generation: squashes `evolution` into `main` as one commit (evolution's major, next minor, tagged), resets `evolution` and `funday` to `main`, starts the next major on `funday` (`1.0.0`, in its own commit), then asks whether to reset `python/`, `react/`, `chromium/` and `workbench/` to the virgin bootstrap skeletons with recommended stable dependency versions. Runs all four projects' checks first. `.claude/`, `docs/`, `.dotfiles/` and `docker/` are never touched. Copies both branches to local backups first; never pushes. |
+| squash-evolution-to-main | Closes a generation: squashes `evolution` into `main` as one commit (evolution's major, next minor, tagged), resets `evolution` and `funday` to `main`, starts the next major on `funday` (`1.0.0`, in its own commit), then asks whether to reset `python/`, `react/`, `chromium/` and `workbench/` to the virgin bootstrap skeletons (the commit tagged `skeleton`; with no such tag, or an empty one, it does not offer the reset) with recommended stable dependency versions. Runs all four projects' checks first. `.claude/`, `docs/`, `.dotfiles/` and `docker/` are never touched. Copies both branches to local backups first; never pushes. |
 | reverse-engineer-repo | Regenerates `docs/ARCHITECTURE.md` and `docs/IMPLEMENTATION_PROMPTS.md` from the current source, overwriting the live files in place (git history keeps the old versions), and stamps each with `Generated from commit <hash> on <date>.` Does not commit. |
 | review-repo | Full-repo quality, security and architecture review that updates `docs/REPO_REVIEW.md`, re-checking earlier findings first. Reports only; never fixes or commits. |
 | save-session-memories | Saves what is worth remembering from the conversation (decisions, feedback, risky states) to Claude's memory. |
@@ -61,6 +63,6 @@ skill bumps the minor (or releases `X.0.0` after a major start), and the second 
 `squash-evolution-to-main` runs them for all four.
 
 `squash-funday-to-evolution` also checks that the generated docs are not older than the code: each doc carries the commit it was
-generated from, and after that commit only `docs/**` and the version files may have changed. Anything else
+generated from, and after that commit only `docs/**` and the project's version in the version files may have changed. Anything else
 (including `.claude/` and the READMEs, which the docs are written from) means running `/reverse-engineer-repo`
 and committing the docs again before the squash.

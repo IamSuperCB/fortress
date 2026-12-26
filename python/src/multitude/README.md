@@ -1,0 +1,42 @@
+# multitude
+
+The multi-user app. Its commands are the same as [`solitude`](../solitude/README.md)'s, with `multitude` in
+place of the name. It serves on port 8001, and its data, keys and tokens are kept apart from `solitude`'s.
+
+Run these from `python/`:
+
+```bash
+uv run multitude paths
+uv run multitude profile list
+uv run multitude serve
+```
+
+Password sign-in is for the one account the server runs as, so several people need Microsoft sign-in, or keys for
+programs.
+
+## Notes
+
+[As in `solitude`](../solitude/README.md#notes), except that a note in the core or a profile is **private** or
+**shared**. A new one is private unless you say `--visibility shared`, and `notes visibility PATH shared` or
+`private` changes it. Everyone signed in can read and change a shared note; only its creator can delete it or make
+it private.
+
+**Private notes are private in the web app only.** They are ordinary files of the account the server runs as, so
+that account, and anyone who can use it, can read every user's private notes.
+
+The command line is that account: it sees the same private notes as signing in with its password. A key or a
+Microsoft user is someone else, with their own; a new key is a new user.
+
+**Registered folders belong to the server's own account.** Over the web only that account, signed in with its
+password, can list, read or change them; others get `403`. They have no private or shared notes.
+
+## DICOM
+
+[As in `solitude`](../solitude/README.md#dicom), except that the listener is the AE title `MULTITUDE` on port
+11113. DICOM has no users, so over the web only the server's own account, signed in with its password, can see or
+change the listener.
+
+## Over the web
+
+Settings, folders and documents can be read over the web only by the server's own account, signed in with its
+password. Others get `403`, and can still list the profiles and see which system the server runs on.

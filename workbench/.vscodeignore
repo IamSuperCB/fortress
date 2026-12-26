@@ -1,0 +1,7 @@
+# Only the built extension and what VS Code shows of it go into the package.
+**
+!dist/**
+!media/**
+!package.json
+!README.md
+!LICENSE

@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# The steps of a release that must stop at the first failure. Used by squash-funday-to-evolution
+# and squash-evolution-to-main; run from `funday` with a clean tree. It never pushes.
+#
+#   release.sh squash <source> <target> <level> <new> <message-file> <tag-message-file>
+#       Squash <source> onto <target> as one commit at version <new> (<level> is what
+#       bump-version.sh takes), tag it v<new>, return to funday and print the commit.
+#       A failure before the commit leaves every branch as it was.
+#   release.sh reset <new> <to> <branch>...
+#       Reset each branch to <to>. Refused unless <to> is the commit tagged v<new> and every
+#       branch is kept in its <branch>-backup. Ends on funday.
+set -euo pipefail
+
+die() {
+  echo "release.sh: $*" >&2
+  exit 1
+}
+
+switch_to() {
+  git switch -q "$1" || die "could not switch to $1"
+  [ "$(git branch --show-current)" = "$1" ] || die "not on $1 after switching to it"
+}
+
+guard_start() {
+  [ "$(git branch --show-current)" = funday ] || die "run this from funday"
+  [ -z "$(git status --porcelain)" ] || die "the working tree is not clean"
+}
+
+back_out() {
+  git reset -q --hard HEAD
+  git switch -q funday
+}
+
+squash() {
+  [ "$#" -eq 6 ] || die "squash takes <source> <target> <level> <new> <message> <tag-message>"
+  local source=$1 target=$2 level=$3 new=$4 message=$5 tag_message=$6
+  guard_start
+  [ -s "$message" ] && [ -s "$tag_message" ] || die "a message file is missing or empty"
+  git rev-parse -q --verify "refs/heads/$source" >/dev/null || die "there is no branch $source"
+  git rev-parse -q --verify "refs/heads/$target" >/dev/null || die "there is no branch $target"
+  if git rev-parse -q --verify "refs/tags/v$new" >/dev/null; then
+    die "the tag v$new exists already"
+  fi
+
+  switch_to "$target"
+  trap back_out EXIT
+  git merge -q --squash "$source" >&2
+  git diff --cached --quiet "$source" || die "the staged tree is not $source's"
+  [ "$(.claude/scripts/bump-version.sh "$level")" = "$new" ] || die "the version did not become $new"
+  .claude/scripts/bump-version.sh --files | xargs git add
+  (cd python && uv run --no-sync pytest -q --no-cov tests/test_versions.py) >&2 ||
+    die "the versions disagree"
+  git commit -q -F "$message"
+  trap - EXIT
+
+  if ! git tag -a "v$new" -F "$tag_message"; then
+    local made
+    made=$(git rev-parse HEAD)
+    switch_to funday
+    die "committed on $target but not tagged: run git tag -a v$new $made -F $tag_message"
+  fi
+  switch_to funday
+  git rev-parse "$target"
+}
+
+reset_to() {
+  [ "$#" -ge 3 ] || die "reset takes <new> <to> <branch>..."
+  local new=$1 to=$2 branch tagged
+  shift 2
+  guard_start
+  tagged=$(git rev-parse -q --verify "refs/tags/v$new^{commit}") || die "there is no tag v$new"
+  [ "$tagged" = "$(git rev-parse -q --verify "$to^{commit}")" ] ||
+    die "$to is not the commit tagged v$new, so nothing was reset"
+  for branch in "$@"; do
+    git merge-base --is-ancestor "$branch" "$branch-backup" 2>/dev/null ||
+      die "$branch-backup does not hold all of $branch, so nothing was reset"
+  done
+  trap 'git switch -q funday' EXIT
+  # Each branch is tried first, so that one that can't be switched to stops all of it.
+  for branch in "$@"; do switch_to "$branch"; done
+  for branch in "$@"; do
+    switch_to "$branch"
+    git reset -q --hard "$tagged"
+  done
+}
+
+cd "$(git rev-parse --show-toplevel)"
+case "${1:-}" in
+  squash) shift; squash "$@" ;;
+  reset) shift; reset_to "$@" ;;
+  *) die "usage: release.sh squash ... | reset ..." ;;
+esac

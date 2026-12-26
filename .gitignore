@@ -1,0 +1,25 @@
+# Virtual environments and caches
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.tsbuildinfo
+
+# Coverage
+.coverage
+.coverage.*
+coverage/
+htmlcov/
+
+# Build output
+dist/
+node_modules/
+*.vsix
+
+# Secrets
+*.pem
+.env
+.env.*
+docker/secrets/
+docker/certs/

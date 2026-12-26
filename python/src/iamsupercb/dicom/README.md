@@ -1,0 +1,195 @@
+# dicom
+
+DICOM: one archive per profile, lossless conversion, drawing, and asking and being asked over the network.
+
+| Module | What it does |
+| --- | --- |
+| `repo` | The archive: two layouts, a query index, copying and moving between profiles |
+| `scu` | Asking other systems: echo, store, find, get and move |
+| `scp` | The listener: its settings, AE titles, the requests it answers and a service that follows them |
+| `receive` | Keeping an instance a peer sends, for both of the above |
+| `transcode` | Converting between transfer syntaxes without losing anything |
+| `contexts` | Which presentation contexts to ask a peer for |
+| `render` | A frame as an image (needs the `imaging` extra) |
+| `tls` | Server and client contexts, TLS 1.2 or later |
+| `remote` | AE titles, allowed callers and destinations |
+| `sop_classes`, `status`, `transfer_syntaxes` | The constants of the standard, and naming a transfer syntax |
+| `netlog` | Stops `pydicom` and `pynetdicom` from logging, as their messages can name a patient |
+| `cli`, `archive_cli`, `filter_options`, `scp/cli`, `scp/ae_cli`, `scu/cli` | The `dicom` commands, described in the [app's README](../../solitude/README.md#dicom) |
+
+`pydicom` and `pynetdicom` load only when something needs them.
+
+## Use
+
+```python
+from pydicom import dcmread
+from pydicom.dataset import Dataset
+
+from iamsupercb import paths
+from iamsupercb.dicom.repo.factory import archive_dir, open_repo
+from iamsupercb.dicom.transcode import transcode
+
+paths.use_app("solitude")
+archive = open_repo(archive_dir())
+archive.store(dcmread("scan.dcm"))
+
+query = Dataset()
+query.PatientName = "Doe*"
+for header in archive.find(query):
+    instance = archive.retrieve(header.SOPInstanceUID)
+    transcode(instance, "1.2.840.10008.1.2.5")  # RLE Lossless
+```
+
+## The archive
+
+Under a profile's `ephemeral/dicom/archive/`, readable by its owner only:
+
+```text
+<study>/<series>/<instance>.dcm   layout `hierarchical`, the default
+<instance>.dcm                    layout `filesystem`
+.iamsupercb-repo.json             which of the two this archive is
+.iamsupercb-index.sqlite          a cache for queries; holds patient names and IDs
+.lock
+```
+
+- The layout is recorded once. Asking for another one later changes nothing.
+- A UID names a file only if it is digits separated by single dots, at most 64 characters. An instance with any
+  other is refused.
+- The files are the record. The index is brought up to date before each query, so files added or removed by hand
+  are seen, and it can be deleted at any time.
+- Storing an instance again replaces it, and moves it if its study or series changed.
+- A move keeps in the source an instance that was stored there again while it was being moved, and counts it as failed.
+- A store into the archive of a profile that has been deleted is refused; it does not make the profile again.
+- A file that can't be read is passed over with a warning. A folder that can't be read is an error, as an answer
+  without it would look complete.
+
+**Queries** match whole values. `*` and `?` are wildcards, several values separated by `\` are alternatives, and
+case counts. Empty values and sequences aren't matched on. There are no date ranges.
+
+With 10,000 instances on an SSD, a query naming a patient, study, series or instance took 0.2 s, one that has to
+read every file 2.4 s, and the first query, which builds the index, 3.7 s (measured 2026-12-25).
+
+## Conversion
+
+Every transfer syntax can be stored as it is. Conversion makes only uncompressed little endian (implicit and
+explicit) and RLE, and with the `imaging` extra JPEG-LS Lossless and JPEG 2000 Lossless. Lossy compression, big
+endian and deflated are never made.
+
+- Pixel values and the SOP Instance UID are kept. An instance that can't be converted that way is left as it was.
+- The JPEG codecs keep only the `BitsStored` bits of each pixel. An instance that holds anything else in the other
+  bits, such as an old-style overlay, is refused for them; RLE keeps every bit.
+- What those codecs made is decoded and compared before it is accepted.
+- Colours stay as they were (YBR is not turned into RGB). Colour planes are stored pixel by pixel.
+- JPEG 2000 can't compress an image smaller than 32×32, and JPEG-LS can fail on a tiny noisy one.
+
+## Asking other systems
+
+The commands are in the [app's README](../../solitude/README.md#asking-other-systems). Their settings are the
+profile's `dicom_scu` document, seeded once from `IAMSUPERCB_DICOM_SCU_<FIELD>`:
+
+| Field | Default |
+| --- | --- |
+| `ae_title` | `SOLITUDE_SCU` or `MULTITUDE_SCU` |
+| `default_remote_host`, `default_remote_port`, `default_remote_ae` | `localhost`, `104`, `REMOTE_SCP` |
+| `timeout` | `30` seconds |
+| `max_pdu_length` | `16382` (`0` is unlimited) |
+| `transfer_syntaxes` | `[]` (every one) |
+| `tls`, `tls_verify` | `false`, `true` |
+| `tls_cafile`, `tls_certfile`, `tls_keyfile`, `tls_server_hostname` | empty |
+
+With `tls`, the remote's certificate must name the host called, or `tls_server_hostname` if that is set.
+
+`get` can ask for 120 kinds of storage, the network library's usual set, since one association has room for no
+more than 128 contexts. An instance of another kind is counted as failed: use `move` for it.
+
+## The listener
+
+One port serves every **called AE title** of the core document `dicom_scp`, and each AE title is the archive of
+one profile.
+
+```json
+{
+  "enabled": true,
+  "ae_titles": {
+    "SOLITUDE": {
+      "profile": "default",
+      "allowed_callers": [{"ae_title": "CT1", "host": "10.0.0.0/24"}],
+      "move_destinations": [{"ae_title": "WORKSTATION", "host": "10.0.0.7", "port": 11112}]
+    }
+  }
+}
+```
+
+| Field | Default |
+| --- | --- |
+| `enabled` | `false` |
+| `host`, `port` | `127.0.0.1`, `11112` (`solitude`) or `11113` (`multitude`) |
+| `timeout` | `30` seconds |
+| `max_pdu_length`, `maximum_associations` | `16382`, `10` |
+| `transfer_syntaxes`, `repo_type` | `[]` (every one), `hierarchical` |
+| `tls_certfile`, `tls_keyfile`, `tls_cafile`, `tls_require_client_cert` | empty, empty, empty, `true` |
+| `min_free_mb` | `1024`; a store that would leave less free is refused, `0` sets no limit |
+| `ae_titles` | one, named like the app, for the `default` profile, with no callers |
+
+It is seeded once from `IAMSUPERCB_DICOM_SCP_<FIELD>` (not `ae_titles`), and `core config set dicom_scp` replaces
+it whole. `scp/ae_titles.py` changes one thing at a time, safely while others do the same.
+
+Each AE title has `profile`, `allowed_callers` (a calling AE title, from any host or from an address or subnet),
+`allow_any_caller`, `move_destinations` (`ae_title`, `host`, `port`, optionally `tls` and `transfer_syntaxes`), and
+optionally its own `transfer_syntaxes` and `repo_type`. A profile that an AE title serves can't be deleted. A field
+that may be left out may also be `null`.
+
+### Who gets in
+
+- Nobody, until the listener is enabled **and** a caller is listed or `allow_any_caller` is set.
+- AE titles and addresses are not authentication. To authenticate callers, set `tls_cafile`: a client certificate
+  it issued is then required. Without TLS, images and names travel in clear text.
+- A refusal carries the standard code (`0x07` no such AE title, `0x03` caller not allowed, `0x01` its profile is
+  gone); the reason goes to the log.
+
+### What it answers
+
+- **C-ECHO**, and **C-STORE**: each instance is kept byte for byte, in the syntax it arrived in. Retired storage
+  classes are not taken.
+- **C-FIND** from the archive: one answer for each thing at the level asked for. Matching is as for the archive, so
+  there are no date ranges and no `ModalitiesInStudy`.
+- **C-GET** and **C-MOVE**: only when the request names what it wants exactly. C-MOVE sends only to the AE title's
+  listed destinations, calling as that AE title, and always with TLS to a destination marked `tls`.
+
+A change to AE titles applies to the next association; an open one keeps its terms. A change of host, port,
+timeout or TLS, including a renewed certificate file, opens a new socket and leaves open associations to finish.
+Disabling the listener, or a document that can't be read, ends them. A start that fails, such as on a port in use,
+is tried again only when the settings or the TLS files change.
+
+### Running it
+
+- The web server (`solitude serve`, `multitude serve`) starts it, looks at the document every 3 seconds, and stops
+  it when it stops. A listener that fails is logged, and the web server carries on.
+- `dicom scp serve` runs it alone, and does the same. It won't start while the listener is off or has no AE title.
+  Ctrl+C asks before stopping; `SIGTERM` stops at once.
+
+The commands are in the [app's README](../../solitude/README.md#being-called).
+
+### Over the web
+
+Under `/api/core/dicom`, with a session. In `multitude` only the server's own account, signed in with its password,
+may use these: anyone else gets `403`.
+
+| Route | What it does |
+| --- | --- |
+| `GET /scp` | The state, the port and what each AE title received |
+| `GET`, `PATCH /scp/settings` | The settings; a change answers `{settings, restarts_listener}` |
+| `GET`, `POST /scp/ae-titles` | List; add (`ae_title`, `profile` and any other field of an AE title) |
+| `GET`, `PUT`, `DELETE /scp/ae-titles/{ae_title}` | Read; serve another profile (`{profile}`); remove |
+| `POST`, `DELETE .../callers` | Allow `{ae_title, host}`; remove with `?caller=CT1` (repeatable) and `&host=` |
+| `PUT .../allow-any-caller` | `{allow}` |
+| `POST`, `DELETE .../destinations` | Add `{ae_title, host, port, tls}`; remove with `?destination=WS` (repeatable) |
+
+A change is the same one the command line makes, applies at once and is logged with who made it. A refusal is
+`404` (not there), `409` (there already, or callers are listed) or `422` (not a valid value). No answer holds a
+server path: the settings only say whether each TLS file is set, and the files are set from the command line.
+
+## Logging
+
+The listener logs AE titles, addresses, profile names and instance UIDs, never a patient's name or ID, a path or a
+secret. `pynetdicom`'s own logging is switched off: its errors can quote a data set.

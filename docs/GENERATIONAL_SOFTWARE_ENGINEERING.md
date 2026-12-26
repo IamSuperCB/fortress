@@ -38,7 +38,7 @@ These changes are represented by minor and patch releases, such as `v2.1.0` and 
 2. **Explore interpretations.** Let AI propose or implement architectural alternatives, documenting important decisions and assumptions.
 3. **Validate the result.** Run functional, integration, regression, security, and performance checks appropriate to the project. Compare outcomes with the prior generation.
 4. **Release a major version.** Tag the validated generation, for example `v2.0.0`.
-5. **Evolve incrementally.** Develop features and fixes against the active codebase; tag minor and patch releases.
+5. **Evolve incrementally.** Develop features and fixes against the active codebase; each piece of work bumps the patch version, and minor releases are tagged.
 6. **Capture learning.** Keep architecture, prompts, decisions, known limitations, and evaluation results current.
 7. **Regenerate.** At the next major-version boundary, start clean again using the updated knowledge artifacts rather than copying the implementation.
 
@@ -52,13 +52,14 @@ The transition from `v1.x` to `v2.0.0` is a greenfield regeneration. Changes wit
 
 | Branch or reference | Role |
 | --- | --- |
-| `main` | Current validated greenfield generation and major-release baseline. |
-| `evolution` | Ongoing brownfield development within the active generation. |
-| `funday` | Scoped feature work merged into `evolution`. |
+| `funday` | The working branch: one commit per piece of work, each bumping the patch version. |
+| `evolution` | Brownfield development of the active generation: one squashed commit per minor release, tagged. |
+| `main` | One squashed commit per closed generation, tagged. It never receives a minor release. |
 | `experiment/*` | Optional isolated AI-generated architectural explorations. |
 | `vMAJOR.MINOR.PATCH` tags | Immutable references to specific releases. |
+| `skeleton` tag | The empty projects of the current generation, which closing a generation can reset to. |
 
-At each new major generation, establish the new baseline on `main`. Merge or promote validated brownfield work according to the repository's release process. Preserve earlier generations with Git tags and, if useful, archival branches. **Do not rely on branch names alone as version history.**
+Work is squashed from `funday` into `evolution` for each minor release. Closing a generation squashes `evolution` into `main` and starts the next major version on `funday`. Preserve earlier generations with Git tags and, if useful, archival branches. **Do not rely on branch names alone as version history.**
 
 ## Knowledge Artifacts
 

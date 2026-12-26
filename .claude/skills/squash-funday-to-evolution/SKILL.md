@@ -56,29 +56,23 @@ from the repository root.
      lacks: stop and say so; never resolve that here.
    - `N=$(git rev-list --count $BASE..funday)` is at least 1; otherwise "nothing to
      squash".
-   - **Docs freshness rule.** Both docs must describe the tree that is squashed.
-     `/reverse-engineer-repo` writes `Generated from commit <hash> on <date>.` under
-     each title. Take that commit as the reference (`REF`); when the docs have not changed
-     since the last release the stamped commit is gone from `funday` (it was squashed), and
-     then `$BASE` is the reference, because the docs were proven fresh when they entered it.
-     List what changed since `REF` outside `docs/` and the version files:
+   - **Docs freshness rule.** Both docs must describe the tree that is squashed:
 
      ```bash
-     for doc in docs/ARCHITECTURE.md docs/IMPLEMENTATION_PROMPTS.md; do
-       STAMP=$(sed -n 's/^Generated from commit \([0-9a-f]\{7,40\}\) on .*$/\1/p' "$doc" | head -1)
-       if [ -n "$STAMP" ] && git merge-base --is-ancestor "$STAMP" funday 2>/dev/null; then REF=$STAMP
-       elif git diff --quiet "$BASE" funday -- "$doc"; then REF=$BASE
-       else echo "STALE $doc: no usable 'Generated from commit' line"; continue; fi
-       git diff --name-only "$REF" funday | grep -vxF -f <(.claude/scripts/bump-version.sh --files) |
-         grep -v '^docs/' | sed "s|^|STALE $doc: changed since $REF: |"
-     done
+     .claude/scripts/docs-stale.sh "$BASE" funday
      ```
 
-     Any `STALE` line means stop: name the doc and the files (or the missing stamp) and say
-     "The docs are older than the code. Run `/reverse-engineer-repo` on a clean tree, review
-     it, then `/commit-funday-session`, and run this skill again." A change to `.claude/` or
-     to a README counts, because they are inputs of the docs. No output means fresh: since
-     the reference only `docs/**` and the version files changed.
+     `/reverse-engineer-repo` writes `Generated from commit <hash> on <date>.` under each
+     title, and the script lists what changed since that commit outside `docs/`. In a version
+     file only the project's own version may differ: a new dependency or permission counts.
+     When the docs have not changed since the last release the stamped commit is gone from
+     `funday` (it was squashed), and `$BASE` is the reference, because the docs were proven
+     fresh when they entered it.
+
+     Exit 1 means stop: name the doc and the files (or the missing stamp) and say "The docs
+     are older than the code. Run `/reverse-engineer-repo` on a clean tree, review it, then
+     `/commit-funday-session`, and run this skill again." A change to `.claude/` or to a
+     README counts, because they are inputs of the docs.
    - **Versions agree.** `(cd python && uv run --no-sync pytest -q --no-cov
      tests/test_versions.py)` must pass (it checks `pyproject.toml`, each `__version__`,
      `uv.lock`, the `react/`, `chromium/` and `workbench/` package and lock files,
@@ -89,7 +83,8 @@ from the repository root.
 
      ```bash
      OLD=$(cd python && uv version --short)
-     BASE_MAJOR=$(git show "$BASE:python/pyproject.toml" | sed -n 's/^version = "\([0-9]*\)\..*"$/\1/p')
+     BASE_MAJOR=$(git show "$BASE:python/pyproject.toml" 2>/dev/null | sed -n 's/^version = "\([0-9]*\)\..*"$/\1/p')
+     BASE_MAJOR=${BASE_MAJOR:-0}   # a base with no project yet (the very first release) counts as major 0
      if [ "${OLD%%.*}" -gt "$BASE_MAJOR" ]; then LEVEL="${OLD%%.*}.0.0"; else LEVEL=minor; fi
      NEW=$(.claude/scripts/bump-version.sh "$LEVEL" --dry-run)
      ```
@@ -139,26 +134,26 @@ from the repository root.
    - Also write the **tag message** to a second temp file: the first line
      `$REPO v$NEW`, a blank line, then the same bulleted summary and the `Version:` line (not
      the `Squashed:` or attribution lines), so `git show v$NEW` reads as release notes.
-4. **Squash into `evolution`, bump, commit, tag.**
+4. **Squash into `evolution`, bump, commit, tag.** One command, which stops at its first
+   failure (never run the git commands by hand instead):
 
    ```bash
-   git switch evolution
-   git merge --squash funday
-   git diff --cached --quiet funday            # staged tree must equal funday's tree
-   [ "$(.claude/scripts/bump-version.sh "$LEVEL")" = "$NEW" ]   # writes every copy; same number as step 0
-   .claude/scripts/bump-version.sh --files | xargs git add
-   (cd python && uv run --no-sync pytest -q --no-cov tests/test_versions.py)
-   git commit -F <msgfile>                     # never --no-verify
-   git tag -a "v$NEW" -F <tagmsgfile>          # annotated, on the new evolution commit
+   .claude/scripts/release.sh squash funday evolution "$LEVEL" "$NEW" <msgfile> <tagmsgfile>
    ```
 
-   If anything fails before the commit (tree check, a version command, the version
-   test, a hook): run `git reset --hard HEAD` (this also undoes the bump, because the
-   tree was clean), `git switch funday`, report, and stop; `funday` and
-   `funday-backup` are untouched. If the commit succeeded but tagging failed, say so,
-   leave the commit, and give the exact `git tag` command; do not undo the commit.
-5. **Continue on `funday`.** `git switch funday`, then `git reset --hard evolution`.
-   Verify `git rev-parse evolution funday` prints the same hash twice and
+   It squashes `funday` onto `evolution`, checks the staged tree equals `funday`'s, bumps every
+   copy to `$NEW`, runs the version test, commits (never `--no-verify`), tags `v$NEW` with the
+   tag message, returns to `funday` and prints the new commit. If it fails before the commit,
+   every branch is as it was: report its message and stop. If it says the commit was made but
+   not tagged, report the `git tag` command it prints; do not undo the commit.
+5. **Continue on `funday`.** Only after step 4 succeeded:
+
+   ```bash
+   .claude/scripts/release.sh reset "$NEW" evolution funday
+   ```
+
+   It refuses unless `evolution` is the commit tagged `v$NEW` and `funday-backup` holds all of
+   `funday`. Verify `git rev-parse evolution funday` prints the same hash twice and
    `git status --porcelain` is empty. `funday` now carries the new version too.
 6. **Report**, concisely: the new `evolution` commit hash, `OLD -> NEW`, how many commits
    were squashed, the tag `v$NEW` and the commit it points at, whether `evolution` was
@@ -183,9 +178,9 @@ from the repository root.
 - Never `--no-verify`, never amend, never delete a branch or a tag.
 - Create no tag other than the one release tag `v$NEW`, and no branch other than
   `funday-backup` and, on the first run, `evolution`.
-- The only forced operations are replacing `funday-backup` in step 1 and the single
-  `git reset --hard evolution` of `funday` in step 5 (plus `git reset --hard HEAD` to
-  back out a failed step 4). `evolution` is never reset or rewritten here.
+- The only forced operations are replacing `funday-backup` in step 1 and the reset of `funday`
+  to `evolution` in step 5 (`release.sh` also backs out a failed step 4 with
+  `git reset --hard HEAD`). `evolution` is never reset or rewritten here.
 - Never resolve merge conflicts here; stop and report.
 - Always finish on `funday`.
 - Needs `uv` and `npm` installed; stop with a clear message if either is missing.
