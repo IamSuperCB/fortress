@@ -88,6 +88,18 @@ def put_ae_title(
     return _change(edit)
 
 
+def serve_profile(ae_title: str, profile: str) -> Change:
+    """Give an AE title another profile's archive, keeping who may use it."""
+    name = _checked(AeTitle, {"profile": profile}).profile
+
+    def edit(document: dict[str, Any]) -> None:
+        entry = _entry(document, ae_title)
+        # Looked up under the lock, so the profile can't be deleted in between.
+        entry["profile"] = profiles.resolve(name)
+
+    return _change(edit)
+
+
 def remove_ae_title(ae_title: str) -> Change:
     """Stop serving an AE title. Its archive stays with its profile."""
 

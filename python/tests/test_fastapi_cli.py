@@ -114,6 +114,23 @@ def test_serve_needs_its_tls_files(tmp_path: Path, missing: str) -> None:
     assert refused("serve") == f"{missing} not found: gone.pem\n"
 
 
+def test_serve_with_a_tls_file_that_can_not_be_reached(tmp_path: Path) -> None:
+    """One line, not a traceback."""
+    closed = tmp_path / "closed"
+    closed.mkdir()
+    file = closed / "server.pem"
+    file.write_text("x")
+    paths.use_app("solitude")
+    values = {"tls_certfile": str(file), "tls_keyfile": str(file)}
+    config.save_config("fastapi", values, paths.CORE)
+    closed.chmod(0)
+    try:
+        said = refused("serve")
+    finally:
+        closed.chmod(0o700)
+    assert said == f"tls_certfile not found: {file}\n"
+
+
 def test_serve_refuses_bad_tls_files(tmp_path: Path) -> None:
     """One line, not a traceback."""
     bad = tmp_path / "bad.pem"

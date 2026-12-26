@@ -1,6 +1,9 @@
 """Starting, watching and stopping."""
 
+import os
+import signal
 import socket
+import time
 
 import pytest
 
@@ -120,3 +123,51 @@ def test_ctrl_c_and_no_carries_on(monkeypatch: pytest.MonkeyPatch) -> None:
         lifecycle.monitor_until_dead_or_confirm_exit(
             "server", Service(KeyboardInterrupt, True, False), interval=0
         )
+
+
+def signalled(number: int) -> None:
+    """Send this process a signal, which arrives before the next line."""
+    os.kill(os.getpid(), number)
+
+
+def test_it_ticks_until_sigterm(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without asking, and the handlers are put back."""
+    monkeypatch.setattr("builtins.input", lambda question: pytest.fail("it asked"))
+    before = [signal.getsignal(number) for number in (signal.SIGINT, signal.SIGTERM)]
+    ticks: list[int] = []
+
+    def tick() -> None:
+        ticks.append(1)
+        if len(ticks) == 3:
+            signalled(signal.SIGTERM)
+
+    lifecycle.run_until_stopped("it", tick, 0.01)
+    assert len(ticks) == 3
+    assert [signal.getsignal(number) for number in (signal.SIGINT, signal.SIGTERM)] == before
+
+
+def test_ctrl_c_asks_before_it_stops_ticking(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No carries on."""
+    answers, asked, ticks = iter(["n", "y"]), [], []
+    monkeypatch.setattr("builtins.input", lambda question: asked.append(question) or next(answers))
+
+    def tick() -> None:
+        ticks.append(1)
+        signalled(signal.SIGINT)
+
+    lifecycle.run_until_stopped("it", tick, 0.01)
+    assert asked == ["Stop it? [Y/n] "] * 2
+    assert len(ticks) == 2
+
+
+@pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM])
+def test_a_signal_ends_the_open_question(monkeypatch: pytest.MonkeyPatch, number: int) -> None:
+    """A second Ctrl+C means yes, and a service manager is not left waiting."""
+
+    def unanswered(question: str) -> str:
+        signalled(number)
+        time.sleep(1)
+        pytest.fail("the question stayed open")
+
+    monkeypatch.setattr("builtins.input", unanswered)
+    lifecycle.run_until_stopped("it", lambda: signalled(signal.SIGINT), 0.01)

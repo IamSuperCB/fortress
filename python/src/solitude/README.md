@@ -109,9 +109,23 @@ need what they fetch named exactly (a study, series or instance UID, or a patien
 
 ### Being called
 
-The listener is off until you turn it on, and then refuses everyone until you list who may call. Its settings are
-the core document `dicom_scp`. **No command starts it yet**; that comes with the next step. The
-[dicom README](../iamsupercb/dicom/README.md#the-listener) says what it does.
+The listener is off until you turn it on, and then refuses everyone until you list who may call. `solitude serve`
+runs it beside the web server; `dicom scp serve` runs it alone.
+
+```bash
+uv run solitude dicom scp enable
+uv run solitude dicom scp ae callers add SOLITUDE CT1 --host 10.0.0.0/24    # who may call
+uv run solitude dicom scp ae add RESEARCH work                              # another AE title, for a profile
+uv run solitude dicom scp ae destinations add SOLITUDE WS 10.0.0.7 11112    # where C-MOVE may send
+uv run solitude dicom scp settings                                          # everything, as it is stored
+uv run solitude dicom scp settings set --host 0.0.0.0 --port 11120
+uv run solitude dicom scp serve                                             # Ctrl+C asks before stopping
+```
+
+It starts as the AE title `SOLITUDE`, serving the `default` profile on `127.0.0.1:11112`, so only this machine
+reaches it until you change the host. A running server takes a change within 3 seconds. Don't run `dicom scp serve`
+while `solitude serve` runs with the listener on: they want the same port. The
+[dicom README](../iamsupercb/dicom/README.md#the-listener) says what the listener does.
 
 ## Web server
 

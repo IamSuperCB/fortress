@@ -13,10 +13,10 @@ The library the `solitude` and `multitude` apps share.
 | `profiles` | Create, clone, delete and reset profiles |
 | `documents` | The documents that have a model: checking them, and showing them without secrets |
 | `commands` | `register(app, name)`: the command line both apps share |
-| `overview` | `overview()`: the app's folders and document names, for the Workbench |
+| `overview` | `overview()`: the app's folders, document names and where it listens, for the Workbench |
 | [`notes`](notes/README.md) | Markdown and text notes kept as files, with their commands |
 | [`dicom`](dicom/README.md) | DICOM archives, lossless conversion, drawing and TLS, with their commands |
-| `lifecycle` | Port checks, and watching long-running services |
+| `lifecycle` | Port checks, and running and watching long-running services |
 | `locks` | A lock that other processes and threads respect |
 | `fastapi` | The web server: `create_app`, sign-in and tokens, the routes under `api/`, and serving the web UI |
 | `clikit` | `fail` and `cli_errors` for command lines |

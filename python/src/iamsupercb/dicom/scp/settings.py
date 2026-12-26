@@ -81,7 +81,8 @@ class ScpSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool = False
-    host: str = Field("127.0.0.1", min_length=1)
+    #: An address or a name. It is logged, and can be set over the web.
+    host: str = Field("127.0.0.1", max_length=253, pattern=r"^[A-Za-z0-9._:%-]+$")
     port: int = Field(default_factory=_default_port, ge=1, le=65535)
     timeout: int = Field(30, ge=1)
     max_pdu_length: int = Field(16382, ge=0)
@@ -129,11 +130,13 @@ def _from_environment() -> ScpSettings:
 def scp_lock() -> Iterator[None]:
     """Alone with the document, across processes. Don't take it twice."""
     folder = paths.core_dirs().ephemeral
-    try:
-        make_private_dirs(folder)
-    except OSError as error:
-        raise StorageError(f"the SCP settings can't be locked: {error.strerror}") from None
-    with locked(folder / LOCK_NAME):
+    with contextlib.ExitStack() as held:
+        # Only the taking: a failure inside the block is not the lock's.
+        try:
+            make_private_dirs(folder)
+            held.enter_context(locked(folder / LOCK_NAME))
+        except OSError as error:
+            raise StorageError(f"the SCP settings can't be locked: {error.strerror}") from None
         yield
 
 
@@ -142,6 +145,15 @@ def load_scp_settings() -> ScpSettings:
     value = config.load_or_seed_config(
         DOCUMENT, lambda: _from_environment().model_dump(mode="json"), logger, paths.CORE
     )
+    return validate_document(value)
+
+
+def peek_scp_settings() -> ScpSettings:
+    """The settings the listener would use, creating nothing."""
+    try:
+        value = config.load_config(DOCUMENT, paths.CORE)
+    except ConfigNotFoundError:
+        return _from_environment()
     return validate_document(value)
 
 

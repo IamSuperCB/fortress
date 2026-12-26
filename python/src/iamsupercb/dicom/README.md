@@ -15,7 +15,7 @@ DICOM: one archive per profile, lossless conversion, drawing, and asking and bei
 | `remote` | AE titles, allowed callers and destinations |
 | `sop_classes`, `status`, `transfer_syntaxes` | The constants of the standard, and naming a transfer syntax |
 | `netlog` | Stops `pydicom` and `pynetdicom` from logging, as their messages can name a patient |
-| `cli`, `archive_cli`, `filter_options` | The `dicom` commands, described in the [app's README](../../solitude/README.md#dicom) |
+| `cli`, `archive_cli`, `filter_options`, `scp/cli`, `scp/ae_cli`, `scu/cli` | The `dicom` commands, described in the [app's README](../../solitude/README.md#dicom) |
 
 `pydicom` and `pynetdicom` load only when something needs them.
 
@@ -158,19 +158,33 @@ timeout or TLS, including a renewed certificate file, opens a new socket and lea
 Disabling the listener, or a document that can't be read, ends them. A start that fails, such as on a port in use,
 is tried again only when the settings or the TLS files change.
 
-No command or server starts it yet. From Python:
+### Running it
 
-```python
-from iamsupercb import paths
-from iamsupercb.dicom.scp.service import ScpService
+- The web server (`solitude serve`, `multitude serve`) starts it, looks at the document every 3 seconds, and stops
+  it when it stops. A listener that fails is logged, and the web server carries on.
+- `dicom scp serve` runs it alone, and does the same. It won't start while the listener is off or has no AE title.
+  Ctrl+C asks before stopping; `SIGTERM` stops at once.
 
-paths.use_app("solitude")
-service = ScpService()
-service.start()
-service.refresh()  # call now and then, to apply changes to the document
-service.status()
-service.stop()
-```
+The commands are in the [app's README](../../solitude/README.md#being-called).
+
+### Over the web
+
+Under `/api/core/dicom`, with a session. In `multitude` only the server's own account, signed in with its password,
+may use these: anyone else gets `403`.
+
+| Route | What it does |
+| --- | --- |
+| `GET /scp` | The state, the port and what each AE title received |
+| `GET`, `PATCH /scp/settings` | The settings; a change answers `{settings, restarts_listener}` |
+| `GET`, `POST /scp/ae-titles` | List; add (`ae_title`, `profile` and any other field of an AE title) |
+| `GET`, `PUT`, `DELETE /scp/ae-titles/{ae_title}` | Read; serve another profile (`{profile}`); remove |
+| `POST`, `DELETE .../callers` | Allow `{ae_title, host}`; remove with `?caller=CT1` (repeatable) and `&host=` |
+| `PUT .../allow-any-caller` | `{allow}` |
+| `POST`, `DELETE .../destinations` | Add `{ae_title, host, port, tls}`; remove with `?destination=WS` (repeatable) |
+
+A change is the same one the command line makes, applies at once and is logged with who made it. A refusal is
+`404` (not there), `409` (there already, or callers are listed) or `422` (not a valid value). No answer holds a
+server path: the settings only say whether each TLS file is set, and the files are set from the command line.
 
 ## Logging
 

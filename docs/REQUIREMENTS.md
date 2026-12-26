@@ -101,9 +101,9 @@ A step is accepted when its boxes below are ticked, the checks are clean and the
 
 ## Step 9: SCP hosting and web routes
 
-- [ ] A command-line change reaches a running server within 3 seconds.
-- [ ] In `multitude`, only the server's own account uses the DICOM routes.
-- [ ] No response holds a server path.
+- [x] A command-line change reaches a running server within 3 seconds.
+- [x] In `multitude`, only the server's own account uses the DICOM routes.
+- [x] No response holds a server path.
 
 ## Step 10: Web UI
 

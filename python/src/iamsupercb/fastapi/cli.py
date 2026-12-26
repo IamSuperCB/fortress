@@ -1,5 +1,6 @@
 """The `serve` and `fastapi` commands. The server's libraries load only when one runs."""
 
+import os
 from pathlib import Path
 from typing import Annotated
 
@@ -25,7 +26,8 @@ def serve() -> None:
         settings = load_fastapi_settings()
         for field in ("tls_certfile", "tls_keyfile"):
             value = getattr(settings, field)
-            if value and not Path(value).is_file():
+            # Not `Path.is_file()`, which raises for a folder that can't be entered.
+            if value and not os.path.isfile(value):
                 fail(f"{field} not found: {value}")
         configure_logging(settings.log_level)
         app = create_app(settings)

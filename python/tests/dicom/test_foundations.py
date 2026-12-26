@@ -101,7 +101,8 @@ def test_ae_titles(title: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "title", ["", "x" * 17, " lead", "trail ", "   ", "a\\b", "a/b", "tab\there", "é", "a\n"]
+    "title",
+    ["", "x" * 17, " lead", "trail ", "   ", "a\\b", "a/b", "tab\there", "é", "a\n", ".", ".."],
 )
 def test_ae_titles_refused(title: str) -> None:
     """A backslash separates values, and a slash would end a web address."""
@@ -132,11 +133,31 @@ def test_who_may_call(host: str, address: str, allowed: bool) -> None:
     assert not caller.allows("OTHER", address)
 
 
-@pytest.mark.parametrize("host", ["server.example", "10.0.0.0/33", "10.0.0.256"])
+@pytest.mark.parametrize(
+    "host",
+    [
+        "server.example",
+        "10.0.0.0/33",
+        "10.0.0.256",
+        "fe80::1%a\nb",
+        "fe80::1% a",
+    ],
+)
 def test_a_caller_is_not_named_by_host_name(host: str) -> None:
     """A name could be made to point anywhere."""
     with pytest.raises(ValidationError, match="IP address or subnet"):
         AllowedCaller(ae_title="SCU", host=host)
+
+
+def test_a_caller_with_a_very_long_host() -> None:
+    """No address is longer than a name can be."""
+    with pytest.raises(ValidationError, match="at most 253"):
+        AllowedCaller(ae_title="SCU", host="::1%" + "a" * 250)
+
+
+def test_a_caller_on_a_named_interface() -> None:
+    """A zone that names an interface is part of an address."""
+    assert AllowedCaller(ae_title="SCU", host="fe80::1%eth0.100").host == "fe80::1%eth0.100"
 
 
 def test_a_destination() -> None:

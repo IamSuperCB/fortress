@@ -28,5 +28,13 @@ The command line is that account: it sees the same private notes as signing in w
 Microsoft user is someone else, with their own; a new key is a new user. Registered folders have no visibility:
 everyone signed in can read them, and change the writeable ones.
 
+## DICOM
+
+[As in `solitude`](../solitude/README.md#dicom), except that the listener is the AE title `MULTITUDE` on port
+11113. DICOM has no users, so over the web only the server's own account, signed in with its password, can see or
+change the listener.
+
+## Over the web
+
 Settings, folders and documents can be read over the web only by the server's own account, signed in with its
 password. Others get `403`, and can still list the profiles and see which system the server runs on.

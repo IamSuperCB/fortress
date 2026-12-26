@@ -1,6 +1,7 @@
 """Other DICOM systems: AE titles, who may call, and where to send."""
 
 import ipaddress
+import re
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -17,6 +18,9 @@ def validate_ae_title(value: str) -> str:
         raise InvalidValueError("an AE title is printable ASCII without \\ or /")
     if value != value.strip():
         raise InvalidValueError("an AE title has no space at either end")
+    # A browser takes these for steps in an address.
+    if value in {".", ".."}:
+        raise InvalidValueError("an AE title can't be . or ..")
     return value
 
 
@@ -33,7 +37,7 @@ class _Peer(BaseModel):
 class AllowedCaller(_Peer):
     """A calling AE title that is accepted, from any host or from an address or subnet."""
 
-    host: str = ""
+    host: str = Field("", max_length=253)
 
     @field_validator("host")
     @classmethod
@@ -41,6 +45,9 @@ class AllowedCaller(_Peer):
         """An address or subnet: a name could be made to point anywhere."""
         if not value:
             return value
+        # `ipaddress` takes any text after a `%`, line breaks too, and a host goes into the log.
+        if not re.fullmatch(r"[A-Za-z0-9._:%/-]+", value):
+            raise InvalidValueError("a caller's host is an IP address or subnet")
         try:
             ipaddress.ip_network(value, strict=False)
         except ValueError:

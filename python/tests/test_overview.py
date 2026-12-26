@@ -82,3 +82,38 @@ def test_a_broken_server_document_does_not_hide_the_rest(app_root: Path) -> None
     assert "port" in found["server"]["error"]
     assert "secret-port" not in found["server"]["error"]
     assert names(found["core"]) == ["fastapi"]
+
+
+def test_the_dicom_listener_is_shown_without_being_set_up(
+    app_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As it would be, creating nothing."""
+    monkeypatch.setenv("IAMSUPERCB_DICOM_SCP_PORT", "11199")
+    assert overview()["dicom_scp"] == {
+        "enabled": False,
+        "host": "127.0.0.1",
+        "port": 11199,
+        "tls": False,
+        "ae_titles": [{"ae_title": APP.upper(), "profile": "default"}],
+        "error": None,
+    }
+    assert config.config_names(paths.CORE) == []
+
+
+def test_the_dicom_listener_as_its_document_has_it(app_root: Path) -> None:
+    """Whether TLS is on, never where its files are."""
+    config.save_config(
+        "dicom_scp", {"enabled": True, "tls_certfile": "/x/cert.pem", "ae_titles": {}}, paths.CORE
+    )
+    found = overview()["dicom_scp"]
+    assert (found["enabled"], found["tls"], found["ae_titles"]) == (True, True, [])
+    assert "/x/cert.pem" not in json.dumps(found)
+
+
+def test_a_dicom_document_that_can_not_be_read(app_root: Path) -> None:
+    """Said, without failing the rest."""
+    config.save_config("dicom_scp", {"port": "SECRET"}, paths.CORE)
+    found = overview()
+    assert set(found["dicom_scp"]) == {"error"}
+    assert "port" in found["dicom_scp"]["error"] and "SECRET" not in found["dicom_scp"]["error"]
+    assert found["app"] == APP

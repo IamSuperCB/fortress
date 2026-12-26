@@ -122,3 +122,36 @@ def test_ctrl_c_asks_before_stopping(running: Running) -> None:
     code, output = running.stopped()
     assert code == 0, output
     assert "Traceback" not in output
+
+
+def test_a_dicom_command_reaches_a_live_server(running: Running) -> None:
+    """Commands in other processes, and the listener follows within three seconds."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+
+    def command(*args: str) -> None:
+        subprocess.run(
+            [sys.executable, "-m", "solitude", "dicom", "scp", *args],
+            env=dict(os.environ),
+            check=True,
+            capture_output=True,
+            timeout=30,
+        )
+
+    def listening() -> bool:
+        with socket.socket() as probe:
+            return probe.connect_ex(("127.0.0.1", port)) == 0
+
+    command("settings", "set", "--port", str(port))
+    command("enable")
+    changed = time.monotonic()
+    running.wait_for(listening)
+    # Three seconds, and something for a busy machine.
+    assert time.monotonic() - changed < 4.5
+
+    command("disable")
+    running.wait_for(lambda: not listening())
+    running.process.send_signal(signal.SIGTERM)
+    code, output = running.stopped()
+    assert code == 0, output

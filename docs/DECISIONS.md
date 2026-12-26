@@ -91,6 +91,12 @@ Made on 2026-12-25.
 | 8 | A value that can't be decoded is left out of a C-FIND: the listener answers it empty, and `scu find` says so and exits 1 | One damaged element must not lose every match |
 | 9 | No `SIGUSR1` refresh | Nothing sends the signal; the 3-second check covers it |
 | 9 | SCP settings responses say only whether each TLS file is set; paths are set from the command line | DICOM responses hold no server path |
+| 9 | A change made over the web applies before it is answered; one made by a command within 3 seconds | The status shown after a change should be true |
+| 9 | `dicom scp serve` won't start while the listener is off or has no AE title; while it runs it follows the document as the server does | "Off by default" holds for it too, and `disable` means off everywhere |
+| 9 | `PUT .../ae-titles/{ae_title}` changes only the profile; `PUT .../allow-any-caller` takes `{allow}`; callers and destinations are removed by query parameter | The inherited text gives no shapes |
+| 9 | In `overview`, `dicom_scp.ae_titles` is a list of `{ae_title, profile}` | The inherited text gives no shape |
+| 9 | An AE title can't be `.` or `..` | A browser takes them for steps in an address |
+| 9 | The listener's `host` is letters, digits and `. _ : % -` | It is logged, and can now be set over the web |
 | 10 | The `profile.ts` test moves to the step that creates the file | The test came first |
 | 10 | A Python test checks every endpoint in `contract.json` exists | A missing route showed only in the running UI |
 | 10 | Notes render without raw HTML, and Mermaid runs in strict mode | Shared notes run in other users' browsers |

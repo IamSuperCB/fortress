@@ -8,6 +8,7 @@ import typer
 from iamsupercb.clikit import cli_errors, fail
 from iamsupercb.dicom.archive_cli import archive_commands
 from iamsupercb.dicom.errors import DicomError
+from iamsupercb.dicom.scp.cli import scp_commands
 from iamsupercb.dicom.scu.cli import scu_commands
 
 
@@ -66,5 +67,6 @@ def dicom_commands() -> typer.Typer:
     group.command()(syntaxes)
     group.command()(render)
     group.add_typer(archive_commands(), name="archive")
+    group.add_typer(scp_commands(), name="scp")
     group.add_typer(scu_commands(), name="scu")
     return group

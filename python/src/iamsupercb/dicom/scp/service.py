@@ -13,6 +13,9 @@ from iamsupercb.dicom.scp.settings import AeTitle, ScpSettings, ensure_document,
 from iamsupercb.errors import CoreError
 from iamsupercb.log import get_logger
 
+#: How often whoever runs a listener looks at its document.
+REFRESH_SECONDS = 3.0
+
 logger = get_logger(__name__)
 
 
@@ -84,8 +87,14 @@ def _needs_restart(settings: ScpSettings) -> tuple[object, ...]:
     )
 
 
+def restarts_listener(before: ScpSettings, after: ScpSettings) -> bool:
+    """Whether a change makes a running listener open its port again."""
+    return _needs_restart(before) != _needs_restart(after)
+
+
 class ScpService(ScpEvents):
-    """Start, follow, stop and describe the listener. `refresh` may be called at any time."""
+    """Start, follow, stop and describe the listener. `refresh` may be called at any time, and
+    does nothing until `start`."""
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
@@ -100,7 +109,8 @@ class ScpService(ScpEvents):
         self._state = ScpState.DISABLED
         self._detail: str | None = None
         self._said: tuple[ScpState, str | None] | None = None
-        self._stopped = False
+        self._stopped = True
+        self._fault: str | None = None
 
     def accepted(self, ae_title: str) -> None:
         """Note that an AE title was used."""
@@ -119,9 +129,22 @@ class ScpService(ScpEvents):
             self._stopped = False
             try:
                 ensure_document()
-            except CoreError:
-                pass  # `refresh` reports it
-            self.refresh(force=True)
+            except (CoreError, OSError):
+                pass  # `refresh` reports what stops it serving
+            self.tend(force=True)
+
+    def tend(self, force: bool = False) -> None:
+        """`refresh` for a timer: what it raises is logged, once for each kind, and goes no
+        further."""
+        try:
+            self.refresh(force)
+        except Exception as error:  # noqa: BLE001 - whoever keeps time must not be stopped by this
+            kind = type(error).__name__
+            if kind != self._fault:
+                self._fault = kind
+                logger.error("The DICOM SCP could not be brought up to date (%s)", kind)
+        else:
+            self._fault = None
 
     def refresh(self, force: bool = False) -> None:
         """Apply the document if it changed. With `force`, try again what failed."""

@@ -52,6 +52,7 @@ def readable(app: FastAPI) -> list[str]:
         # A note or picture needs a name: `test_note_routes` covers those.
         if "get" in methods and "/msal/" not in path and not path.endswith(("/note", "/image")):
             path = path.replace("{profile}", "default").replace("{location}", "core")
+            path = path.replace("{ae_title}", app.title.upper())
             if "{name}" in path:
                 core = path.startswith("/api/core/")
                 names = config.config_names(paths.CORE if core else "default")
@@ -73,7 +74,7 @@ def test_only_health_and_sign_in_need_no_session(app: FastAPI, client: TestClien
             assert response.status_code == 401, address
             assert response.headers["www-authenticate"] == "Bearer"
             closed.append(path)
-    assert len(closed) == 31
+    assert len(closed) == 44
 
 
 def test_no_response_holds_a_secret(data_home: Path) -> None:

@@ -94,7 +94,13 @@ def test_both_apps_have_the_same_commands() -> None:
         "locations",
     }
     assert set(tree["notes"]["locations"]) == {"list", "add", "remove"}
-    assert set(tree["dicom"]) == {"syntaxes", "render", "archive", "scu"}
+    assert set(tree["dicom"]) == {"syntaxes", "render", "archive", "scp", "scu"}
+    scp = tree["dicom"]["scp"]
+    assert set(scp) == {"serve", "enable", "disable", "settings", "ae"}
+    assert set(scp["settings"]) == {"set"}
+    assert set(scp["ae"]) == {"list", "add", "remove", "callers", "destinations"}
+    assert set(scp["ae"]["callers"]) == {"list", "add", "remove"}
+    assert set(scp["ae"]["destinations"]) == {"list", "add", "remove"}
     assert set(tree["dicom"]["scu"]) == {"echo", "store", "find", "get", "move"}
     assert set(tree["dicom"]["archive"]) == {"copy", "move"}
     assert set(tree["fastapi"]) == {"settings", "auth"}

@@ -1,17 +1,22 @@
 """Builds the web app."""
 
+import contextlib
+from collections.abc import AsyncIterator
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from iamsupercb import __version__, paths
+from iamsupercb.dicom.scp.service import ScpService
 from iamsupercb.errors import CoreError, NoteError
 from iamsupercb.fastapi import api
 from iamsupercb.fastapi.api.notes import note_error
 from iamsupercb.fastapi.auth.idp import IdentityProvider
 from iamsupercb.fastapi.auth.settings import AuthSettings, load_auth_settings
 from iamsupercb.fastapi.limits import MAX_BODY_BYTES
+from iamsupercb.fastapi.scp_host import host_scp
 from iamsupercb.fastapi.settings import FastapiSettings, is_loopback, load_fastapi_settings
 from iamsupercb.fastapi.spa import mount_spa
 from iamsupercb.log import get_logger
@@ -44,6 +49,13 @@ def _server_fault(request: Request, error: CoreError) -> JSONResponse:
     return JSONResponse({"detail": "The server can't use its data."}, status_code=500)
 
 
+@contextlib.asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """What runs beside the web app."""
+    async with host_scp(app.state.scp):
+        yield
+
+
 def create_app(
     settings: FastapiSettings | None = None, auth: AuthSettings | None = None
 ) -> FastAPI:
@@ -59,6 +71,7 @@ def create_app(
         redoc_url="/redoc" if loopback else None,
         max_body_size=MAX_BODY_BYTES,
         telemetry=_NO_TELEMETRY,
+        lifespan=_lifespan,
     )
     if loopback:
         # Refuses another site's page that reaches this machine by rebinding its name in DNS.
@@ -69,6 +82,7 @@ def create_app(
             www_redirect=False,
         )
     app.state.settings = settings
+    app.state.scp = ScpService()
     app.state.idp = IdentityProvider(name, auth or load_auth_settings())
     app.add_exception_handler(RequestValidationError, _invalid_request)
     app.add_exception_handler(CoreError, _server_fault)
