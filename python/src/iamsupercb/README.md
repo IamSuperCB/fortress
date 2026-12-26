@@ -11,6 +11,9 @@ The library the `solitude` and `multitude` apps share.
 | `paths` | Where data lives: the app, its core scope and its profiles |
 | `config` | JSON config documents, first-write-wins seeding and redaction |
 | `profiles` | Create, clone, delete and reset profiles |
+| `documents` | The documents that have a model: checking them, and showing them without secrets |
+| `commands` | `register(app, name)`: the command line both apps share |
+| `overview` | `overview()`: the app's folders and document names, for the Workbench |
 | `lifecycle` | Port checks, and watching long-running services |
 | `clikit` | `fail` and `cli_errors` for command lines |
 

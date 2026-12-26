@@ -170,3 +170,16 @@ def test_filesystem_failures_are_storage_errors(
         with pytest.raises(StorageError, match=message) as raised:
             remove("work")
         assert str(app_root) not in str(raised.value)
+
+
+def test_a_list_that_cannot_be_read_is_a_storage_error(
+    app_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unreadable profiles folder is one line."""
+
+    def denied(self: Path) -> None:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(Path, "iterdir", denied)
+    with pytest.raises(StorageError, match="can't be listed"):
+        profiles.profile_names()

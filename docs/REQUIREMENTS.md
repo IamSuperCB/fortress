@@ -49,10 +49,10 @@ A step is accepted when its boxes below are ticked, the checks are clean and the
 
 ## Step 3: Command line and the two apps
 
-- [ ] `solitude` and `multitude` have the same command tree and separate data.
-- [ ] A missing profile is a one-line error.
-- [ ] `config set` refuses reserved core documents and invalid known documents (each as its model arrives).
-- [ ] `overview` returns names and folders, never document contents, and creates nothing.
+- [x] `solitude` and `multitude` have the same command tree and separate data.
+- [x] A missing profile is a one-line error.
+- [x] `config set` refuses reserved core documents and invalid known documents (each as its model arrives).
+- [x] `overview` returns names and folders, never document contents, and creates nothing.
 
 ## Step 4: Web server and sign-in
 

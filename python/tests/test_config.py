@@ -271,6 +271,7 @@ def test_secrets_are_hidden_by_name(key: str) -> None:
         ),
         ("https://h/p?token=ab;cd&page=2", "https://h/p?token=<redacted>&page=2"),
         ("https://h/p?a=1;token=abc", "https://h/p?a=1;token=<redacted>"),
+        ("https://h/p?token=ab;key=cd&page=2", "https://h/p?token=<redacted>&page=2"),
         ("https://user@host/path?page=2", "https://user@host/path?page=2"),
         ("https://host:8000/path", "https://host:8000/path"),
     ],
@@ -278,6 +279,12 @@ def test_secrets_are_hidden_by_name(key: str) -> None:
 def test_secrets_in_urls_are_hidden(text: str, shown: str) -> None:
     """A password or sensitive parameter inside a URL is scrubbed."""
     assert config.redact_sensitive_values({"url": text}) == {"url": shown}
+
+
+def test_any_number_of_parameters_is_scrubbed_without_recursing() -> None:
+    """A very long run of parameters is handled, and a secret after it is still hidden."""
+    shown = config.redact_sensitive_values("?a=" * 5000 + "&token=hunter2")
+    assert shown == "?a=" * 5000 + "&token=<redacted>"
 
 
 def test_secrets_are_hidden_by_type() -> None:

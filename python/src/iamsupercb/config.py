@@ -33,7 +33,8 @@ _SENSITIVE_WORDS = (
 # Query parameters that carry a secret under a name too short to match by part of a word.
 _SENSITIVE_PARAMETERS = frozenset({"auth", "code", "key", "pwd", "sig", "signature"})
 _URL_PASSWORD = re.compile(r"(://[^\s/?#:@]*:)[^\s/]*(?=@)")
-_QUERY_PARAMETER = re.compile(r"([?&;#])([^=&?#;\s]+)=([^&#\s]*)")
+_PARAMETER_NAME = re.compile(r"[?&;#]([^=&?#;\s]+)=")
+_PARAMETER_END = re.compile(r"[&#\s]")
 
 
 def _normalize(name: str) -> str:
@@ -177,21 +178,26 @@ def _is_sensitive(key: str) -> bool:
     return any(word in flat for word in _SENSITIVE_WORDS)
 
 
-def _scrub_parameter(match: re.Match[str]) -> str:
-    """A query parameter fit to show."""
-    lead, key, value = match.groups()
-    name = unquote(key)
-    if _is_sensitive(name) or name.lower() in _SENSITIVE_PARAMETERS:
-        value = REDACTED
-    else:  # a `;` may start another parameter
-        value = _QUERY_PARAMETER.sub(_scrub_parameter, value)
-    return f"{lead}{key}={value}"
+def _scrub_parameters(text: str) -> str:
+    """Text with the values of sensitive query parameters replaced."""
+    # A loop over the names, so that any number of parameters costs no recursion.
+    pieces = []
+    done = 0
+    for found in _PARAMETER_NAME.finditer(text):
+        if found.start() < done:  # inside a value that was just replaced
+            continue
+        name = unquote(found[1])
+        if _is_sensitive(name) or name.lower() in _SENSITIVE_PARAMETERS:
+            end = _PARAMETER_END.search(text, found.end())
+            pieces.append(text[done : found.end()] + REDACTED)
+            done = end.start() if end else len(text)
+    pieces.append(text[done:])
+    return "".join(pieces)
 
 
 def _scrub(text: str) -> str:
     """Text fit to show: secrets written into a URL are replaced."""
-    text = _URL_PASSWORD.sub(rf"\1{REDACTED}", text)
-    return _QUERY_PARAMETER.sub(_scrub_parameter, text)
+    return _scrub_parameters(_URL_PASSWORD.sub(rf"\1{REDACTED}", text))
 
 
 def redact_sensitive_values(value: Any) -> Any:

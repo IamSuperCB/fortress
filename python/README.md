@@ -4,12 +4,11 @@ One uv project, `iamsupercb`, with three packages under `src/`:
 
 | Package | What it is for |
 | --- | --- |
-| `iamsupercb` | The library the two apps share |
-| `solitude` | The single-user app |
-| `multitude` | The multi-user app |
+| [`iamsupercb`](src/iamsupercb/README.md) | The library the two apps share |
+| [`solitude`](src/solitude/README.md) | The single-user app |
+| [`multitude`](src/multitude/README.md) | The multi-user app |
 
-The library's core is built (see [its README](src/iamsupercb/README.md)). The apps are still empty: there are no
-commands or server yet.
+Both apps manage settings and profiles from the command line. There is no server yet.
 
 ## Commands
 
@@ -21,6 +20,7 @@ uv run pytest                # tests with coverage
 uv run ruff check .          # lint
 uv run ruff format --check . # formatting
 uv lock --check              # the lock file is current
+uv run solitude --help       # the single-user app; multitude likewise
 ```
 
 The tests also check the repository: every copy of the version agrees (`tests/test_versions.py`) and each project

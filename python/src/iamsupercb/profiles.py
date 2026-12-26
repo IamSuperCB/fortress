@@ -1,7 +1,6 @@
 """Named profiles, each with its own settings and working data."""
 
 import shutil
-from pathlib import Path
 
 from iamsupercb import config, paths
 from iamsupercb.errors import ProfileError, StorageError
@@ -10,14 +9,15 @@ from iamsupercb.permissions import restrict_to_owner
 
 def profile_names() -> list[str]:
     """Every profile, spelled as its folder is."""
-    return sorted(
-        (
+    try:
+        names = [
             entry.name
             for entry in paths.profiles_root().iterdir()
             if entry.is_dir() and paths.is_name(entry.name)
-        ),
-        key=str.lower,
-    )
+        ]
+    except OSError as error:
+        raise StorageError(f"the profiles can't be listed: {error.strerror}") from error
+    return sorted(names, key=str.lower)
 
 
 def current_profile() -> str:
@@ -74,32 +74,34 @@ def clone_profile(source: str, new_name: str) -> str:
     return created
 
 
-def _removable(name: str, action: str) -> Path:
-    """The folder of a profile whose contents may be removed."""
-    if name.lower() == paths.active_profile().lower():
-        raise ProfileError(f"profile {name} is in use, so it can't be {action}")
-    folder = paths.profiles_root() / name
-    if folder.is_symlink():
-        raise ProfileError(f"profile {name} is a link, so it can't be {action}: do it by hand")
-    return folder
+def check_removable(name: str, *, delete: bool) -> str:
+    """The folder name of a profile that may be deleted, or reset if `delete` is false."""
+    found = resolve(name)
+    if delete and found.lower() == paths.DEFAULT_PROFILE:
+        raise ProfileError("the default profile can't be deleted")
+    action = "deleted" if delete else "reset"
+    if found.lower() == paths.active_profile().lower():
+        raise ProfileError(
+            f"profile {found} is in use, so it can't be {action}: name another with --profile"
+        )
+    if (paths.profiles_root() / found).is_symlink():
+        raise ProfileError(f"profile {found} is a link, so it can't be {action}: do it by hand")
+    return found
 
 
 def delete_profile(name: str) -> None:
     """Remove a profile and everything in it."""
-    found = resolve(name)
-    if found.lower() == paths.DEFAULT_PROFILE:
-        raise ProfileError("the default profile can't be deleted")
-    folder = _removable(found, "deleted")
+    found = check_removable(name, delete=True)
     try:
-        shutil.rmtree(folder)
+        shutil.rmtree(paths.profiles_root() / found)
     except OSError as error:
         raise StorageError(f"profile {found} could not be deleted: {error.strerror}") from error
 
 
 def reset_profile(name: str) -> None:
     """Remove everything in a profile and keep the profile."""
-    found = resolve(name)
-    folder = _removable(found, "reset")
+    found = check_removable(name, delete=False)
+    folder = paths.profiles_root() / found
     if not folder.is_dir():
         return
     try:

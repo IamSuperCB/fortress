@@ -32,7 +32,9 @@ Made on 2026-12-25.
 | 2 | Writing a document never creates a profile | A mistyped name would otherwise make one |
 | 2 | `delete` and `reset` refuse a profile folder that is a link | They would act on a folder outside the data folder |
 | 2, 8 | A profile that an SCP AE title serves can't be deleted | The listener would be left pointing at nothing |
-| 3 | `config set` validates the documents the app knows | It could write an invalid settings document |
+| 3 | `config set` validates the documents the app knows, and `show` refuses one that no longer fits its model. Each model is entered in `documents.MODELS` by the step that adds it | It could write an invalid settings document, and without the model a secret can't be told apart |
+| 3 | `overview` lists profiles as objects with a `name`, and omits `server` and `dicom_scp` until they exist | The inherited text gives no shape for the list |
+| 3 | `redact_sensitive_values` scans URL parameters in a loop | Recursion failed on a very long run of them |
 | 3 | Server paths may appear in local command output, including `overview`. See the rule in [`REQUIREMENTS.md`](REQUIREMENTS.md#every-step) | The inherited rule banned what `overview` is defined to return |
 | 4 | `MAX_IMAGE_BYTES` is defined with the request body limit | The server needs it before notes exist |
 | 4 | Add a logout route; keep used refresh-token ids on disk | A token lasted 7 days after sign-out and could be reused after a restart |
