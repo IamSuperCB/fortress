@@ -8,6 +8,7 @@ import typer
 from iamsupercb.clikit import cli_errors, fail
 from iamsupercb.dicom.archive_cli import archive_commands
 from iamsupercb.dicom.errors import DicomError
+from iamsupercb.dicom.scu.cli import scu_commands
 
 
 def syntaxes() -> None:
@@ -59,8 +60,11 @@ def render(
 
 def dicom_commands() -> typer.Typer:
     """The `dicom` group."""
-    group = typer.Typer(no_args_is_help=True, help="DICOM: the archive, conversion and drawing.")
+    group = typer.Typer(
+        no_args_is_help=True, help="DICOM: the archive, conversion, drawing and networking."
+    )
     group.command()(syntaxes)
     group.command()(render)
     group.add_typer(archive_commands(), name="archive")
+    group.add_typer(scu_commands(), name="scu")
     return group

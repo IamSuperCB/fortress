@@ -119,9 +119,9 @@ class LazyArchive:
             raise DicomNotFoundError("there is no such instance in the archive")
         return found
 
-    def store(self, dataset: "Dataset") -> None:
+    def store(self, dataset: "Dataset", data: bytes | None = None) -> None:
         """Keep an instance, making the archive if this is its first."""
-        open_repo(self.root, self.requested).store(dataset)
+        open_repo(self.root, self.requested).store(dataset, data)
 
     def retrieve(self, uid: str) -> "Dataset":
         """A whole instance."""

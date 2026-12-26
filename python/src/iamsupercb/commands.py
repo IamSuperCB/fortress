@@ -75,7 +75,8 @@ def _config_commands(scope: paths.Scope, description: str) -> typer.Typer:
                 fail(f"{name} is written by its own commands and can't be set here")
             value = _read_object(text, file)
             documents.check_document(name, value, scope)
-            config.save_config(name, value, scope)
+            with documents.changing(name, scope):
+                config.save_config(name, value, scope)
 
     return group
 
@@ -149,6 +150,8 @@ def register(app: typer.Typer, name: str) -> None:
         ] = paths.DEFAULT_PROFILE,
     ) -> None:
         """Settings, profiles and data of this app."""
+        # For the groups below `dicom` that act on the profile, to set it themselves.
+        context.obj = profile
         with cli_errors():
             configure_logging("info")
             paths.use_app(name)

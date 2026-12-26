@@ -10,8 +10,9 @@ if TYPE_CHECKING:
 class DicomRepo(Protocol):
     """A store of DICOM instances, each known by its SOP Instance UID."""
 
-    def store(self, dataset: "Dataset") -> None:
-        """Keep an instance, replacing one with the same SOP Instance UID."""
+    def store(self, dataset: "Dataset", data: bytes | None = None) -> None:
+        """Keep an instance, replacing one with the same SOP Instance UID. `data` is the file to
+        keep when there is one already, so that it isn't encoded again."""
         ...
 
     def retrieve(self, uid: str) -> "Dataset":

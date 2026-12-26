@@ -86,16 +86,35 @@ def check_removable(name: str, *, delete: bool) -> str:
         )
     if (paths.profiles_root() / found).is_symlink():
         raise ProfileError(f"profile {found} is a link, so it can't be {action}: do it by hand")
+    if delete:
+        _check_unserved(found)
     return found
+
+
+def _check_unserved(name: str) -> None:
+    """Refuse a profile whose archive the DICOM listener serves."""
+    from iamsupercb.dicom.scp.settings import titles_serving
+
+    titles = titles_serving(name)
+    if titles:
+        raise ProfileError(
+            f"profile {name} is served by the DICOM SCP as {', '.join(titles)}: remove that "
+            "from the core document dicom_scp first"
+        )
 
 
 def delete_profile(name: str) -> None:
     """Remove a profile and everything in it."""
+    from iamsupercb.dicom.scp.settings import scp_lock
+
     found = check_removable(name, delete=True)
-    try:
-        shutil.rmtree(paths.profiles_root() / found)
-    except OSError as error:
-        raise StorageError(f"profile {found} could not be deleted: {error.strerror}") from error
+    # Held, so that no AE title can be given to the profile as it goes.
+    with scp_lock():
+        _check_unserved(found)
+        try:
+            shutil.rmtree(paths.profiles_root() / found)
+        except OSError as error:
+            raise StorageError(f"profile {found} could not be deleted: {error.strerror}") from error
 
 
 def reset_profile(name: str) -> None:

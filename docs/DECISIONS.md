@@ -79,6 +79,16 @@ Made on 2026-12-25.
 | 8 | An AE title may not contain `/` | The web routes could not address it |
 | 8 | A C-STORE is refused below a free-space limit | An allowed caller could fill the disk |
 | 8 | Keep the standard rejection codes; drop the claim that a refusal says nothing about why | `0x03` and `0x07` do say why |
+| 8 | The free-space limit is the setting `min_free_mb`, 1024 by default, `0` for none. A store refused for it answers `0xA700` | No limit was given |
+| 8 | `pynetdicom`'s logging is switched off, errors included, not kept to warnings | Tried: its errors quoted a handler's exception and the values of a data set that would not encode |
+| 8 | The listener shakes hands on each connection's own thread, with a timeout | Tried: the library does it while accepting, so one silent connection kept every caller out |
+| 8 | A received instance is written with the bytes of its data set as they arrived; its file header names the data set's own UIDs | Re-encoding can change bytes |
+| 8 | The key that names a C-GET or C-MOVE must be one the matching applies | Tried: declared as a sequence it passed as exact and matched the whole archive |
+| 8 | A C-MOVE that is not exact, or fails before it starts, is answered `0xC514` without calling the destination. `0xA801` means only an unlisted or unreachable destination | Otherwise a bad request looks like a bad destination |
+| 8 | `dicom scu get` stores into the profile's own archive; `store` takes folders too | The inherited text doesn't say where, and a study is a folder |
+| 8 | A document of the listener that can't be read stops it | What was meant may have been to let fewer in |
+| 8 | A restart for a new port or TLS file leaves open associations to finish; disabling ends them | An open connection keeps its terms |
+| 8 | A value that can't be decoded is left out of a C-FIND: the listener answers it empty, and `scu find` says so and exits 1 | One damaged element must not lose every match |
 | 9 | No `SIGUSR1` refresh | Nothing sends the signal; the 3-second check covers it |
 | 9 | SCP settings responses say only whether each TLS file is set; paths are set from the command line | DICOM responses hold no server path |
 | 10 | The `profile.ts` test moves to the step that creates the file | The test came first |
@@ -90,12 +100,6 @@ Made on 2026-12-25.
 A data folder from an earlier generation may exist. New code runs only against a throwaway `XDG_DATA_HOME` until
 it has been tried on a copy of the old folder. The inherited docs don't give every on-disk format (the user-key
 hash, lock records, `notes_owners.json`), so old private notes may not be found.
-
-## Still open
-
-| Question | Needed by |
-| --- | --- |
-| Free-space limit for incoming stores | Step 8 |
 
 ## Dependencies and licences
 

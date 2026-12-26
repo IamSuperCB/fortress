@@ -63,8 +63,7 @@ A registered folder can't hold, or be inside, the data folder, and links in it t
 
 ## DICOM
 
-Each profile has an archive of DICOM instances. These commands work on files and archives; sending and receiving
-over the network aren't built yet, so nothing puts instances into an archive from the command line so far.
+Each profile has an archive of DICOM instances. These commands work on files and archives:
 
 ```bash
 uv run solitude dicom syntaxes                  # every transfer syntax, and which this install converts
@@ -84,6 +83,35 @@ source; `--overwrite` replaces it. `move` deletes an instance only once the dest
 
 Drawing and the JPEG codecs come with the `imaging` extra, which `uv sync` installs here; with `--no-dev`, add
 `--extra imaging`. See the [dicom README](../iamsupercb/dicom/README.md) for what conversion keeps.
+
+### Asking other systems
+
+`dicom scu` calls another DICOM system. It uses the profile's settings, and `get` fills the profile's archive, so
+`-p` matters here.
+
+```bash
+uv run solitude dicom scu echo --host pacs.example --port 11112 --remote-ae-title PACS
+uv run solitude dicom scu store scan.dcm exports/                     # files, and folders of them
+uv run solitude dicom scu find --patient-id 'TEST*'
+uv run solitude dicom scu get --study-instance-uid 1.2.3              # into this profile's archive
+uv run solitude dicom scu move --study-instance-uid 1.2.3 --destination WORKSTATION
+```
+
+The remote's defaults are in the profile's `dicom_scu` document, so the options can be left out once it is set:
+
+```bash
+uv run solitude config set dicom_scu --json '{"default_remote_host": "pacs.example", "default_remote_ae": "PACS"}'
+```
+
+`store` prints `sent= failed= total=`, `find` a line for each match and then `found=`, and `get` and `move`
+`completed= failed= warning=`. Each exits 1, with a `[FAIL]` line saying why, unless it succeeded. `get` and `move`
+need what they fetch named exactly (a study, series or instance UID, or a patient ID), without `*` or `?`.
+
+### Being called
+
+The listener is off until you turn it on, and then refuses everyone until you list who may call. Its settings are
+the core document `dicom_scp`. **No command starts it yet**; that comes with the next step. The
+[dicom README](../iamsupercb/dicom/README.md#the-listener) says what it does.
 
 ## Web server
 

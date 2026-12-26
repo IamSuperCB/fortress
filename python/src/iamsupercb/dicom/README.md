@@ -1,17 +1,20 @@
 # dicom
 
-DICOM files: one archive per profile, lossless conversion, drawing and TLS. Sending and receiving aren't built yet.
+DICOM: one archive per profile, lossless conversion, drawing, and asking and being asked over the network.
 
 | Module | What it does |
 | --- | --- |
 | `repo` | The archive: two layouts, a query index, copying and moving between profiles |
+| `scu` | Asking other systems: echo, store, find, get and move |
+| `scp` | The listener: its settings, AE titles, the requests it answers and a service that follows them |
+| `receive` | Keeping an instance a peer sends, for both of the above |
 | `transcode` | Converting between transfer syntaxes without losing anything |
 | `contexts` | Which presentation contexts to ask a peer for |
 | `render` | A frame as an image (needs the `imaging` extra) |
 | `tls` | Server and client contexts, TLS 1.2 or later |
 | `remote` | AE titles, allowed callers and destinations |
 | `sop_classes`, `status`, `transfer_syntaxes` | The constants of the standard, and naming a transfer syntax |
-| `netlog` | Stops `pydicom` and `pynetdicom` from logging values, which can name a patient |
+| `netlog` | Stops `pydicom` and `pynetdicom` from logging, as their messages can name a patient |
 | `cli`, `archive_cli`, `filter_options` | The `dicom` commands, described in the [app's README](../../solitude/README.md#dicom) |
 
 `pydicom` and `pynetdicom` load only when something needs them.
@@ -76,3 +79,100 @@ endian and deflated are never made.
 - What those codecs made is decoded and compared before it is accepted.
 - Colours stay as they were (YBR is not turned into RGB). Colour planes are stored pixel by pixel.
 - JPEG 2000 can't compress an image smaller than 32×32, and JPEG-LS can fail on a tiny noisy one.
+
+## Asking other systems
+
+The commands are in the [app's README](../../solitude/README.md#asking-other-systems). Their settings are the
+profile's `dicom_scu` document, seeded once from `IAMSUPERCB_DICOM_SCU_<FIELD>`:
+
+| Field | Default |
+| --- | --- |
+| `ae_title` | `SOLITUDE_SCU` or `MULTITUDE_SCU` |
+| `default_remote_host`, `default_remote_port`, `default_remote_ae` | `localhost`, `104`, `REMOTE_SCP` |
+| `timeout` | `30` seconds |
+| `max_pdu_length` | `16382` (`0` is unlimited) |
+| `transfer_syntaxes` | `[]` (every one) |
+| `tls`, `tls_verify` | `false`, `true` |
+| `tls_cafile`, `tls_certfile`, `tls_keyfile`, `tls_server_hostname` | empty |
+
+With `tls`, the remote's certificate must name the host called, or `tls_server_hostname` if that is set.
+
+`get` can ask for 120 kinds of storage, the network library's usual set, since one association has room for no
+more than 128 contexts. An instance of another kind is counted as failed: use `move` for it.
+
+## The listener
+
+One port serves every **called AE title** of the core document `dicom_scp`, and each AE title is the archive of
+one profile.
+
+```json
+{
+  "enabled": true,
+  "ae_titles": {
+    "SOLITUDE": {
+      "profile": "default",
+      "allowed_callers": [{"ae_title": "CT1", "host": "10.0.0.0/24"}],
+      "move_destinations": [{"ae_title": "WORKSTATION", "host": "10.0.0.7", "port": 11112}]
+    }
+  }
+}
+```
+
+| Field | Default |
+| --- | --- |
+| `enabled` | `false` |
+| `host`, `port` | `127.0.0.1`, `11112` (`solitude`) or `11113` (`multitude`) |
+| `timeout` | `30` seconds |
+| `max_pdu_length`, `maximum_associations` | `16382`, `10` |
+| `transfer_syntaxes`, `repo_type` | `[]` (every one), `hierarchical` |
+| `tls_certfile`, `tls_keyfile`, `tls_cafile`, `tls_require_client_cert` | empty, empty, empty, `true` |
+| `min_free_mb` | `1024`; a store that would leave less free is refused, `0` sets no limit |
+| `ae_titles` | one, named like the app, for the `default` profile, with no callers |
+
+It is seeded once from `IAMSUPERCB_DICOM_SCP_<FIELD>` (not `ae_titles`), and `core config set dicom_scp` replaces
+it whole. `scp/ae_titles.py` changes one thing at a time, safely while others do the same.
+
+Each AE title has `profile`, `allowed_callers` (a calling AE title, from any host or from an address or subnet),
+`allow_any_caller`, `move_destinations` (`ae_title`, `host`, `port`, optionally `tls` and `transfer_syntaxes`), and
+optionally its own `transfer_syntaxes` and `repo_type`. A profile that an AE title serves can't be deleted.
+
+### Who gets in
+
+- Nobody, until the listener is enabled **and** a caller is listed or `allow_any_caller` is set.
+- AE titles and addresses are not authentication. To authenticate callers, set `tls_cafile`: a client certificate
+  it issued is then required. Without TLS, images and names travel in clear text.
+- A refusal carries the standard code (`0x07` no such AE title, `0x03` caller not allowed, `0x01` its profile is
+  gone); the reason goes to the log.
+
+### What it answers
+
+- **C-ECHO**, and **C-STORE**: each instance is kept byte for byte, in the syntax it arrived in. Retired storage
+  classes are not taken.
+- **C-FIND** from the archive: one answer for each thing at the level asked for. Matching is as for the archive, so
+  there are no date ranges and no `ModalitiesInStudy`.
+- **C-GET** and **C-MOVE**: only when the request names what it wants exactly. C-MOVE sends only to the AE title's
+  listed destinations, calling as that AE title, and always with TLS to a destination marked `tls`.
+
+A change to AE titles applies to the next association; an open one keeps its terms. A change of host, port,
+timeout or TLS, including a renewed certificate file, opens a new socket and leaves open associations to finish.
+Disabling the listener, or a document that can't be read, ends them. A start that fails, such as on a port in use,
+is tried again only when the settings or the TLS files change.
+
+No command or server starts it yet. From Python:
+
+```python
+from iamsupercb import paths
+from iamsupercb.dicom.scp.service import ScpService
+
+paths.use_app("solitude")
+service = ScpService()
+service.start()
+service.refresh()  # call now and then, to apply changes to the document
+service.status()
+service.stop()
+```
+
+## Logging
+
+The listener logs AE titles, addresses, profile names and instance UIDs, never a patient's name or ID, a path or a
+secret. `pynetdicom`'s own logging is switched off: its errors can quote a data set.

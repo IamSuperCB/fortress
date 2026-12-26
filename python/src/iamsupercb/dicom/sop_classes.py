@@ -10,6 +10,13 @@ QUERY_SOP_CLASSES = {
     PATIENT: {"find": f"{_ROOT}.1.1", "move": f"{_ROOT}.1.2", "get": f"{_ROOT}.1.3"},
     STUDY: {"find": f"{_ROOT}.2.1", "move": f"{_ROOT}.2.2", "get": f"{_ROOT}.2.3"},
 }
+#: The attribute that names one thing at each level, from the top down.
+UNIQUE_KEYS = {
+    "PATIENT": "PatientID",
+    "STUDY": "StudyInstanceUID",
+    "SERIES": "SeriesInstanceUID",
+    "IMAGE": "SOPInstanceUID",
+}
 #: The attributes a query at each level asks to have back.
 LEVEL_KEYS = {
     "PATIENT": ("PatientID", "PatientName", "PatientBirthDate", "PatientSex"),
@@ -53,5 +60,12 @@ def check_level(level: str, model: str = STUDY) -> str:
     """A query level of an information model, in capitals."""
     found = level.upper()
     if found not in LEVEL_KEYS or (model.lower() == STUDY and found == "PATIENT"):
-        raise InvalidQueryError(f"the {model} model has no {found} level")
+        # Only a level listed here is named: a peer can send anything, and this is logged.
+        named = found if found in LEVEL_KEYS else "such"
+        raise InvalidQueryError(f"the {model} model has no {named} level")
     return found
+
+
+def model_of(sop_class: str) -> str:
+    """The information model of a query or retrieve SOP class."""
+    return PATIENT if str(sop_class) in QUERY_SOP_CLASSES[PATIENT].values() else STUDY

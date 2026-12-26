@@ -92,12 +92,12 @@ A step is accepted when its boxes below are ticked, the checks are clean and the
 
 ## Step 8: SCU and SCP
 
-- [ ] The SCP is off by default, and an AE title with no allowed caller refuses everyone.
-- [ ] An AE title can't contain `/`, and changes are safe while the server and a command both run.
-- [ ] A store is refused below the free-space limit.
-- [ ] C-GET and C-MOVE need an exact identifier; C-MOVE goes only to listed destinations.
-- [ ] A profile that an AE title serves can't be deleted.
-- [ ] Echo, store, find, get and move round-trip between the two apps, with synthetic data only.
+- [x] The SCP is off by default, and an AE title with no allowed caller refuses everyone.
+- [x] An AE title can't contain `/`, and changes are safe while the server and a command both run.
+- [x] A store is refused below the free-space limit.
+- [x] C-GET and C-MOVE need an exact identifier; C-MOVE goes only to listed destinations.
+- [x] A profile that an AE title serves can't be deleted.
+- [x] Echo, store, find, get and move round-trip between the two apps, with synthetic data only.
 
 ## Step 9: SCP hosting and web routes
 

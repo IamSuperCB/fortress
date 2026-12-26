@@ -8,7 +8,10 @@ import pytest
 from pydantic import ValidationError
 from pydicom import config, dcmread, uid
 from pydicom.dataset import Dataset
+from pydicom.sequence import Sequence
 
+from dicom.datasets import instance
+from dicom.network import damaged
 from iamsupercb.dicom import netlog, status
 from iamsupercb.dicom.errors import (
     DicomError,
@@ -17,6 +20,7 @@ from iamsupercb.dicom.errors import (
     InvalidValueError,
 )
 from iamsupercb.dicom.remote import AllowedCaller, Destination, validate_ae_title
+from iamsupercb.dicom.repo import files
 from iamsupercb.dicom.sop_classes import (
     LEVEL_KEYS,
     QUERY_SOP_CLASSES,
@@ -194,4 +198,16 @@ def test_the_libraries_write_no_values(
         warnings.warn_explicit("kept", UserWarning, "file", 3, module="other")
     assert [str(each.message) for each in seen] == ["kept"]
     assert "SECRET" not in caplog.text
-    assert logging.getLogger("pynetdicom").level == logging.WARNING
+    assert not logging.getLogger("pynetdicom.dsutils").isEnabledFor(logging.ERROR)
+
+
+def test_a_damaged_element_inside_a_sequence_is_dropped_too() -> None:
+    """The rest of the item stays."""
+    item = Dataset()
+    item.PatientID, item.IssuerOfPatientID = "TEST-2", "HOSPITAL"
+    encoded = files.encode(instance(OtherPatientIDsSequence=Sequence([item])))
+    read = dcmread(BytesIO(damaged(encoded, b"\x10\x00\x21\x00", b"LO")))
+    assert files.drop_unreadable(read)
+    [kept] = read.OtherPatientIDsSequence
+    assert [element.keyword for element in kept] == ["PatientID"]
+    assert not files.drop_unreadable(read)

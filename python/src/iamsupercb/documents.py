@@ -1,5 +1,6 @@
 """The config documents whose shape the app knows."""
 
+import contextlib
 import json
 import os
 from collections.abc import Callable, Collection
@@ -30,13 +31,38 @@ def _notes_settings() -> Any:
     return NotesSettings
 
 
+def _scu_settings() -> Any:
+    """The DICOM SCU settings model."""
+    from iamsupercb.dicom.scu.settings import ScuSettings
+
+    return ScuSettings
+
+
+def _scp_settings() -> Any:
+    """The DICOM SCP settings model."""
+    from iamsupercb.dicom.scp.settings import ScpSettings
+
+    return ScpSettings
+
+
 #: The Pydantic model of each known document, by (whether it is core, name). Each value returns the
 #: class, so a model's module is loaded only when its document is used.
 MODELS: dict[tuple[bool, str], Callable[[], Any]] = {
     (True, "fastapi"): _server_settings,
     (True, "fastapi_auth"): _auth_settings,
     (True, "notes"): _notes_settings,
+    (True, "dicom_scp"): _scp_settings,
+    (False, "dicom_scu"): _scu_settings,
 }
+
+
+def changing(name: str, scope: paths.Scope = None) -> contextlib.AbstractContextManager[None]:
+    """What to hold while replacing a document that its own commands also change."""
+    if scope is paths.CORE and name.lower() == "dicom_scp":
+        from iamsupercb.dicom.scp.settings import scp_lock
+
+        return scp_lock()
+    return contextlib.nullcontext()
 
 
 def describe(error: ValueError) -> str:

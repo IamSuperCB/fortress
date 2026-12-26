@@ -1,9 +1,10 @@
 """Reading and writing the files of an archive, and the UIDs that name them."""
 
 import re
+from collections.abc import Iterable
 from io import BytesIO
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from iamsupercb.dicom.errors import DicomError, DicomStoreError
 from iamsupercb.dicom.netlog import quiet
@@ -32,6 +33,25 @@ def uid_of(dataset: "Dataset", keyword: str) -> str:
     if not is_uid(value):
         raise DicomStoreError(f"the instance has no usable {keyword}")
     return str(value)
+
+
+def drop_unreadable(dataset: "Dataset", tags: Iterable[Any] | None = None) -> bool:
+    """Remove the elements that can't be decoded, at any depth, so that the rest can be used, and
+    say whether there were any. `tags`, or keywords, limit which are tried."""
+    found = False
+    for tag in list(dataset.keys()) if tags is None else tags:
+        if tag not in dataset:
+            continue
+        try:
+            element = dataset[tag]
+        except Exception:  # noqa: BLE001 - decoded on first use, where one can fail in any way
+            del dataset[tag]
+            found = True
+            continue
+        if element.VR == "SQ":
+            for item in element.value:
+                found = drop_unreadable(item) or found
+    return found
 
 
 def read(

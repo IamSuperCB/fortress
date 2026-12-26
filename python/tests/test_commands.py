@@ -94,7 +94,8 @@ def test_both_apps_have_the_same_commands() -> None:
         "locations",
     }
     assert set(tree["notes"]["locations"]) == {"list", "add", "remove"}
-    assert set(tree["dicom"]) == {"syntaxes", "render", "archive"}
+    assert set(tree["dicom"]) == {"syntaxes", "render", "archive", "scu"}
+    assert set(tree["dicom"]["scu"]) == {"echo", "store", "find", "get", "move"}
     assert set(tree["dicom"]["archive"]) == {"copy", "move"}
     assert set(tree["fastapi"]) == {"settings", "auth"}
     assert set(tree["fastapi"]["auth"]) == {"settings", "keys"}

@@ -98,11 +98,12 @@ class FilesystemRepo:
             except OSError:  # not empty
                 break
 
-    def store(self, dataset: "Dataset") -> None:
-        """Keep an instance, replacing one with the same SOP Instance UID."""
+    def store(self, dataset: "Dataset", data: bytes | None = None) -> None:
+        """Keep an instance, replacing one with the same SOP Instance UID. `data` is the file to
+        keep when there is one already, so that it isn't encoded again."""
         uid = files.uid_of(dataset, "SOPInstanceUID")
         target = self._target(dataset, uid)
-        data = files.encode(dataset)
+        data = files.encode(dataset) if data is None else data
         with self._changing():
             old = self._copies(uid)
             make_private_dirs(target.parent)
