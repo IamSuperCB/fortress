@@ -68,6 +68,14 @@ Made on 2026-12-25.
 | 6 | A note that is a link can't change visibility | Moving a link changes what it points at |
 | 4, 6 | The cross-process file lock lives in the core, from step 4 | The keys, the used token ids and later the SCP settings need it |
 | 7 | A UID is digits separated by single dots, at most 64 characters | "Digits and dots only" allows `..`, which leaves the archive |
+| 7 | Conversion is refused rather than lose any bit that isn't padding. For the JPEG codecs, bits above `BitsStored` must be padding, and what they made is decoded and compared | Tried: JPEG-LS and JPEG 2000 dropped overlay bits without an error |
+| 7 | Decompressing keeps colours as stored; YBR is not turned into RGB | The library's default changes pixel values |
+| 7 | An instance that can't be converted is left untouched | A caller could otherwise send altered pixels |
+| 7 | Colour planes are stored pixel by pixel after conversion | What the codecs expect |
+| 7 | The `pydicom` logger is silenced and its value warnings dropped | They quote what was in a file, and reached the log |
+| 7 | An archive whose layout record is lost takes the layout its files show | The default layout would hide them |
+| 7 | `move` leaves in the source what the destination already had, unless `--overwrite` | The two copies may differ |
+| 7 | The archive size to stay fast for is 10,000 instances: under 1 s for a query naming a patient or study, under 10 s reading every file. Measured 0.2 s and 2.4 s | No size was given |
 | 8 | An AE title may not contain `/` | The web routes could not address it |
 | 8 | A C-STORE is refused below a free-space limit | An allowed caller could fill the disk |
 | 8 | Keep the standard rejection codes; drop the claim that a refusal says nothing about why | `0x03` and `0x07` do say why |
@@ -87,7 +95,6 @@ hash, lock records, `notes_owners.json`), so old private notes may not be found.
 
 | Question | Needed by |
 | --- | --- |
-| Archive size the queries must stay fast for | Step 7 |
 | Free-space limit for incoming stores | Step 8 |
 
 ## Dependencies and licences
@@ -139,12 +146,16 @@ Added in step 4 (2026-12-25), for the server and sign-in:
 
 All are compatible with `GPL-3.0-only`.
 
-Python packages planned and not yet added, with the licence PyPI declared on 2026-12-25:
+Added in step 7 (2026-12-25), for DICOM. The `imaging` extra is optional, and the development group installs it.
 
-| Package | Licence |
-| --- | --- |
-| `pydicom`, `pynetdicom` | MIT |
-| `numpy` | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 |
-| `pillow` | MIT-CMU |
-| `pylibjpeg`, `pylibjpeg-openjpeg`, `pylibjpeg-rle`, `pyjpegls` | MIT |
-| `pylibjpeg-libjpeg` | GPL V3.0 |
+| Where | Packages | Licence |
+| --- | --- | --- |
+| `python/` | `pydicom`, `pynetdicom` | MIT |
+| `imaging` extra | `numpy` | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 |
+| `imaging` extra | `pillow` | MIT-CMU |
+| `imaging` extra | `pylibjpeg`, `pylibjpeg-rle` | MIT |
+| `imaging` extra | `pylibjpeg-openjpeg` (builds in OpenJPEG, BSD) | MIT |
+| `imaging` extra | `pyjpegls` (builds in CharLS, BSD-3-Clause; the package carries no licence file) | MIT |
+| `imaging` extra | `pylibjpeg-libjpeg`, with the libjpeg it builds in | GPL-3.0 |
+
+All are compatible with `GPL-3.0-only`.

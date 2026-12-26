@@ -78,6 +78,7 @@ def test_both_apps_have_the_same_commands() -> None:
         "config",
         "profile",
         "notes",
+        "dicom",
     }
     assert set(tree["notes"]) == {
         "list",
@@ -93,6 +94,8 @@ def test_both_apps_have_the_same_commands() -> None:
         "locations",
     }
     assert set(tree["notes"]["locations"]) == {"list", "add", "remove"}
+    assert set(tree["dicom"]) == {"syntaxes", "render", "archive"}
+    assert set(tree["dicom"]["archive"]) == {"copy", "move"}
     assert set(tree["fastapi"]) == {"settings", "auth"}
     assert set(tree["fastapi"]["auth"]) == {"settings", "keys"}
     assert set(tree["fastapi"]["auth"]["keys"]) == {"generate", "add", "list", "remove"}
@@ -344,7 +347,8 @@ def test_building_the_command_lines_does_nothing(data_home: Path) -> None:
         "import sys\n"
         "import solitude.cli, multitude.cli\n"
         "from iamsupercb import overview\n"
-        "heavy = {'cryptography', 'fastapi', 'jwt', 'msal', 'pam', 'pydantic', 'uvicorn'}\n"
+        "heavy = {'cryptography', 'fastapi', 'jwt', 'msal', 'pam', 'pydantic', 'uvicorn',\n"
+        "         'numpy', 'PIL', 'pydicom', 'pynetdicom'}\n"
         "assert not heavy & set(sys.modules), heavy & set(sys.modules)\n"
     )
     subprocess.run([sys.executable, "-c", code], check=True)

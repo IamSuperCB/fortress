@@ -8,6 +8,7 @@ import typer
 
 from iamsupercb import config, documents, osinfo, paths, profiles
 from iamsupercb.clikit import cli_errors, echo_json, fail
+from iamsupercb.dicom.cli import dicom_commands
 from iamsupercb.errors import ProfileError
 from iamsupercb.fastapi import cli as server_commands
 from iamsupercb.log import configure_logging
@@ -198,3 +199,4 @@ def register(app: typer.Typer, name: str) -> None:
     app.add_typer(_config_commands(None, "The profile's settings documents."), name="config")
     app.add_typer(_profile_commands(), name="profile")
     app.add_typer(notes_commands(), name="notes")
+    app.add_typer(dicom_commands(), name="dicom")

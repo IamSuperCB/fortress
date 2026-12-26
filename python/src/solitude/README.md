@@ -12,6 +12,7 @@ uv run solitude profile list      # also: current, create, clone, delete, reset
 uv run solitude config list       # the profile's documents; also: show NAME, set NAME
 uv run solitude core config list  # the documents shared by every profile
 uv run solitude notes list        # see Notes below
+uv run solitude dicom syntaxes    # see DICOM below
 ```
 
 `--profile NAME` (`-p`) goes before the command and picks the profile; `IAMSUPERCB_PROFILE` does the same.
@@ -59,6 +60,30 @@ A registered folder can't hold, or be inside, the data folder, and links in it t
 `locations remove` leaves the folder and its notes. Export needs
 [`mermaid-cli`](https://github.com/mermaid-js/mermaid-cli), which the installer doesn't install:
 `npm install -g @mermaid-js/mermaid-cli`.
+
+## DICOM
+
+Each profile has an archive of DICOM instances. These commands work on files and archives; sending and receiving
+over the network aren't built yet, so nothing puts instances into an archive from the command line so far.
+
+```bash
+uv run solitude dicom syntaxes                  # every transfer syntax, and which this install converts
+uv run solitude dicom render scan.dcm           # frame 0 to scan.png; --out, --frame, --center with --width
+uv run solitude dicom archive copy default work --patient-id 'TEST*'
+uv run solitude dicom archive move default work --study-date 20260101
+```
+
+`copy` and `move` take `--patient-id`, `--patient-name`, `--study-instance-uid`, `--series-instance-uid`,
+`--sop-instance-uid`, `--modality` and `--study-date` (one day; there are no ranges). An instance must match all
+that are given, with `*` and `?` as wildcards; **with none, every instance matches**. A filter that is empty, such
+as from an unset variable in a script, is refused.
+
+`--dry-run` only counts. An instance the destination already has is skipped, and `move` then leaves it in the
+source; `--overwrite` replaces it. `move` deletes an instance only once the destination has it, and asks first
+(`--yes` doesn't). Both print `copied= skipped= failed= removed=` and exit 1 if anything failed.
+
+Drawing and the JPEG codecs come with the `imaging` extra, which `uv sync` installs here; with `--no-dev`, add
+`--extra imaging`. See the [dicom README](../iamsupercb/dicom/README.md) for what conversion keeps.
 
 ## Web server
 

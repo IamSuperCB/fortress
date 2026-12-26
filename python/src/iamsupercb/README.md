@@ -15,6 +15,7 @@ The library the `solitude` and `multitude` apps share.
 | `commands` | `register(app, name)`: the command line both apps share |
 | `overview` | `overview()`: the app's folders and document names, for the Workbench |
 | [`notes`](notes/README.md) | Markdown and text notes kept as files, with their commands |
+| [`dicom`](dicom/README.md) | DICOM archives, lossless conversion, drawing and TLS, with their commands |
 | `lifecycle` | Port checks, and watching long-running services |
 | `locks` | A lock that other processes and threads respect |
 | `fastapi` | The web server: `create_app`, sign-in and tokens, the routes under `api/`, and serving the web UI |

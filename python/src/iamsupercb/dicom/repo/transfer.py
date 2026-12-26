@@ -1,0 +1,69 @@
+"""Copying and moving instances from one archive to another."""
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from iamsupercb.dicom.errors import DicomError
+from iamsupercb.dicom.repo import files
+from iamsupercb.dicom.repo.protocol import DicomRepo
+from iamsupercb.log import get_logger
+
+if TYPE_CHECKING:
+    from pydicom.dataset import Dataset
+
+logger = get_logger(__name__)
+
+
+@dataclass
+class Transferred:
+    """What a copy or a move did."""
+
+    copied: int = 0
+    skipped: int = 0
+    failed: int = 0
+    removed: int = 0
+
+    def __str__(self) -> str:
+        return (
+            f"copied={self.copied} skipped={self.skipped} "
+            f"failed={self.failed} removed={self.removed}"
+        )
+
+
+def transfer(
+    source: DicomRepo,
+    destination: DicomRepo,
+    query: "Dataset",
+    *,
+    move: bool = False,
+    overwrite: bool = False,
+    dry_run: bool = False,
+) -> Transferred:
+    """Copy what a query matches. A move removes only what the destination has just stored."""
+    done = Transferred()
+    # All found first: the source changes during a move. A dict keeps order and drops repeats.
+    found = dict.fromkeys(str(header.get("SOPInstanceUID", "")) for header in source.find(query))
+    for uid in found:
+        if not files.is_uid(uid):
+            done.failed += 1
+            logger.warning("an instance without a usable SOP Instance UID was left where it is")
+            continue
+        try:
+            if not overwrite and destination.exists(uid):
+                done.skipped += 1
+                continue
+            if dry_run:
+                done.copied += 1
+                done.removed += move
+                continue
+            destination.store(source.retrieve(uid))
+            if not destination.exists(uid):
+                raise DicomError("the destination does not report it present")
+            done.copied += 1
+            if move:
+                source.delete(uid)
+                done.removed += 1
+        except DicomError as error:
+            done.failed += 1
+            logger.warning("instance %s was not moved or copied: %s", uid, error)
+    return done

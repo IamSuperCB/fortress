@@ -1,6 +1,6 @@
 [project]
 name = "iamsupercb"
-version = "0.0.5"
+version = "0.0.6"
 description = "The iamsupercb library and the solitude and multitude apps built on it"
 readme = "README.md"
 license = "GPL-3.0-only"
@@ -11,7 +11,9 @@ dependencies = [
     "fastapi>=0.168.5",
     "msal>=1.40.0",
     "pydantic>=2.14.4",
+    "pydicom>=3.0.2",
     "pyjwt>=2.15.1",
+    "pynetdicom>=3.0.4",
     "python-pam>=2.1.3",
     "typer>=0.29.5",
     "uvicorn>=0.58.0",
@@ -20,6 +22,17 @@ dependencies = [
 [project.scripts]
 solitude = "solitude.cli:app"
 multitude = "multitude.cli:app"
+
+[project.optional-dependencies]
+imaging = [
+    "numpy>=2.5.5",
+    "pillow>=13.0.0",
+    "pyjpegls>=1.5.1",
+    "pylibjpeg>=2.1.0",
+    "pylibjpeg-libjpeg>=2.5.0",
+    "pylibjpeg-openjpeg>=2.6.0",
+    "pylibjpeg-rle>=2.2.0",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -36,9 +49,13 @@ filterwarnings = ["error::pytest.PytestUnhandledThreadExceptionWarning"]
 [tool.ruff]
 line-length = 100
 
+[tool.uv.sources]
+iamsupercb = { workspace = true }
+
 [dependency-groups]
 dev = [
     "httpx2>=2.18.2",
+    "iamsupercb[imaging]",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "ruff>=0.17.8",

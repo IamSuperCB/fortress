@@ -1,0 +1,73 @@
+"""Other DICOM systems: AE titles, who may call, and where to send."""
+
+import ipaddress
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from iamsupercb.dicom.errors import InvalidValueError
+from iamsupercb.dicom.transfer_syntaxes import normalize_transfer_syntaxes
+
+
+def validate_ae_title(value: str) -> str:
+    """An AE title of 1 to 16 printable ASCII characters."""
+    if not 1 <= len(value) <= 16:
+        raise InvalidValueError("an AE title has 1 to 16 characters")
+    # A backslash separates values in DICOM, and a slash would end a web address.
+    if not all(" " <= c <= "~" and c not in "\\/" for c in value):
+        raise InvalidValueError("an AE title is printable ASCII without \\ or /")
+    if value != value.strip():
+        raise InvalidValueError("an AE title has no space at either end")
+    return value
+
+
+class _Peer(BaseModel):
+    """Something with an AE title."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ae_title: str
+
+    _check_title = field_validator("ae_title")(validate_ae_title)
+
+
+class AllowedCaller(_Peer):
+    """A calling AE title that is accepted, from any host or from an address or subnet."""
+
+    host: str = ""
+
+    @field_validator("host")
+    @classmethod
+    def _check_host(cls, value: str) -> str:
+        """An address or subnet: a name could be made to point anywhere."""
+        if not value:
+            return value
+        try:
+            ipaddress.ip_network(value, strict=False)
+        except ValueError:
+            raise InvalidValueError("a caller's host is an IP address or subnet") from None
+        return value
+
+    def allows(self, ae_title: str, address: str) -> bool:
+        """Whether a caller with this title and address is this one."""
+        if ae_title.strip() != self.ae_title:
+            return False
+        if not self.host:
+            return True
+        try:
+            found = ipaddress.ip_address(address)
+        except ValueError:
+            return False
+        # An IPv4 caller of an IPv6 listener arrives as `::ffff:10.0.0.5`.
+        found = getattr(found, "ipv4_mapped", None) or found
+        return found in ipaddress.ip_network(self.host, strict=False)
+
+
+class Destination(_Peer):
+    """Where a C-MOVE may send."""
+
+    host: str = Field(min_length=1, max_length=253, pattern=r"^[A-Za-z0-9._:%-]+$")
+    port: int = Field(ge=1, le=65535)
+    tls: bool = False
+    transfer_syntaxes: list[str] = []
+
+    _check_syntaxes = field_validator("transfer_syntaxes")(normalize_transfer_syntaxes)

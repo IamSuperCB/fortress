@@ -83,12 +83,12 @@ A step is accepted when its boxes below are ticked, the checks are clean and the
 
 ## Step 7: DICOM archive and conversion
 
-- [ ] Each profile has one archive, its layout recorded once, written atomically.
-- [ ] A UID that is not digits separated by single dots, at most 64 characters, never reaches a path.
-- [ ] `archive copy|move` refuses an empty filter; `move` deletes only what the destination holds.
-- [ ] Only lossless conversion happens by itself.
-- [ ] Importing `iamsupercb` loads no `pydicom`; tests pass with and without the imaging extra.
-- [ ] Query time is measured against the agreed archive size.
+- [x] Each profile has one archive, its layout recorded once, written atomically.
+- [x] A UID that is not digits separated by single dots, at most 64 characters, never reaches a path.
+- [x] `archive copy|move` refuses an empty filter; `move` deletes only what the destination holds.
+- [x] Only lossless conversion happens by itself.
+- [x] Importing `iamsupercb` loads no `pydicom`; tests pass with and without the imaging extra.
+- [x] Query time is measured against the agreed archive size.
 
 ## Step 8: SCU and SCP
 
