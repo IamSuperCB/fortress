@@ -2,7 +2,7 @@
   "name": "iamsupercb-workbench",
   "displayName": "iamsupercb Workbench",
   "description": "A sidebar that runs the iamsupercb apps and development commands.",
-  "version": "0.0.8",
+  "version": "0.0.9",
   "publisher": "iamsupercb",
   "private": true,
   "license": "GPL-3.0-only",
@@ -28,7 +28,7 @@
       "activitybar": [
         {
           "id": "iamsupercbWorkbench",
-          "title": "Workbench (0.0.8)",
+          "title": "Workbench (0.0.9)",
           "icon": "media/icon.svg"
         }
       ]

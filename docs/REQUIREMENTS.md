@@ -79,6 +79,7 @@ A step is accepted when its boxes below are ticked, the checks are clean and the
 - [x] No path leaves its location, including through a symlink.
 - [x] `multitude` keeps private and shared notes, only the creator deletes or hides a shared note, and the README
       says the server account can read private ones.
+- [x] In `multitude`, only the server account can list, read or change registered folders over the web.
 - [x] Export works with `mermaid-cli` and says clearly when it is missing.
 
 ## Step 7: DICOM archive and conversion

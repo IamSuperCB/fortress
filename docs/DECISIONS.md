@@ -66,6 +66,7 @@ Made on 2026-12-25.
 | 6 | An edit that can't be saved leaves the edited copy and says where it is | What was typed would be lost |
 | 6 | A picture is uploaded as the request body, named by `?name=` | A form upload needs another dependency |
 | 6 | A note that is a link can't change visibility | Moving a link changes what it points at |
+| 6 | In `multitude`, only the server's own account can list, read or change registered folders over the web, where the inherited text asks only for a session | They are the owner's folders and have no private notes, so anyone let in could read and change them |
 | 4, 6 | The cross-process file lock lives in the core, from step 4 | The keys, the used token ids and later the SCP settings need it |
 | 7 | A UID is digits separated by single dots, at most 64 characters | "Digits and dots only" allows `..`, which leaves the archive |
 | 7 | Conversion is refused rather than lose any bit that isn't padding. For the JPEG codecs, bits above `BitsStored` must be padding, and what they made is decoded and compared | Tried: JPEG-LS and JPEG 2000 dropped overlay bits without an error |

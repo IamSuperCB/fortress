@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "iamsupercb",
-  "version": "0.0.8",
+  "version": "0.0.9",
   "description": "The iamsupercb browser extension.",
   "action": {
     "default_popup": "popup.html"

@@ -97,6 +97,9 @@ def test_what_is_young_is_read_again(tmp_path: Path, reads: list[str]) -> None:
     """A change in the same instant would not show in the times."""
     repo = HierarchicalRepo(tmp_path / "archive")
     repo.store(instance())
+    # The clock stays at the writing, however long a busy machine takes to get to a query.
+    written = file_of(repo, "1.2.3.1.1").stat().st_mtime_ns
+    repo.index = ArchiveIndex(repo.root, repo.depth, clock=lambda: written)
     for _ in range(2):
         reads.clear()
         list(repo.find(query(PatientID="none")))

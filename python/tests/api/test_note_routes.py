@@ -15,6 +15,7 @@ from iamsupercb.notes.store import Notes, User
 PNG = b"\x89PNG\r\n\x1a\nx"
 CORE = "/api/core/notes/core"
 ANN = Principal("msal:1", "msal", "Ann")
+KEY_HOLDER = Principal("ed25519:abc", "ed25519", "laptop")
 
 
 @pytest.fixture
@@ -248,6 +249,58 @@ def test_multitude() -> None:
     hidden = host.post(f"{CORE}/visibility", json={"path": "ours.md", "visibility": "private"})
     assert hidden.json()["visibility"] == "private"
     assert ann.get(f"{CORE}/files").json()["notes"] == []
+
+
+def test_registered_folders_of_a_shared_app_are_the_owners(tmp_path: Path) -> None:
+    """Nobody else who signs in sees one, reads it or changes it."""
+    app = make_app("multitude")
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    (folder / "a.md").write_text("theirs")
+    add_external("docs", str(folder), writeable=True)
+    base = "/api/core/notes/{location}"
+    routes = [
+        (method.upper(), path)
+        for path, methods in app.openapi()["paths"].items()
+        if path.startswith(base)
+        for method in methods
+    ]
+    assert len(routes) == 10
+
+    for who in (ANN, KEY_HOLDER):
+        other = signed_in(app, who)
+        listed = other.get("/api/core/notes").json()["locations"]
+        assert [location["id"] for location in listed] == ["core"]
+        for method, path in routes:
+            # A name that is registered and one that is not are refused alike.
+            for name in ("docs", "none"):
+                address = path.replace("{location}", f"external:{name}")
+                response = other.request(method, address)
+                assert (response.status_code, response.json()) == (
+                    403,
+                    {"detail": "Only the server's own account can see this."},
+                ), (method, address)
+    assert [file.name for file in folder.iterdir()] == ["a.md"]
+
+    host = signed_in(app)
+    listed = host.get("/api/core/notes").json()["locations"]
+    assert [location["id"] for location in listed] == ["core", "external:docs"]
+    docs = "/api/core/notes/external:docs"
+    assert host.get(f"{docs}/note?path=a.md").json()["content"] == "theirs"
+    take(host, base=docs)
+
+
+@pytest.mark.parametrize("who", [ANN, KEY_HOLDER])
+def test_registered_folders_of_solitude_are_open_to_whoever_signs_in(
+    app: FastAPI, tmp_path: Path, who: Principal
+) -> None:
+    """It has one user, however they sign in."""
+    (tmp_path / "docs").mkdir()
+    add_external("docs", str(tmp_path / "docs"))
+    client = signed_in(app, who)
+    listed = client.get("/api/core/notes").json()["locations"]
+    assert [location["id"] for location in listed] == ["core", "external:docs"]
+    assert client.get("/api/core/notes/external:docs/files").status_code == 200
 
 
 def test_solitude_has_no_visibility(owner: TestClient) -> None:

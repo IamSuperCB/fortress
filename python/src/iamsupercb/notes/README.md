@@ -56,8 +56,9 @@ doesn't copy them.
 ## Routes
 
 The same under `/api/core/notes/{location}` (`core` or `external:NAME`) and `/api/profiles/{profile}/notes`, all
-needing sign-in. `GET /api/core/notes` lists the core and the registered folders. `visibility` is optional; without
-it your private note is found before a shared one.
+needing sign-in. `GET /api/core/notes` lists the core and the registered folders, which in `multitude` only the
+server's own account can see or use. `visibility` is optional; without it your private note is found before a
+shared one.
 
 | Route | Sends | Answers with |
 | --- | --- | --- |

@@ -44,12 +44,18 @@ def require_auth(
     raise HTTPException(401, "Sign in required.", headers={"WWW-Authenticate": "Bearer"})
 
 
-def require_owner(request: Request, who: Annotated[Principal, Depends(require_auth)]) -> None:
-    """In an app for several users, go on only as the account the server runs as."""
+def acts_as_owner(request: Request, who: Principal) -> bool:
+    """Whether `who` may have what is the server account's: in a shared app, only it may."""
+    if request.app.title not in paths.MULTI_USER_APPS:
+        return True
     # A key or a Microsoft sign-in can belong to anyone the owner let in.
     account = os_user.server_account()
-    owner = account is not None and who == os_user.principal(account)
-    if request.app.title in paths.MULTI_USER_APPS and not owner:
+    return account is not None and who == os_user.principal(account)
+
+
+def require_owner(request: Request, who: Annotated[Principal, Depends(require_auth)]) -> None:
+    """In an app for several users, go on only as the account the server runs as."""
+    if not acts_as_owner(request, who):
         raise HTTPException(403, "Only the server's own account can see this.")
 
 

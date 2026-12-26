@@ -25,8 +25,10 @@ it private.
 that account, and anyone who can use it, can read every user's private notes.
 
 The command line is that account: it sees the same private notes as signing in with its password. A key or a
-Microsoft user is someone else, with their own; a new key is a new user. Registered folders have no visibility:
-everyone signed in can read them, and change the writeable ones.
+Microsoft user is someone else, with their own; a new key is a new user.
+
+**Registered folders belong to the server's own account.** Over the web only that account, signed in with its
+password, can list, read or change them; others get `403`. They have no private or shared notes.
 
 ## DICOM
 
