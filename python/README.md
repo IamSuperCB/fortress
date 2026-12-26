@@ -8,7 +8,8 @@ One uv project, `iamsupercb`, with three packages under `src/`:
 | [`solitude`](src/solitude/README.md) | The single-user app |
 | [`multitude`](src/multitude/README.md) | The multi-user app |
 
-Both apps manage settings and profiles from the command line. There is no server yet.
+Both apps manage settings and profiles from the command line and run a web server with sign-in. There is no web
+UI yet.
 
 ## Commands
 

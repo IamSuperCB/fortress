@@ -1,8 +1,10 @@
 """The overview the Workbench reads."""
 
 import json
+import os
 from pathlib import Path
 
+import pytest
 from conftest import APP
 
 from iamsupercb import config, paths
@@ -52,3 +54,31 @@ def test_nothing_is_created(app_root: Path) -> None:
     assert [profile["name"] for profile in found["profiles"]] == ["default", "empty"]
     assert names(found["profiles"][1]) == []
     assert sorted(app_root.rglob("*")) == before
+
+
+def test_the_server_is_shown_without_being_set_up(
+    app_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Where `serve` would listen, from the environment until there is a document."""
+    monkeypatch.setenv("IAMSUPERCB_FASTAPI_PORT", "9000")
+    server = overview()["server"]
+    assert server == {"host": "127.0.0.1", "port": 9000, "tls_certfile": "", "error": None}
+    assert config.config_names(paths.CORE) == []
+
+
+def test_the_server_shows_where_its_certificate_is(app_root: Path, tmp_path: Path) -> None:
+    """A relative path is resolved, so the Workbench can open it."""
+    config.save_config("fastapi", {"tls_certfile": "c.pem", "tls_keyfile": "k.pem"}, paths.CORE)
+    server = overview()["server"]
+    assert server["tls_certfile"] == os.path.abspath("c.pem")
+    assert "k.pem" not in json.dumps(server)
+
+
+def test_a_broken_server_document_does_not_hide_the_rest(app_root: Path) -> None:
+    """The overview says what is wrong and goes on."""
+    config.save_config("fastapi", {"port": "secret-port"}, paths.CORE)
+    found = overview()
+    assert set(found["server"]) == {"error"}
+    assert "port" in found["server"]["error"]
+    assert "secret-port" not in found["server"]["error"]
+    assert names(found["core"]) == ["fastapi"]

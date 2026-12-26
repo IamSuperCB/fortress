@@ -68,7 +68,19 @@ def test_both_apps_have_the_same_commands() -> None:
     """The trees are identical and hold what has been built."""
     tree = command_tree(solitude)
     assert tree == command_tree(multitude)
-    assert set(tree) == {"status", "paths", "overview", "core", "config", "profile"}
+    assert set(tree) == {
+        "status",
+        "paths",
+        "overview",
+        "serve",
+        "fastapi",
+        "core",
+        "config",
+        "profile",
+    }
+    assert set(tree["fastapi"]) == {"settings", "auth"}
+    assert set(tree["fastapi"]["auth"]) == {"settings", "keys"}
+    assert set(tree["fastapi"]["auth"]["keys"]) == {"generate", "add", "list", "remove"}
     assert set(tree["config"]) == set(tree["core"]["config"]) == {"list", "show", "set"}
     assert set(tree["profile"]) == {"list", "current", "create", "clone", "delete", "reset"}
 
@@ -316,7 +328,8 @@ def test_building_the_command_lines_does_nothing(data_home: Path) -> None:
         "import sys\n"
         "import solitude.cli, multitude.cli\n"
         "from iamsupercb import overview\n"
-        "assert 'pydantic' not in sys.modules\n"
+        "heavy = {'cryptography', 'fastapi', 'jwt', 'msal', 'pam', 'pydantic', 'uvicorn'}\n"
+        "assert not heavy & set(sys.modules), heavy & set(sys.modules)\n"
     )
     subprocess.run([sys.executable, "-c", code], check=True)
     assert list(data_home.iterdir()) == []

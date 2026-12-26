@@ -7,18 +7,14 @@ from typing import Annotated, Any
 import typer
 
 from iamsupercb import config, documents, osinfo, paths, profiles
-from iamsupercb.clikit import cli_errors, fail
+from iamsupercb.clikit import cli_errors, echo_json, fail
 from iamsupercb.errors import ProfileError
+from iamsupercb.fastapi import cli as server_commands
 from iamsupercb.log import configure_logging
 
 PROFILE_ENV = "IAMSUPERCB_PROFILE"
 #: Commands that don't act on the active profile, so they don't need it to exist.
 CORE_COMMANDS = frozenset({"status", "serve", "fastapi", "core", "notes", "dicom", "overview"})
-
-
-def _echo_json(value: object) -> None:
-    """Print a value as JSON."""
-    typer.echo(json.dumps(value, indent=2, ensure_ascii=False, default=str))
 
 
 def _read_object(text: str | None, file: Path | None) -> dict[str, Any]:
@@ -58,7 +54,7 @@ def _config_commands(scope: paths.Scope, description: str) -> typer.Typer:
     def show(name: str) -> None:
         """Show a document, with its secrets hidden."""
         with cli_errors():
-            _echo_json(documents.shown_document(name, scope))
+            echo_json(documents.shown_document(name, scope))
 
     @group.command("set")
     def set_document(
@@ -190,7 +186,10 @@ def register(app: typer.Typer, name: str) -> None:
         from iamsupercb.overview import overview  # it will load the server's modules
 
         with cli_errors():
-            _echo_json(overview())
+            echo_json(overview())
+
+    app.command()(server_commands.serve)
+    app.add_typer(server_commands.fastapi_commands(), name="fastapi")
 
     core = typer.Typer(no_args_is_help=True, help="What the app has once, whatever the profile.")
     core.add_typer(_config_commands(paths.CORE, "The core settings documents."), name="config")

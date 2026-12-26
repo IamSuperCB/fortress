@@ -23,7 +23,7 @@ Then open `fortress.code-workspace` in VS Code.
 | [`chromium/`](chromium/) | Browser extension (Manifest V3), a skeleton for now |
 | [`docker/`](docker/) | Nothing yet |
 | [`docs/`](docs/) | Documentation |
-| [`python/`](python/) | The `iamsupercb` library and the `solitude` and `multitude` apps, skeletons for now |
+| [`python/`](python/) | The `iamsupercb` library and the `solitude` and `multitude` apps: profiles, settings, a web server and sign-in |
 | [`react/`](react/) | Web UI (Vite, React, TypeScript), a skeleton for now |
 | [`workbench/`](workbench/) | VS Code extension, a skeleton for now |
 

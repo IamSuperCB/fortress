@@ -1,33 +1,93 @@
 """The config documents whose shape the app knows."""
 
-from collections.abc import Callable
-from typing import Any
+import json
+import os
+from collections.abc import Callable, Collection
+from typing import Any, get_origin
 
 from iamsupercb import config, paths
 from iamsupercb.errors import ConfigInvalidError
 
+
+def _server_settings() -> Any:
+    """The server's settings model."""
+    from iamsupercb.fastapi.settings import FastapiSettings
+
+    return FastapiSettings
+
+
+def _auth_settings() -> Any:
+    """The sign-in settings model."""
+    from iamsupercb.fastapi.auth.settings import AuthSettings
+
+    return AuthSettings
+
+
 #: The Pydantic model of each known document, by (whether it is core, name). Each value returns the
 #: class, so a model's module is loaded only when its document is used.
-MODELS: dict[tuple[bool, str], Callable[[], Any]] = {}
+MODELS: dict[tuple[bool, str], Callable[[], Any]] = {
+    (True, "fastapi"): _server_settings,
+    (True, "fastapi_auth"): _auth_settings,
+}
+
+
+def describe(error: ValueError) -> str:
+    """The bad fields of a Pydantic validation error, never their values."""
+    # A rule about the whole document has no field, and its message is written by the model.
+    return ", ".join(
+        sorted(
+            {
+                ".".join(map(str, item["loc"])) or item["msg"].removeprefix("Value error, ")
+                for item in error.errors()
+            }
+        )
+    )
+
+
+def parse(document: str, model: Any, value: dict[str, Any]) -> Any:
+    """A document's value as its model."""
+    try:
+        return model.model_validate(value)
+    except ValueError as error:
+        raise ConfigInvalidError(
+            f"config document {document} is invalid: {describe(error)}"
+        ) from None
+
+
+def from_environment(model: Any, prefix: str, exclude: Collection[str] = ()) -> dict[str, Any]:
+    """The fields of a model that the environment sets; a list is JSON or comma-separated."""
+    found: dict[str, Any] = {}
+    for name, field in model.model_fields.items():
+        text = os.environ.get(f"{prefix}{name.upper()}")
+        if name in exclude or text is None:
+            continue
+        if get_origin(field.annotation) is not list:
+            found[name] = text
+        elif text.lstrip().startswith("["):
+            try:
+                found[name] = json.loads(text)
+            except ValueError:
+                raise ConfigInvalidError(f"{prefix}{name.upper()} is not a JSON list") from None
+        else:
+            found[name] = [part.strip() for part in text.split(",") if part.strip()]
+    return found
+
+
+def parse_environment(model: Any, values: dict[str, Any], prefix: str) -> Any:
+    """Settings that came from the environment, as their model."""
+    try:
+        return model.model_validate(values)
+    except ValueError as error:
+        raise ConfigInvalidError(
+            f"the {prefix}* environment settings are invalid: {describe(error)}"
+        ) from None
 
 
 def check_document(name: str, value: dict[str, Any], scope: paths.Scope = None) -> Any:
     """The document as its model, or None if it has none; a value that doesn't fit is refused."""
     document = config.config_path(name, scope).stem
     load = MODELS.get((scope is paths.CORE, document))
-    if load is None:
-        return None
-    try:
-        return load().model_validate(value)
-    except ValueError as error:  # Pydantic's ValidationError
-        # Name the fields and never their values. A rule about the whole document has no
-        # field, and its message is written by the model.
-        problems = sorted(
-            {".".join(map(str, item["loc"])) or item["msg"] for item in error.errors()}
-        )
-        raise ConfigInvalidError(
-            f"config document {document} is invalid: {', '.join(problems)}"
-        ) from None
+    return None if load is None else parse(document, load(), value)
 
 
 def shown_document(name: str, scope: paths.Scope = None) -> dict[str, Any]:

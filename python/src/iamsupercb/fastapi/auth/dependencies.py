@@ -1,0 +1,57 @@
+"""What routes ask of a request."""
+
+from collections.abc import Callable
+from typing import Annotated
+
+from fastapi import Depends, HTTPException, Request, Response
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
+from iamsupercb.fastapi.auth.idp import IdentityProvider
+from iamsupercb.fastapi.auth.principal import Principal
+from iamsupercb.fastapi.auth.tokens import TokenError
+
+#: Where the browser sends the cookie that goes with a one-time code.
+CODE_COOKIE_PATH = "/api/core/auth/tokens"
+
+_bearer = HTTPBearer(auto_error=False)
+
+
+def code_cookie(request: Request) -> str:
+    """That cookie's name. Cookies are shared between ports, so each app has its own."""
+    return f"iamsupercb_code_{request.app.title}"
+
+
+def identity(request: Request) -> IdentityProvider:
+    """The app's identity provider."""
+    return request.app.state.idp
+
+
+Idp = Annotated[IdentityProvider, Depends(identity)]
+
+
+def require_auth(
+    idp: Idp,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+) -> Principal:
+    """Who is asking, refusing anyone without a valid access token."""
+    if credentials is not None:
+        try:
+            return idp.authenticate(credentials.credentials)
+        except TokenError:
+            pass
+    raise HTTPException(401, "Sign in required.", headers={"WWW-Authenticate": "Bearer"})
+
+
+def require_method(name: str) -> Callable[[IdentityProvider], None]:
+    """A dependency that hides the routes of a way of signing in that is switched off."""
+
+    def check(idp: Idp) -> None:
+        if not getattr(idp.settings, f"{name}_enabled"):
+            raise HTTPException(404, "Not Found")
+
+    return check
+
+
+def no_store(response: Response) -> None:
+    """Keep what a route answers out of every cache."""
+    response.headers["Cache-Control"] = "no-store"

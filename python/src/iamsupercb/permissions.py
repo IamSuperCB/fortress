@@ -38,6 +38,23 @@ def make_private_dirs(path: Path) -> None:
     restrict_to_owner(path, is_dir=True)
 
 
+def create_private_file(path: Path, data: bytes) -> None:
+    """Write a new file private to its owner, never replacing one."""
+    try:
+        handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        raise StorageError(f"{path.name} exists already, so it was not replaced") from None
+    except OSError as error:
+        raise StorageError(f"{path.name} could not be written: {error.strerror}") from error
+    with os.fdopen(handle, "wb") as file:
+        if not restrict_to_owner(path):
+            path.unlink()
+            raise StorageError(
+                f"{path.name} was not written: it can't be made private to its owner here"
+            )
+        file.write(data)
+
+
 @contextlib.contextmanager
 def staged(path: Path, content: str | bytes, *, must_be_private: bool = True) -> Iterator[Path]:
     """A temporary file holding `content` beside `path`, for the caller to move into place."""

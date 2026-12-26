@@ -1,6 +1,7 @@
 """Command-line helpers."""
 
 import contextlib
+import json
 from collections.abc import Iterator
 from typing import NoReturn
 
@@ -13,6 +14,11 @@ def fail(message: str) -> NoReturn:
     """Print one line to stderr and exit 1."""
     typer.echo(" ".join(message.split()), err=True)
     raise typer.Exit(1)
+
+
+def echo_json(value: object) -> None:
+    """Print a value as JSON."""
+    typer.echo(json.dumps(value, indent=2, ensure_ascii=False, default=str))
 
 
 @contextlib.contextmanager

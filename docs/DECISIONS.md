@@ -41,10 +41,24 @@ Made on 2026-12-25.
 | 4 | Bind a Microsoft sign-in to the browser that started it with a short-lived cookie | Otherwise someone can be signed in as another person |
 | 4 | `/docs` and `/redoc` only on loopback; `/openapi.json` stays | The pages need no sign-in and load scripts from a CDN; the UI needs the schema |
 | 4 | `SIGTERM` stops the server without asking | A service manager can't answer a question |
+| 4 | The one-time code a Microsoft sign-in ends with also needs a cookie of the same browser | A `/?code=` link sent to someone would sign them in as the sender |
+| 4 | A refused request (`422`) names the field and never repeats what was sent | The framework's default echoes it, password included |
+| 4 | Starlette's `max_body_size` limits request bodies, in place of a `LimitBody` middleware | It does the same job |
+| 4 | FastAPI's built-in telemetry is off | It records request addresses, which can hold sign-in codes and patient details |
+| 4 | The access log drops query strings, and uvicorn's `trace` runs as `debug` | Same |
+| 4 | A failure of the server's own data answers `500` without detail | The detail holds file names; it goes to the log |
+| 4 | The signing secret is 64 random bytes | `HS512` needs that much |
+| 4 | Sign-out ends the refresh token. An access token already given out lasts until it expires (30 minutes) | Access tokens are checked without a lookup |
+| 4 | Used token ids are in the core's `ephemeral/spent_tokens.json`; if it can't be read, renewal is refused | Forgetting would let a used token work again |
+| 4 | No Microsoft token is kept, and `offline_access` isn't asked for | Only the identity is used |
+| 4 | `msal_tenant_id` is the directory's ID, not its domain name | A token's `tid` must equal it |
+| 4 | A Microsoft sign-in started at `127.0.0.1` moves to `localhost` first | Microsoft allows plain HTTP for `localhost` only, and the cookie must be on that name |
+| 4 | Password sign-in asks PAM's `login` service without resetting credentials, on Linux only | The process keeps its own credentials; see D3 |
+| 4 | Sign-in answers are `Cache-Control: no-store`, and a method that is off doesn't publish the account name | Neither is needed outside the moment |
 | 5 | In `multitude`, the paths, core config and settings routes answer only the server's own account | They showed server paths, and the SCP document, to every user |
 | 5 | The content policy restricts scripts, not only images | Tokens are held in browser storage |
 | 6 | Note paths are resolved, so a symlink can't leave its location | A link in an external folder could reach the data folder |
-| 6 | The cross-process file lock lives in the core | The SCP settings need it too |
+| 4, 6 | The cross-process file lock lives in the core, from step 4 | The keys, the used token ids and later the SCP settings need it |
 | 7 | A UID is digits separated by single dots, at most 64 characters | "Digits and dots only" allows `..`, which leaves the archive |
 | 8 | An AE title may not contain `/` | The web routes could not address it |
 | 8 | A C-STORE is refused below a free-space limit | An allowed caller could fill the disk |
@@ -99,14 +113,28 @@ Added in step 2 (2026-12-25), the first runtime packages:
 
 All are compatible with `GPL-3.0-only`.
 
+Added in step 4 (2026-12-25), for the server and sign-in:
+
+| Where | Packages | Licence |
+| --- | --- | --- |
+| `python/` | `fastapi`, `msal`, `pyjwt` | MIT |
+| `python/` | `uvicorn` | BSD-3-Clause |
+| `python/` | `cryptography` | Apache-2.0 OR BSD-3-Clause |
+| `python/` | `python-pam` (PyPI declares none; its `LICENSE` file is MIT) | MIT |
+| Indirect | `anyio`, `charset-normalizer`, `h11`, `urllib3` | MIT |
+| Indirect | `cffi` | MIT-0 |
+| Indirect | `click`, `idna`, `pycparser`, `starlette` | BSD-3-Clause |
+| Indirect | `opentelemetry-api`, `requests` | Apache-2.0 |
+| Indirect | `certifi` | MPL-2.0 |
+| `python/` development | `httpx2` (the test client), with `httpcore2` and, for browser builds of Python only, `httpx2-jsfetch` | BSD-3-Clause |
+| `python/` development, indirect | `truststore` | MIT |
+
+All are compatible with `GPL-3.0-only`.
+
 Python packages planned and not yet added, with the licence PyPI declared on 2026-12-25:
 
 | Package | Licence |
 | --- | --- |
-| `fastapi`, `pyjwt`, `msal` | MIT |
-| `uvicorn` | BSD-3-Clause |
-| `cryptography` | Apache-2.0 OR BSD-3-Clause |
-| `python-pam` | None declared on PyPI: check its repository before adding |
 | `pydicom`, `pynetdicom` | MIT |
 | `numpy` | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 |
 | `pillow` | MIT-CMU |

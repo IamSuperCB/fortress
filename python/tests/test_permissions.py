@@ -140,3 +140,25 @@ def test_a_missing_folder_is_a_storage_error(folder: Path) -> None:
         permissions.staged(folder / "absent" / "target", "content"),
     ):
         pytest.fail("the body must not run")
+
+
+def test_a_private_file_is_never_replaced(folder: Path) -> None:
+    """A second write is refused."""
+    path = folder / "key.pem"
+    permissions.create_private_file(path, b"first")
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    with pytest.raises(StorageError, match="exists already"):
+        permissions.create_private_file(path, b"second")
+    assert path.read_bytes() == b"first"
+    with pytest.raises(StorageError, match="could not be written"):
+        permissions.create_private_file(folder / "none" / "key.pem", b"x")
+
+
+def test_a_private_file_that_cannot_be_private_is_not_left(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing secret stays where others can read it."""
+    monkeypatch.setattr(permissions, "restrict_to_owner", lambda path, is_dir=False: False)
+    with pytest.raises(StorageError, match="can't be made private"):
+        permissions.create_private_file(folder / "key.pem", b"secret")
+    assert list(folder.iterdir()) == []

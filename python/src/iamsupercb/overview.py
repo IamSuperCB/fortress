@@ -1,8 +1,10 @@
 """What an app holds and where, for the Workbench."""
 
+import os
 from typing import Any
 
 from iamsupercb import config, paths, profiles
+from iamsupercb.errors import CoreError
 
 
 def _scope(scope: paths.Scope) -> dict[str, Any]:
@@ -19,10 +21,28 @@ def _scope(scope: paths.Scope) -> dict[str, Any]:
     }
 
 
+def _server() -> dict[str, Any]:
+    """Where the web server would listen, or why that can't be said."""
+    from iamsupercb.fastapi.settings import peek_fastapi_settings
+
+    try:
+        settings = peek_fastapi_settings()
+    except CoreError as error:
+        return {"error": str(error)}
+    certificate = settings.tls_certfile
+    return {
+        "host": settings.host,
+        "port": settings.port,
+        "tls_certfile": os.path.abspath(certificate) if certificate else "",
+        "error": None,
+    }
+
+
 def overview() -> dict[str, Any]:
     """The chosen app's folders and document names, creating nothing and opening no document."""
     return {
         "app": paths.app_name(),
+        "server": _server(),
         "core": _scope(paths.CORE),
         "profiles": [{"name": name, **_scope(name)} for name in profiles.profile_names()],
     }

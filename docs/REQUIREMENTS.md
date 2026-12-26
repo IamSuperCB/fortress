@@ -56,13 +56,13 @@ A step is accepted when its boxes below are ticked, the checks are clean and the
 
 ## Step 4: Web server and sign-in
 
-- [ ] The server binds loopback by default (ports 8000 and 8001) and warns when exposed without TLS.
+- [x] The server binds loopback by default (ports 8000 and 8001) and warns when exposed without TLS.
 - [ ] Password, Ed25519 and Microsoft sign-in work; a switched-off method answers 404.
-- [ ] Five wrong passwords lock sign-in for 60 seconds. A challenge and an exchange code work once.
-- [ ] A refresh token works once, also across a restart. Logout ends it.
-- [ ] A Microsoft callback from a browser other than the one that started it is refused.
-- [ ] `/docs` and `/redoc` exist only on loopback.
-- [ ] `SIGTERM` stops the server without asking.
+- [x] Five wrong passwords lock sign-in for 60 seconds. A challenge and an exchange code work once.
+- [x] A refresh token works once, also across a restart. Logout ends it.
+- [x] A Microsoft callback from a browser other than the one that started it is refused.
+- [x] `/docs` and `/redoc` exist only on loopback.
+- [x] `SIGTERM` stops the server without asking.
 
 ## Step 5: Read-only routes and serving the UI
 
