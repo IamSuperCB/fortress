@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 from iamsupercb import paths
 from iamsupercb.fastapi.app import create_app
+from iamsupercb.fastapi.auth.principal import Principal
 from iamsupercb.fastapi.auth.settings import AuthSettings
 from iamsupercb.fastapi.settings import FastapiSettings
 
@@ -38,3 +39,14 @@ def password_sign_in(client: TestClient) -> dict:
 def bearer(tokens: dict) -> dict[str, str]:
     """The header that carries the access token."""
     return {"Authorization": f"Bearer {tokens['access_token']}"}
+
+
+def signed_in(app: FastAPI, principal: Principal | None = None) -> TestClient:
+    """A browser with a session, by password unless someone else is named."""
+    client = client_of(app)
+    if principal is None:
+        token = password_sign_in(client)["access_token"]
+    else:
+        token = app.state.idp.tokens.issue_pair(principal).access_token
+    client.headers["Authorization"] = f"Bearer {token}"
+    return client

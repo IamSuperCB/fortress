@@ -14,5 +14,19 @@ uv run multitude serve
 Password sign-in is for the one account the server runs as, so several people need Microsoft sign-in, or keys for
 programs.
 
+## Notes
+
+[As in `solitude`](../solitude/README.md#notes), except that a note in the core or a profile is **private** or
+**shared**. A new one is private unless you say `--visibility shared`, and `notes visibility PATH shared` or
+`private` changes it. Everyone signed in can read and change a shared note; only its creator can delete it or make
+it private.
+
+**Private notes are private in the web app only.** They are ordinary files of the account the server runs as, so
+that account, and anyone who can use it, can read every user's private notes.
+
+The command line is that account: it sees the same private notes as signing in with its password. A key or a
+Microsoft user is someone else, with their own; a new key is a new user. Registered folders have no visibility:
+everyone signed in can read them, and change the writeable ones.
+
 Settings, folders and documents can be read over the web only by the server's own account, signed in with its
 password. Others get `403`, and can still list the profiles and see which system the server runs on.

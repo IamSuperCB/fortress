@@ -6,8 +6,9 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from iamsupercb import __version__, paths
-from iamsupercb.errors import CoreError
+from iamsupercb.errors import CoreError, NoteError
 from iamsupercb.fastapi import api
+from iamsupercb.fastapi.api.notes import note_error
 from iamsupercb.fastapi.auth.idp import IdentityProvider
 from iamsupercb.fastapi.auth.settings import AuthSettings, load_auth_settings
 from iamsupercb.fastapi.limits import MAX_BODY_BYTES
@@ -71,6 +72,7 @@ def create_app(
     app.state.idp = IdentityProvider(name, auth or load_auth_settings())
     app.add_exception_handler(RequestValidationError, _invalid_request)
     app.add_exception_handler(CoreError, _server_fault)
+    app.add_exception_handler(NoteError, note_error)
     app.include_router(api.router, prefix="/api")
     mount_spa(app, settings.spa_dist_dir)  # last, as it takes every address left
     return app

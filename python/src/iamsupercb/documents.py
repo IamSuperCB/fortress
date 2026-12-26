@@ -23,11 +23,19 @@ def _auth_settings() -> Any:
     return AuthSettings
 
 
+def _notes_settings() -> Any:
+    """The notes settings model."""
+    from iamsupercb.notes.locations import NotesSettings
+
+    return NotesSettings
+
+
 #: The Pydantic model of each known document, by (whether it is core, name). Each value returns the
 #: class, so a model's module is loaded only when its document is used.
 MODELS: dict[tuple[bool, str], Callable[[], Any]] = {
     (True, "fastapi"): _server_settings,
     (True, "fastapi_auth"): _auth_settings,
+    (True, "notes"): _notes_settings,
 }
 
 

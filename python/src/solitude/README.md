@@ -11,6 +11,7 @@ uv run solitude overview          # folders and document names, as JSON
 uv run solitude profile list      # also: current, create, clone, delete, reset
 uv run solitude config list       # the profile's documents; also: show NAME, set NAME
 uv run solitude core config list  # the documents shared by every profile
+uv run solitude notes list        # see Notes below
 ```
 
 `--profile NAME` (`-p`) goes before the command and picks the profile; `IAMSUPERCB_PROFILE` does the same.
@@ -28,6 +29,36 @@ your shell history. `show` hides secrets.
 notes and DICOM archive. Neither acts on the profile in use.
 
 `python -m solitude` works too.
+
+## Notes
+
+Markdown (`.md`) and text (`.txt`) files of up to 1 MiB, kept where `--location` (`-l`) says: `core` (the default),
+`profile:NAME` or `external:NAME`, a folder of yours. `-p` doesn't choose the location.
+
+```bash
+uv run solitude notes write ideas/today.md --text "# Today"   # make or replace; --file FILE reads one
+uv run solitude notes show ideas/today.md
+uv run solitude notes edit ideas/today.md                     # opens VISUAL or EDITOR
+uv run solitude notes image ideas/today.md shot.png           # copies it in and prints the Markdown
+uv run solitude notes export ideas/today.md --format png      # its Mermaid diagrams; --out FOLDER
+uv run solitude notes delete ideas/today.md                   # asks first; --yes doesn't
+uv run solitude notes list -l profile:default
+uv run solitude notes locations add docs ~/Documents/notes    # read-only unless --writeable
+uv run solitude notes locations list                          # also: remove NAME
+```
+
+A note is changed only by whoever has it checked out, so that two of you don't write over each other. The commands
+above take the check-out and let it go again. `notes checkout` holds it until `notes checkin`, or for 8 hours;
+`checkin --force` takes back someone else's. To change the time, set `checkout_hours`:
+
+```bash
+uv run solitude core config set notes --json '{"checkout_hours": 2}'   # replaces the registered folders too
+```
+
+A registered folder can't hold, or be inside, the data folder, and links in it that lead outside it are refused.
+`locations remove` leaves the folder and its notes. Export needs
+[`mermaid-cli`](https://github.com/mermaid-js/mermaid-cli), which the installer doesn't install:
+`npm install -g @mermaid-js/mermaid-cli`.
 
 ## Web server
 
@@ -76,6 +107,12 @@ recognised by their field's name, and by type in the documents the app knows.
 | `/api/profiles` | The profiles' names |
 | `/api/profiles/{profile}/paths` | A profile's folders |
 | `/api/profiles/{profile}/config`, `.../config/{name}` | A profile's documents |
+
+## Notes over the web
+
+A signed-in user can read and change the core's notes and registered folders under
+`/api/core/notes/{location}`, and a profile's under `/api/profiles/{profile}/notes`. The routes are listed in the
+[notes README](../iamsupercb/notes/README.md#routes).
 
 ## Signing in
 

@@ -11,6 +11,7 @@ from iamsupercb.clikit import cli_errors, echo_json, fail
 from iamsupercb.errors import ProfileError
 from iamsupercb.fastapi import cli as server_commands
 from iamsupercb.log import configure_logging
+from iamsupercb.notes.cli import notes_commands
 
 PROFILE_ENV = "IAMSUPERCB_PROFILE"
 #: Commands that don't act on the active profile, so they don't need it to exist.
@@ -196,3 +197,4 @@ def register(app: typer.Typer, name: str) -> None:
     app.add_typer(core, name="core")
     app.add_typer(_config_commands(None, "The profile's settings documents."), name="config")
     app.add_typer(_profile_commands(), name="profile")
+    app.add_typer(notes_commands(), name="notes")

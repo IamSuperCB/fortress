@@ -77,7 +77,22 @@ def test_both_apps_have_the_same_commands() -> None:
         "core",
         "config",
         "profile",
+        "notes",
     }
+    assert set(tree["notes"]) == {
+        "list",
+        "show",
+        "write",
+        "edit",
+        "checkout",
+        "checkin",
+        "delete",
+        "visibility",
+        "image",
+        "export",
+        "locations",
+    }
+    assert set(tree["notes"]["locations"]) == {"list", "add", "remove"}
     assert set(tree["fastapi"]) == {"settings", "auth"}
     assert set(tree["fastapi"]["auth"]) == {"settings", "keys"}
     assert set(tree["fastapi"]["auth"]["keys"]) == {"generate", "add", "list", "remove"}

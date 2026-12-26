@@ -61,6 +61,11 @@ Made on 2026-12-25.
 | 5 | `GET /api/core/settings` answers `{fastapi, fastapi_auth}`, and a list of documents or profiles answers `{names}` | The inherited text gives no shape |
 | 2, 5 | A document with a number too long to read, or half a Unicode character, counts as not JSON | It ended `config show` in a traceback |
 | 6 | Note paths are resolved, so a symlink can't leave its location | A link in an external folder could reach the data folder |
+| 6 | `notes write` makes or replaces a note. It, `edit`, `delete`, `visibility` and `image` check the note out for the one command, and keep a check-out you already held | The inherited text only says so for `edit` |
+| 6 | The `notes` commands take `--location` (`core` unless given); `-p` doesn't choose it | `notes` is a core command, and a location may be no profile |
+| 6 | An edit that can't be saved leaves the edited copy and says where it is | What was typed would be lost |
+| 6 | A picture is uploaded as the request body, named by `?name=` | A form upload needs another dependency |
+| 6 | A note that is a link can't change visibility | Moving a link changes what it points at |
 | 4, 6 | The cross-process file lock lives in the core, from step 4 | The keys, the used token ids and later the SCP settings need it |
 | 7 | A UID is digits separated by single dots, at most 64 characters | "Digits and dots only" allows `..`, which leaves the archive |
 | 8 | An AE title may not contain `/` | The web routes could not address it |

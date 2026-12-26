@@ -7,7 +7,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from api.webapp import AUTH, client_of, make_app, password_sign_in
+from api.webapp import AUTH, make_app, signed_in
 from iamsupercb import config, osinfo, paths, profiles
 from iamsupercb.fastapi.auth.methods import os_user
 from iamsupercb.fastapi.auth.principal import Principal
@@ -26,17 +26,6 @@ OWNER_ONLY = [
 ]
 #: Written into documents and settings, and never to be read back.
 SECRETS = ["pw-in-a-field", "pw-in-a-url", "pw-as-a-key", "pw-nested", "microsoft-secret", "s" * 64]
-
-
-def signed_in(app: FastAPI, principal: Principal | None = None) -> TestClient:
-    """A browser with a session, by password unless someone else is named."""
-    client = client_of(app)
-    if principal is None:
-        token = password_sign_in(client)["access_token"]
-    else:
-        token = app.state.idp.tokens.issue_pair(principal).access_token
-    client.headers["Authorization"] = f"Bearer {token}"
-    return client
 
 
 KEY_HOLDER = Principal("ed25519:abc", "ed25519", "laptop")
@@ -60,8 +49,9 @@ def readable(app: FastAPI) -> list[str]:
     """Every address that can be read, with a real name in each gap."""
     found = []
     for path, methods in app.openapi()["paths"].items():
-        if "get" in methods and "/msal/" not in path:
-            path = path.replace("{profile}", "default")
+        # A note or picture needs a name: `test_note_routes` covers those.
+        if "get" in methods and "/msal/" not in path and not path.endswith(("/note", "/image")):
+            path = path.replace("{profile}", "default").replace("{location}", "core")
             if "{name}" in path:
                 core = path.startswith("/api/core/")
                 names = config.config_names(paths.CORE if core else "default")
@@ -83,7 +73,7 @@ def test_only_health_and_sign_in_need_no_session(app: FastAPI, client: TestClien
             assert response.status_code == 401, address
             assert response.headers["www-authenticate"] == "Bearer"
             closed.append(path)
-    assert len(closed) == 10
+    assert len(closed) == 31
 
 
 def test_no_response_holds_a_secret(data_home: Path) -> None:
@@ -222,8 +212,11 @@ def test_another_user_of_a_shared_app_sees_no_path_or_secret(data_home: Path) ->
         f"{AUTH}/methods",
         f"{AUTH}/principal",
         "/api/core/health",
+        "/api/core/notes",
+        "/api/core/notes/core/files",
         "/api/core/osinfo",
         "/api/profiles",
+        "/api/profiles/default/notes/files",
     ]
 
 

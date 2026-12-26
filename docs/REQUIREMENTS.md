@@ -73,13 +73,13 @@ A step is accepted when its boxes below are ticked, the checks are clean and the
 
 ## Step 6: Notes
 
-- [ ] Notes are `.md` or `.txt` up to 1 MiB; images up to 10 MiB, checked by their first bytes; at most 2000 notes
+- [x] Notes are `.md` or `.txt` up to 1 MiB; images up to 10 MiB, checked by their first bytes; at most 2000 notes
       are listed.
-- [ ] A change needs a check-out and the current revision; the statuses are 403, 404, 409, 413, 415, 422 and 423.
-- [ ] No path leaves its location, including through a symlink.
-- [ ] `multitude` keeps private and shared notes, only the creator deletes or hides a shared note, and the README
+- [x] A change needs a check-out and the current revision; the statuses are 403, 404, 409, 413, 415, 422 and 423.
+- [x] No path leaves its location, including through a symlink.
+- [x] `multitude` keeps private and shared notes, only the creator deletes or hides a shared note, and the README
       says the server account can read private ones.
-- [ ] Export works with `mermaid-cli` and says clearly when it is missing.
+- [x] Export works with `mermaid-cli` and says clearly when it is missing.
 
 ## Step 7: DICOM archive and conversion
 
