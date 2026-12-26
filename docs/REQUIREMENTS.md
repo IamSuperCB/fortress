@@ -66,10 +66,10 @@ A step is accepted when its boxes below are ticked, the checks are clean and the
 
 ## Step 5: Read-only routes and serving the UI
 
-- [ ] Every route but health and sign-in answers 401 without a session.
-- [ ] In `multitude`, the paths, core config and settings routes answer only the server's own account.
-- [ ] No response holds a secret.
-- [ ] The UI is served with a content policy that allows only the app's own scripts.
+- [x] Every route but health and sign-in answers 401 without a session.
+- [x] In `multitude`, the paths, core config and settings routes answer only the server's own account.
+- [x] No response holds a secret.
+- [x] The UI is served with a content policy that allows only the app's own scripts.
 
 ## Step 6: Notes
 

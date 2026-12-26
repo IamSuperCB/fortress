@@ -71,6 +71,8 @@ def load_config(name: str, scope: paths.Scope = None) -> dict[str, Any]:
     document = f"config document {path.stem}"
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
+        # Python reads half a character, such as `\ud800`, that it then can't write anywhere.
+        json.dumps(value, ensure_ascii=False).encode()
     except FileNotFoundError:
         raise ConfigNotFoundError(f"there is no {document}") from None
     except OSError as error:
@@ -78,7 +80,8 @@ def load_config(name: str, scope: paths.Scope = None) -> dict[str, Any]:
     # `from None`: these errors carry the document's text, which may hold secrets.
     except json.JSONDecodeError as error:
         raise ConfigInvalidError(f"{document} is not JSON (line {error.lineno})") from None
-    except (UnicodeDecodeError, RecursionError):
+    # Not UTF-8, a number too long to read, half a character or nesting too deep.
+    except (ValueError, RecursionError):
         raise ConfigInvalidError(f"{document} is not JSON") from None
     if not isinstance(value, dict):
         raise ConfigInvalidError(f"{document} is not a JSON object")

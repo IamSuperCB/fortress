@@ -16,7 +16,7 @@ The library the `solitude` and `multitude` apps share.
 | `overview` | `overview()`: the app's folders and document names, for the Workbench |
 | `lifecycle` | Port checks, and watching long-running services |
 | `locks` | A lock that other processes and threads respect |
-| `fastapi` | The web server: `create_app`, sign-in and tokens, and the routes under `api/` |
+| `fastapi` | The web server: `create_app`, sign-in and tokens, the routes under `api/`, and serving the web UI |
 | `clikit` | `fail` and `cli_errors` for command lines |
 
 Importing a module creates nothing and reads nothing.

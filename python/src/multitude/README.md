@@ -13,3 +13,6 @@ uv run multitude serve
 
 Password sign-in is for the one account the server runs as, so several people need Microsoft sign-in, or keys for
 programs.
+
+Settings, folders and documents can be read over the web only by the server's own account, signed in with its
+password. Others get `403`, and can still list the profiles and see which system the server runs on.

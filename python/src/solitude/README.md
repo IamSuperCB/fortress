@@ -42,7 +42,7 @@ uv run solitude core config set fastapi --json '{"port": 9000}'
 | `host`, `port` | `127.0.0.1`, `8000` | Where the server listens |
 | `log_level` | `info` | `critical`, `error`, `warning`, `info`, `debug` or `trace` |
 | `tls_certfile`, `tls_keyfile` | empty | Set both to serve HTTPS |
-| `spa_dist_dir` | empty | For the web UI, which is not built yet |
+| `spa_dist_dir` | empty | The web UI build to serve; empty means `react/dist` in this repository |
 
 Before the document exists, `IAMSUPERCB_FASTAPI_<SETTING>` chooses a value; after that only the document counts.
 `set` replaces the whole document, so give every setting that should differ from its default. To let other
@@ -50,6 +50,32 @@ machines in, set `host` and both TLS files: without TLS, passwords and tokens tr
 
 While the `Stop the solitude server?` question is open, requests wait for the answer. `SIGTERM` stops the server
 without asking. On loopback, the API is described at `/docs`.
+
+## Web UI
+
+The server serves the build of [`react/`](../../../react/README.md) at `/`, if there is one when it starts:
+
+```bash
+(cd ../react && npm ci && npm run build)   # the UI is an empty skeleton so far
+```
+
+An installed package has no `react/dist` beside it, so set `spa_dist_dir`. Only the build's own scripts run in the
+page, and it can't be framed by another site.
+
+## Reading over the web
+
+All of these need a signed-in user, and none of them changes anything. Secrets are replaced with `<redacted>`,
+recognised by their field's name, and by type in the documents the app knows.
+
+| `GET` | Answers with |
+| --- | --- |
+| `/api/core/settings` | What the server loaded when it started |
+| `/api/core/osinfo` | The system and account |
+| `/api/core/paths` | The app's folders |
+| `/api/core/config`, `/api/core/config/{name}` | The core documents |
+| `/api/profiles` | The profiles' names |
+| `/api/profiles/{profile}/paths` | A profile's folders |
+| `/api/profiles/{profile}/config`, `.../config/{name}` | A profile's documents |
 
 ## Signing in
 

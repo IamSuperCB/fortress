@@ -25,13 +25,20 @@ class Running:
             probe.bind(("127.0.0.1", 0))
             self.port = probe.getsockname()[1]
         self.output = tmp_path / "server.log"
+        dist = tmp_path / "dist"
+        dist.mkdir()
+        (dist / "index.html").write_text("<!doctype html><title>the UI</title>")
         with self.output.open("w") as log:
             self.process = subprocess.Popen(
                 [sys.executable, "-m", "solitude", "serve"],
                 stdin=subprocess.PIPE,
                 stdout=log,
                 stderr=subprocess.STDOUT,
-                env=os.environ | {"IAMSUPERCB_FASTAPI_PORT": str(self.port)},
+                env=os.environ
+                | {
+                    "IAMSUPERCB_FASTAPI_PORT": str(self.port),
+                    "IAMSUPERCB_FASTAPI_SPA_DIST_DIR": str(dist),
+                },
                 text=True,
                 start_new_session=True,
             )
@@ -84,6 +91,7 @@ def test_a_live_server(running: Running) -> None:
     """It answers, limits bodies sent in pieces, logs no query, and obeys SIGTERM at once."""
     assert json.loads(running.get("/api/core/health")[1])["app"] == "solitude"
     running.get("/api/core/auth/methods/msal/callback?code=do-not-log")
+    assert "the UI" in running.get("/?code=do-not-log")[1]
 
     pieces = (b" " * 1024 * 1024 for _ in range(12))  # no length is declared
     try:

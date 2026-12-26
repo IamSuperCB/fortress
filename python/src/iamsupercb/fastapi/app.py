@@ -12,6 +12,7 @@ from iamsupercb.fastapi.auth.idp import IdentityProvider
 from iamsupercb.fastapi.auth.settings import AuthSettings, load_auth_settings
 from iamsupercb.fastapi.limits import MAX_BODY_BYTES
 from iamsupercb.fastapi.settings import FastapiSettings, is_loopback, load_fastapi_settings
+from iamsupercb.fastapi.spa import mount_spa
 from iamsupercb.log import get_logger
 
 #: Everything off: request addresses can carry sign-in codes and patient details, so none are
@@ -71,4 +72,5 @@ def create_app(
     app.add_exception_handler(RequestValidationError, _invalid_request)
     app.add_exception_handler(CoreError, _server_fault)
     app.include_router(api.router, prefix="/api")
+    mount_spa(app, settings.spa_dist_dir)  # last, as it takes every address left
     return app

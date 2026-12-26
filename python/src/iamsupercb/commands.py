@@ -32,7 +32,7 @@ def _read_object(text: str | None, file: Path | None) -> dict[str, Any]:
         value = json.loads(text)
     except json.JSONDecodeError as error:
         fail(f"that is not JSON (line {error.lineno}, column {error.colno})")
-    except RecursionError:
+    except (ValueError, RecursionError):  # a number too long to read, or nesting too deep
         fail("that is not JSON")
     if not isinstance(value, dict):
         fail("a document must be a JSON object")

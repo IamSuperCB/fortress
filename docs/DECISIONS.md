@@ -55,8 +55,11 @@ Made on 2026-12-25.
 | 4 | A Microsoft sign-in started at `127.0.0.1` moves to `localhost` first | Microsoft allows plain HTTP for `localhost` only, and the cookie must be on that name |
 | 4 | Password sign-in asks PAM's `login` service without resetting credentials, on Linux only | The process keeps its own credentials; see D3 |
 | 4 | Sign-in answers are `Cache-Control: no-store`, and a method that is off doesn't publish the account name | Neither is needed outside the moment |
-| 5 | In `multitude`, the paths, core config and settings routes answer only the server's own account | They showed server paths, and the SCP document, to every user |
-| 5 | The content policy restricts scripts, not only images | Tokens are held in browser storage |
+| 5 | In `multitude`, the settings, paths and config routes, core and profile, answer only the server's own account, proved by its password. A key or a Microsoft sign-in gets `403` | They showed server paths, and the SCP document, to every user. Profile documents can hold paths too, such as TLS files |
+| 5 | The content policy allows only the app's own scripts and forbids framing, besides limiting pictures | Tokens are held in browser storage |
+| 5 | `/docs` and `/redoc` are never answered with the UI's page | On an open server they would look present |
+| 5 | `GET /api/core/settings` answers `{fastapi, fastapi_auth}`, and a list of documents or profiles answers `{names}` | The inherited text gives no shape |
+| 2, 5 | A document with a number too long to read, or half a Unicode character, counts as not JSON | It ended `config show` in a traceback |
 | 6 | Note paths are resolved, so a symlink can't leave its location | A link in an external folder could reach the data folder |
 | 4, 6 | The cross-process file lock lives in the core, from step 4 | The keys, the used token ids and later the SCP settings need it |
 | 7 | A UID is digits separated by single dots, at most 64 characters | "Digits and dots only" allows `..`, which leaves the archive |

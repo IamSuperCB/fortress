@@ -180,6 +180,7 @@ def test_set_from_a_file(tmp_path: Path) -> None:
         (("--json", "{}", "--json-file", "x"), "exactly one of"),
         (("--json", '{"password": "hunter2",}'), r"not JSON (line 1, column 24)"),
         (("--json", "[" * 100_000), "not JSON"),
+        (("--json", '{"n": ' + "9" * 5000 + "}"), "not JSON"),
         (("--json", '["hunter2"]'), "must be a JSON object"),
         (("--json-file", "/no/such/file"), "can't be read: No such file"),
     ],

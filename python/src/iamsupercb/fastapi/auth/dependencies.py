@@ -6,7 +6,9 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from iamsupercb import paths
 from iamsupercb.fastapi.auth.idp import IdentityProvider
+from iamsupercb.fastapi.auth.methods import os_user
 from iamsupercb.fastapi.auth.principal import Principal
 from iamsupercb.fastapi.auth.tokens import TokenError
 
@@ -40,6 +42,15 @@ def require_auth(
         except TokenError:
             pass
     raise HTTPException(401, "Sign in required.", headers={"WWW-Authenticate": "Bearer"})
+
+
+def require_owner(request: Request, who: Annotated[Principal, Depends(require_auth)]) -> None:
+    """In an app for several users, go on only as the account the server runs as."""
+    # A key or a Microsoft sign-in can belong to anyone the owner let in.
+    account = os_user.server_account()
+    owner = account is not None and who == os_user.principal(account)
+    if request.app.title in paths.MULTI_USER_APPS and not owner:
+        raise HTTPException(403, "Only the server's own account can see this.")
 
 
 def require_method(name: str) -> Callable[[IdentityProvider], None]:

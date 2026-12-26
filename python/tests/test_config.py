@@ -70,6 +70,8 @@ def test_listing_names(app_root: Path) -> None:
         (b'\xff{"password": "hunter2"}', "is not JSON"),
         (b'["hunter2"]', "is not a JSON object"),
         (b"[" * 100_000, "is not JSON"),
+        (b'{"password": "hunter2", "n": ' + b"9" * 5000 + b"}", "is not JSON"),
+        (b'{"password": "hunter2", "half": "\\ud800"}', "is not JSON"),
     ],
 )
 def test_broken_documents(app_root: Path, content: bytes, message: str) -> None:

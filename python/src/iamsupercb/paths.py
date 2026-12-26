@@ -10,6 +10,8 @@ from iamsupercb.permissions import make_private_dirs
 
 VENDOR = "iamsupercb"
 DEFAULT_PROFILE = "default"
+#: Apps that several people use, where one user is not the owner of everything.
+MULTI_USER_APPS = frozenset({"multitude"})
 
 
 class _Core:
