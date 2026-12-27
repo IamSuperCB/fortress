@@ -25,10 +25,6 @@ class PortUnavailableError(CoreError, RuntimeError):
     """A port can't be listened on."""
 
 
-class ServiceDiedError(CoreError):
-    """A running service stopped by itself."""
-
-
 class NoteError(CoreError):
     """A note operation failed."""
 

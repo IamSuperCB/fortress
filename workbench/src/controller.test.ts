@@ -1,6 +1,14 @@
 /** The controller against a stand-in `uv` that answers `overview` and serves the health route. */
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { registerHooks } from 'node:module'
 import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -46,6 +54,18 @@ test('a server is started and stopped from the sidebar, and on closing', async (
   const ports = { solitude: await freePort(), multitude: await freePort() }
   const document = join(root, 'notes.json')
   writeFileSync(document, '{}')
+  /** Each server's process, and the file whose presence keeps the next one from listening. */
+  const pids = join(root, 'pids')
+  const slow = join(root, 'slow')
+  const served = () => (existsSync(pids) ? readFileSync(pids, 'utf8').trim().split('\n') : [])
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
   writeFileSync(
     join(root, 'bin', 'uv'),
     `#!${process.execPath}
@@ -61,7 +81,10 @@ if (verb === 'overview') {
     profiles: [{ ...folders, name: 'default', documents: [{ name: 'notes', file: ${JSON.stringify(document)} }] }],
   }))
 } else {
-  require('node:http')
+  const fs = require('node:fs')
+  fs.appendFileSync(${JSON.stringify(pids)}, process.pid + '\\n')
+  if (fs.existsSync(${JSON.stringify(slow)})) setInterval(() => {}, 1000)
+  else require('node:http')
     .createServer((request, response) => response.end(JSON.stringify({ app })))
     .listen(ports[app], '127.0.0.1')
 }
@@ -125,6 +148,37 @@ if (verb === 'overview') {
     server('stop')
     await until(async () => !(await up()) && solitude().includes('Stopped'), 'stopped')
     assert.doesNotMatch(solitude(), /stopped while starting/)
+    assert.deepEqual(made.errors, [])
+  })
+
+  await t.test('stop during a start ends it, and nothing is said to have failed', async () => {
+    writeFileSync(slow, '')
+    const before = served().length
+    server('start')
+    await until(() => served().length > before, 'ran the server')
+    await until(() => solitude().includes('Starting…'), 'said it was starting')
+    server('stop')
+    await until(() => solitude().includes('Stopped'), 'stopped')
+    rmSync(slow)
+    assert.ok(!alive(Number(served().at(-1))))
+    // Long enough for the start that was overtaken to have looked again.
+    await new Promise((resolve) => setTimeout(resolve, 700))
+    assert.doesNotMatch(solitude(), /stopped while starting/)
+    assert.match(solitude(), /Stopped/)
+    assert.deepEqual(made.errors, [])
+  })
+
+  await t.test('restart ends the server and starts another', async () => {
+    server('start')
+    await until(() => solitude().includes('started here'), 'started')
+    const before = served().length
+    const first = Number(served().at(-1))
+    server('restart')
+    await until(() => served().length > before, 'ran another')
+    await until(async () => (await up()) && solitude().includes('started here'), 'restarted')
+    assert.ok(!alive(first))
+    server('stop')
+    await until(async () => !(await up()) && solitude().includes('Stopped'), 'stopped')
     assert.deepEqual(made.errors, [])
   })
 

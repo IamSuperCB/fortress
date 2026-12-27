@@ -24,6 +24,8 @@ class AuthSettings(BaseModel):
     issuer: str = Field("iamsupercb", min_length=1)
     access_expire_minutes: int = Field(30, gt=0)
     refresh_expire_minutes: int = Field(10080, gt=0)
+    # How long one sign-in can be renewed, after which it is done again.
+    session_expire_minutes: int = Field(43200, gt=0)
     challenge_ttl_seconds: int = Field(60, gt=0)
     login_max_attempts: int = Field(5, gt=0)
     login_lockout_seconds: int = Field(60, ge=0)

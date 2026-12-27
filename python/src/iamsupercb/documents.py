@@ -4,7 +4,7 @@ import contextlib
 import json
 import os
 from collections.abc import Callable, Collection
-from typing import Any, get_origin
+from typing import Any, get_args, get_origin
 
 from iamsupercb import config, paths
 from iamsupercb.errors import ConfigInvalidError
@@ -62,6 +62,10 @@ def changing(name: str, scope: paths.Scope = None) -> contextlib.AbstractContext
         from iamsupercb.dicom.scp.settings import scp_lock
 
         return scp_lock()
+    if scope is paths.CORE and name.lower() == "notes":
+        from iamsupercb.notes.locations import changing_settings
+
+        return changing_settings()
     return contextlib.nullcontext()
 
 
@@ -124,11 +128,22 @@ def check_document(name: str, value: dict[str, Any], scope: paths.Scope = None) 
     return None if load is None else parse(document, load(), value)
 
 
+def _named_by_the_user(model: Any) -> set[str]:
+    """The fields that hold settings under names the user chose, such as AE titles."""
+    return {
+        name
+        for name, field in type(model).model_fields.items()
+        if get_origin(field.annotation) is dict
+        and hasattr(get_args(field.annotation)[1], "model_fields")
+    }
+
+
 def shown_document(name: str, scope: paths.Scope = None) -> dict[str, Any]:
     """A document fit to show, with its secrets replaced."""
     value = config.load_config(name, scope)
     model = check_document(name, value, scope)
-    if model is not None:
-        # The model's own view of what the file holds keeps the types that mark secrets.
-        value = model.model_dump(exclude_unset=True)
-    return config.redact_sensitive_values(value)
+    if model is None:
+        return config.redact_sensitive_values(value)
+    # The model's own view of what the file holds keeps the types that mark secrets.
+    value = model.model_dump(exclude_unset=True)
+    return config.redact_sensitive_values(value, _named_by_the_user(model))

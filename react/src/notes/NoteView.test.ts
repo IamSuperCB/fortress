@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 
 import { window } from '../dom.ts'
+import { LEAVING } from './drafts.ts'
 
 const { createElement } = await import('react')
 const { createRoot } = await import('react-dom/client')
@@ -25,18 +26,41 @@ test.after(() => vite.close())
 const notes: Record<string, string> = {}
 /** Uploads wait here until the test lets them end. */
 let uploads: (() => void)[] = []
+/** Set to make an upload fail once it ends. */
+let failUploads = false
+/** Set to make a save wait until the test lets it end. */
+let holdSaves = false
+let held: (() => void)[] = []
+/** How often each note has been saved, which its revision names. */
+const revisions: Record<string, number> = {}
+/** The text of each save, and the path of each picture fetched. */
+let saves: string[] = []
+let fetched: string[] = []
+/** The note links followed, each with the number of the render whose `onOpen` took it. */
+let followed: [string, number][] = []
 
 globalThis.fetch = async (address, init = {}) => {
   const asked = new URL(String(address), 'http://localhost/')
   const path = asked.searchParams.get('path') ?? ''
   if (asked.pathname.endsWith('/image')) {
-    if (init.method !== 'POST') return new Response(new Blob(['png']))
+    if (init.method !== 'POST') {
+      fetched.push(path)
+      return new Response(new Blob(['png']))
+    }
     await new Promise<void>((resolve) => uploads.push(resolve))
+    if (failUploads) return Response.json({ detail: 'no room' }, { status: 507 })
     const name = asked.searchParams.get('name')
     return Response.json({ link: `![](${path}.assets/${name})` })
   }
+  if (init.method === 'PUT') {
+    notes[path] = JSON.parse(String(init.body)).content
+    saves.push(notes[path])
+    revisions[path] = (revisions[path] ?? 0) + 1
+    if (holdSaves) await new Promise<void>((resolve) => held.push(resolve))
+  }
   const lock = { user: 'me', expires: 2e9, mine: true }
-  const note = { path, visibility: null, content: notes[path], revision: 'r1', modified: 0, lock }
+  const revision = `r${revisions[path] ?? 0}`
+  const note = { path, visibility: null, content: notes[path], revision, modified: 0, lock }
   return Response.json(note)
 }
 
@@ -49,27 +73,54 @@ async function until<T>(found: () => T | null | undefined | false): Promise<T> {
   assert.fail(`never happened: ${found}`)
 }
 
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+const picture = (name: string) => new window.File(['png'], name, { type: 'image/png' })
+
 /** A view of one note, as choosing it in the list makes. */
-async function open(path: string) {
+async function view(path: string, visibility: string | null = null) {
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const nothing = () => {}
-  root.render(
-    createElement(NoteView, {
-      scope: { kind: 'core', location: 'core' },
-      user: 'os:me',
-      note: { path, visibility: null },
-      writeable: true,
-      hasVisibility: false,
-      onListChanged: nothing,
-      onDraftsChanged: nothing,
-      onMoved: nothing,
-      onOpen: nothing,
-    }),
-  )
-  const box = await until(() => host.querySelector('textarea'))
+  let renders = 0
+  let closed = false
+  // As the list does: it draws again when a draft changes, with a new `onOpen` each time.
+  const render = () => {
+    if (closed) return
+    const drawn = (renders += 1)
+    root.render(
+      createElement(NoteView, {
+        scope: { kind: 'core', location: 'core' },
+        user: 'os:me',
+        note: { path, visibility },
+        writeable: true,
+        hasVisibility: visibility !== null,
+        onListChanged: nothing,
+        onDraftsChanged: render,
+        onMoved: nothing,
+        onOpen: (linked: string) => followed.push([linked, drawn]),
+      }),
+    )
+  }
+  render()
   return {
     host,
+    renders: () => renders,
+    close() {
+      closed = true
+      root.unmount()
+      host.remove()
+    },
+  }
+}
+
+/** A view of one note in the plain editor. */
+async function open(path: string) {
+  const shown = await view(path)
+  const { host } = shown
+  const box = await until(() => host.querySelector('textarea'))
+  return {
+    ...shown,
     box,
     type(text: string) {
       const value = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')
@@ -81,13 +132,62 @@ async function open(path: string) {
       box.setSelectionRange(at, at)
       const files = names.map((name) => new window.File(['png'], name, { type: `image/${name}` }))
       const event = new window.Event('paste', { bubbles: true, cancelable: true })
-      Object.defineProperty(event, 'clipboardData', { value: { files } })
+      const clipboardData = { files, getData: () => '' }
+      Object.defineProperty(event, 'clipboardData', { value: clipboardData })
       box.dispatchEvent(event)
     },
-    close() {
-      root.unmount()
-      host.remove()
+    /** Paste what the clipboard holds. Whether the text box was left to paste its text. */
+    pasteAll(held: { text?: string; html?: string; files: File[] }) {
+      const data: Record<string, string> = {
+        'text/plain': held.text ?? '',
+        'text/html': held.html ?? '',
+      }
+      const event = new window.Event('paste', { bubbles: true, cancelable: true })
+      const clipboardData = { files: held.files, getData: (type: string) => data[type] ?? '' }
+      Object.defineProperty(event, 'clipboardData', { value: clipboardData })
+      box.dispatchEvent(event)
+      return !event.defaultPrevented
     },
+  }
+}
+
+/** A view of one note in the Rich editor. */
+async function openRich(path: string, visibility: string | null = null) {
+  localStorage.setItem('iamsupercb.editor', 'rich')
+  const shown = await view(path, visibility)
+  const { host } = shown
+  const editor = () => host.querySelector<HTMLElement>('.ProseMirror')
+  await until(editor)
+  // The editor is there a moment before it is ready.
+  await pause(30)
+  return {
+    ...shown,
+    editor: () => editor() as HTMLElement,
+    paste(held: { text?: string; html?: string; files?: File[] }) {
+      const data: Record<string, string> = {
+        'text/plain': held.text ?? '',
+        'text/html': held.html ?? '',
+      }
+      const clipboardData = { files: held.files ?? [], getData: (type: string) => data[type] ?? '' }
+      const init = { bubbles: true, cancelable: true, clipboardData }
+      editor()?.dispatchEvent(new ClipboardEvent('paste', init as unknown as ClipboardEventInit))
+    },
+    /** Choose a file with "Add picture". */
+    add(name: string) {
+      const input = host.querySelector('input[type=file]') as HTMLInputElement
+      Object.defineProperty(input, 'files', { configurable: true, value: [picture(name)] })
+      input.dispatchEvent(new window.Event('change', { bubbles: true }))
+    },
+    /** Press Ctrl+S with the cursor in the editor, and give what was saved. */
+    async save() {
+      const before = saves.length
+      const init = { key: 's', ctrlKey: true, bubbles: true, cancelable: true }
+      editor()?.dispatchEvent(new window.KeyboardEvent('keydown', init))
+      await until(() => saves.length > before)
+      return saves.at(-1) as string
+    },
+    /** Once the editor shows a picture. */
+    pictured: () => until(() => editor()?.querySelector('img[src]:not(.ProseMirror-separator)')),
   }
 }
 
@@ -98,6 +198,12 @@ async function upload() {
 
 test.beforeEach(() => {
   uploads = []
+  failUploads = false
+  holdSaves = false
+  held = []
+  saves = []
+  fetched = []
+  followed = []
   localStorage.clear()
   sessionStorage.clear()
 })
@@ -106,7 +212,7 @@ test('a .txt note opens in the plain editor, whatever was chosen', async () => {
   localStorage.setItem('iamsupercb.editor', 'rich')
   notes['a.TXT'] = 'Hello\n'
   const view = await open('a.TXT')
-  assert.equal(view.host.querySelector('select[aria-label="Editor"]'), null)
+  assert.ok(!view.host.querySelector('select[aria-label="Editor"]'))
   view.type('Hello\n2*3 [x]\n')
   assert.equal(view.box.value, 'Hello\n2*3 [x]\n')
   view.close()
@@ -155,4 +261,295 @@ test('a picture that arrives while the note is closed is put in when it is opene
   const again = await open('away.md')
   await until(() => again.box.value === 'Hello\n![](away.md.assets/pasted.png)')
   again.close()
+})
+
+test('Ctrl+S in the Rich editor saves without starting the editor over', async () => {
+  notes['save.md'] = 'Hello\n'
+  const view = await openRich('save.md')
+  const editor = view.editor()
+  view.paste({ text: 'typed' })
+  // At once, before the editor has reported what was typed.
+  assert.equal(await view.save(), 'typedHello\n')
+  await pause(300)
+  // Not `equal`: a failure would print the whole page, which takes all the memory there is.
+  assert.ok(view.editor() === editor, 'the editor was started over')
+  view.close()
+})
+
+test('a picture added in the Rich editor gets into its note, though it was left', async () => {
+  notes['left.md'] = 'Hello\n'
+  const first = await openRich('left.md')
+  first.add('added.png')
+  await until(() => uploads.length)
+  first.close()
+  await upload()
+  await pause(20)
+  const again = await openRich('left.md')
+  await again.pictured()
+  assert.equal(await again.save(), 'Hello\n![](left.md.assets/added.png)')
+  again.close()
+})
+
+test('so does one pasted into it, beside what was typed in the meantime', async () => {
+  notes['typing.md'] = 'Hello\n'
+  const first = await openRich('typing.md')
+  first.paste({ files: [picture('a.png')] })
+  await until(() => uploads.length)
+  first.close()
+  const again = await openRich('typing.md')
+  again.paste({ text: 'TYPED' })
+  // The upload ends before the editor has reported what was typed.
+  await upload()
+  await again.pictured()
+  const saved = await again.save()
+  assert.match(saved, /TYPEDHello/)
+  assert.match(saved, /!\[\]\(typing\.md\.assets\/a\.png\)/)
+  again.close()
+})
+
+test('two pasted together are both kept, in order', async () => {
+  notes['pair.md'] = 'Hello\n'
+  const first = await openRich('pair.md')
+  first.paste({ files: [picture('a.png'), picture('b.png')] })
+  await until(() => uploads.length)
+  first.close()
+  const again = await openRich('pair.md')
+  // The two links arrive at once, with nothing drawn between them.
+  await upload()
+  await upload()
+  await again.pictured()
+  const wanted = 'Hello\n![](pair.md.assets/a.png)![](pair.md.assets/b.png)'
+  assert.equal(await again.save(), wanted)
+  again.close()
+})
+
+test('and one still on its way when the plain editor is chosen', async () => {
+  notes['switch.md'] = 'Hello\n'
+  const view = await openRich('switch.md')
+  view.add('added.png')
+  await until(() => uploads.length)
+  const select = view.host.querySelector('select') as HTMLSelectElement
+  Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')?.set?.call(
+    select,
+    'plain',
+  )
+  select.dispatchEvent(new window.Event('change', { bubbles: true }))
+  const box = await until(() => view.host.querySelector('textarea'))
+  await upload()
+  await until(() => box.value === 'Hello\n![](switch.md.assets/added.png)')
+  view.close()
+})
+
+test('and one that arrives while a save is on its way', async () => {
+  notes['busy.md'] = 'Hello\n'
+  const view = await openRich('busy.md')
+  view.add('added.png')
+  await until(() => uploads.length)
+  view.paste({ text: 'typed' })
+  holdSaves = true
+  assert.equal(await view.save(), 'typedHello\n')
+  await upload()
+  await view.pictured()
+  // Long enough for the editor to report it.
+  await pause(300)
+  held.shift()?.()
+  await pause(300)
+  holdSaves = false
+  assert.ok(view.editor().querySelector('img[src]:not(.ProseMirror-separator)'), 'it was dropped')
+  assert.match(await view.save(), /added\.png/)
+  view.close()
+})
+
+/** Type into a note, press Ctrl+S, and leave while the save is still on its way. */
+async function saveAndLeave(path: string, text: string) {
+  const first = await open(path)
+  first.type(text)
+  holdSaves = true
+  const init = { key: 's', ctrlKey: true, bubbles: true, cancelable: true }
+  first.box.dispatchEvent(new window.KeyboardEvent('keydown', init))
+  await until(() => held.length)
+  first.close()
+}
+
+async function endSave() {
+  held.shift()?.()
+  await pause(30)
+}
+
+/** What the tab keeps of unsaved text. */
+const tab = () => Object.values(sessionStorage).join()
+
+/** Whether a view claims that someone else changed the note, which holds back its Save button. */
+const claimsAChange = (host: HTMLElement) => host.textContent?.includes('has changed since') ?? false
+
+test('a save that ends after the note was opened again keeps what was typed since', async () => {
+  notes['again.md'] = 'Hello\n'
+  await saveAndLeave('again.md', 'Hello\nfirst\n')
+  const again = await open('again.md')
+  again.type('Hello\nfirst\nSINCE\n')
+  await endSave()
+  assert.match(tab(), /SINCE/)
+  assert.equal(again.box.value, 'Hello\nfirst\nSINCE\n')
+  assert.ok(!claimsAChange(again.host))
+  again.close()
+  const once = await open('again.md')
+  assert.equal(once.box.value, 'Hello\nfirst\nSINCE\n')
+  once.close()
+})
+
+test('and one that ends with nothing typed since leaves nothing unsaved', async () => {
+  notes['quiet.md'] = 'Hello\n'
+  await saveAndLeave('quiet.md', 'Hello\nfirst\n')
+  const again = await open('quiet.md')
+  await endSave()
+  assert.equal(again.box.value, 'Hello\nfirst\n')
+  assert.equal(tab(), '')
+  again.close()
+})
+
+test('a save that ends with the note closed forgets only what it saved', async () => {
+  notes['gone.md'] = 'Hello\n'
+  await saveAndLeave('gone.md', 'Hello\nfirst\n')
+  await endSave()
+  assert.equal(tab(), '')
+
+  holdSaves = false
+  await saveAndLeave('gone.md', 'Hello\nsecond\n')
+  const between = await open('gone.md')
+  between.type('Hello\nsecond\nSINCE\n')
+  between.close()
+  await endSave()
+  assert.match(tab(), /SINCE/)
+  const after = await open('gone.md')
+  assert.equal(after.box.value, 'Hello\nsecond\nSINCE\n')
+  assert.ok(!claimsAChange(after.host))
+  after.close()
+})
+
+test('a copied picture pasted into the Rich editor is attached, not linked', async () => {
+  notes['copied.md'] = 'Hello\n'
+  const view = await openRich('copied.md')
+  // What a browser's "Copy image" puts on the clipboard.
+  const html = '<meta charset="utf-8"><img src="https://elsewhere.invalid/p.png" alt="there">'
+  view.paste({ html, files: [picture('image.png')] })
+  await upload()
+  await view.pictured()
+  const saved = await view.save()
+  assert.match(saved, /\(copied\.md\.assets\/image\.png\)/)
+  assert.doesNotMatch(saved, /elsewhere/)
+  view.close()
+})
+
+test('a copied table that brings a picture of itself is pasted as a table', async () => {
+  notes['table.md'] = 'Hello\n'
+  const view = await openRich('table.md')
+  const html = '<table><tr><th>head</th></tr><tr><td>cell</td></tr></table>'
+  view.paste({ html, text: 'head\ncell', files: [picture('image.png')] })
+  await pause(50)
+  assert.equal(uploads.length, 0)
+  assert.match(await view.save(), /\| *cell *\|/)
+  view.close()
+})
+
+test('typing beside a picture does not fetch it again, and links still follow', async () => {
+  notes['pics.md'] = '![a](pics.md.assets/a.png)\n\n[on](other.md)\n'
+  const view = await open('pics.md')
+  await until(() => view.host.querySelector('.preview img'))
+  const before = fetched.length
+  for (let count = 1; count <= 10; count += 1) {
+    view.type(`${notes['pics.md']}${'x'.repeat(count)}`)
+    await pause(5)
+  }
+  await pause(400)
+  assert.equal(fetched.length, before)
+  view.host.querySelector<HTMLButtonElement>('.preview button.link')?.click()
+  // By the newest function, which knows the list as it now is.
+  assert.deepEqual(followed, [['other.md', view.renders()]])
+  view.close()
+})
+
+test('what was just typed is kept when the page is about to be left', async () => {
+  notes['leave.md'] = 'Hello\n'
+  const view = await openRich('leave.md')
+  view.paste({ text: 'typed' })
+  window.dispatchEvent(new window.Event(LEAVING))
+  assert.match(Object.values(sessionStorage).join(), /typedHello/)
+  view.close()
+})
+
+test('and when the cursor leaves the editor, as for a button beside it', async () => {
+  notes['blur.md'] = 'Hello\n'
+  const view = await openRich('blur.md')
+  view.editor().focus()
+  view.paste({ text: 'typed' })
+  view.editor().blur()
+  assert.match(Object.values(sessionStorage).join(), /typedHello/)
+  view.close()
+})
+
+/** The button that makes a private note shared. */
+const share = (host: HTMLElement) =>
+  [...host.querySelectorAll('button')].find((each) => each.textContent === 'Share')
+
+test('a note can’t be shared while a picture is on its way into it', async () => {
+  notes['send.md'] = 'Hello\n'
+  const view = await openRich('send.md', 'private')
+  assert.equal(share(view.host)?.disabled, false)
+  view.paste({ files: [picture('a.png')] })
+  await until(() => uploads.length)
+  await pause(20)
+  assert.equal(share(view.host)?.disabled, true)
+  await upload()
+  // At once, before the pause the editor waits for.
+  await pause(20)
+  assert.equal(share(view.host)?.disabled, true)
+  view.close()
+})
+
+test('nor after it was left and opened again meanwhile', async () => {
+  notes['back.md'] = 'Hello\n'
+  const first = await openRich('back.md', 'private')
+  first.add('a.png')
+  await until(() => uploads.length)
+  first.close()
+  const again = await openRich('back.md', 'private')
+  assert.equal(share(again.host)?.disabled, true)
+  await upload()
+  await again.pictured()
+  again.close()
+})
+
+test('and it can be again after an upload that failed', async () => {
+  notes['full.md'] = 'Hello\n'
+  const view = await openRich('full.md', 'private')
+  view.add('a.png')
+  await until(() => uploads.length)
+  await pause(20)
+  assert.equal(share(view.host)?.disabled, true)
+  failUploads = true
+  await upload()
+  await until(() => share(view.host)?.disabled === false)
+  assert.match(view.host.textContent ?? '', /no room/)
+  view.close()
+})
+
+test('the plain editor leaves the text of copied cells to be pasted', async () => {
+  notes['cells.md'] = 'Hello\n'
+  const view = await open('cells.md')
+  const html = '<table><tr><td>cell</td></tr></table>'
+  assert.ok(view.pasteAll({ html, text: 'cell', files: [picture('image.png')] }))
+  await pause(30)
+  assert.equal(uploads.length, 0)
+  view.close()
+})
+
+test('and attaches a copied picture, though its address came as text too', async () => {
+  notes['address.md'] = 'Hello\n'
+  const view = await open('address.md')
+  const html = '<meta charset="utf-8"><img src="https://elsewhere.invalid/p.png">'
+  const text = 'https://elsewhere.invalid/p.png'
+  assert.ok(!view.pasteAll({ html, text, files: [picture('image.png')] }))
+  await upload()
+  await until(() => view.box.value.includes('pasted.png'))
+  view.close()
 })

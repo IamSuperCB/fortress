@@ -6,7 +6,7 @@ import re
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from iamsupercb.dicom.errors import InvalidValueError
-from iamsupercb.dicom.transfer_syntaxes import normalize_transfer_syntaxes
+from iamsupercb.dicom.transfer_syntaxes import check_transfer_syntaxes
 
 
 def validate_ae_title(value: str) -> str:
@@ -94,4 +94,4 @@ class Destination(_Peer):
     transfer_syntaxes: list[str] = []
 
     _nulls = null_is_unset("transfer_syntaxes")
-    _check_syntaxes = field_validator("transfer_syntaxes")(normalize_transfer_syntaxes)
+    _check_syntaxes = field_validator("transfer_syntaxes")(check_transfer_syntaxes)

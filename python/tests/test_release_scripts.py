@@ -1,13 +1,15 @@
-"""The release skills' scripts, run on a made-up repository."""
+"""The scripts of the skills and the installer, run on made-up repositories."""
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
-SCRIPTS = Path(__file__).resolve().parents[2] / ".claude" / "scripts"
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPTS = ROOT / ".claude" / "scripts"
 DOCS = ("docs/ARCHITECTURE.md", "docs/IMPLEMENTATION_PROMPTS.md")
 
 #: Stands in for the real one, which needs `uv` and `npm`: one version file, always 0.2.0.
@@ -41,6 +43,7 @@ class Repository:
             env=self.environment | environment,
             capture_output=True,
             text=True,
+            errors="replace",
             check=False,
         )
 
@@ -234,3 +237,199 @@ def test_a_doc_without_a_stamp_is_stale(documented: Repository) -> None:
     documented.commit("unstamp", **{DOCS[0]: "# Doc\n"})
     done = documented.script("docs-stale.sh", "evolution", "HEAD")
     assert done.stdout == f"STALE {DOCS[0]}: no usable 'Generated from commit' line\n"
+
+
+def test_a_backup_keeps_the_one_before_it(released: Repository) -> None:
+    """After a release, the older backup is the only commit-by-commit copy of it."""
+    before = released.git("rev-parse", "funday-backup")
+    assert squash(released).returncode == 0
+    assert reset(released).returncode == 0
+    for _ in range(2):
+        done = released.script("release.sh", "backup", "evolution", "funday")
+        assert done.returncode == 0, done.stderr
+    kept = f"funday-backup-{released.git('rev-parse', '--short', before)}"
+    assert released.git("rev-parse", kept) == before
+    assert released.git("rev-parse", "funday-backup") == released.git("rev-parse", "funday")
+    assert released.git("rev-parse", "evolution-backup") == released.git("rev-parse", "evolution")
+    # A backup that lost nothing is simply replaced.
+    names = released.git("branch", "--format=%(refname:short)").split()
+    assert [name for name in names if "-backup-" in name] == [kept]
+
+
+@pytest.mark.parametrize("skill", ["squash-funday-to-evolution", "squash-evolution-to-main"])
+def test_a_release_skill_backs_up_through_the_script(skill: str) -> None:
+    """Moving a backup branch by hand would drop the older copy it held."""
+    text = (ROOT / ".claude" / "skills" / skill / "SKILL.md").read_text()
+    assert "release.sh backup " in text
+    assert not re.search(r"git branch -f \S*backup", text)
+
+
+def test_a_backup_of_a_missing_branch_changes_nothing(released: Repository) -> None:
+    """Not even for the branches named before it."""
+    released.commit("more", **{"python/three.py": "3\n"})
+    before = state(released)
+    done = released.script("release.sh", "backup", "funday", "nosuch")
+    assert "there is no branch nosuch" in done.stderr
+    assert state(released) == before
+
+
+#: Put together here, so that the scan has nothing to say about this file.
+TOKEN = "ghp_" + "a" * 36
+
+
+@pytest.fixture
+def scanned(tmp_path: Path, tools: Path) -> Repository:
+    """A repository with one ordinary file, to stage changes on."""
+    repo = Repository(tmp_path / "repo", tools)
+    repo.use("scan-secrets.sh")
+    repo.commit("root", **{"notes.txt": "hello\n"})
+    return repo
+
+
+def test_a_scan_of_an_ordinary_change_finds_nothing(scanned: Repository) -> None:
+    """And says so with its exit code."""
+    scanned.write("notes.txt", "hello again\n")
+    scanned.git("add", "-A")
+    done = scanned.script("scan-secrets.sh", "--cached")
+    assert (done.returncode, done.stdout) == (0, "")
+
+
+@pytest.mark.parametrize("case", ["plain", "coloured", "not-utf-8"])
+def test_a_scan_finds_a_token(scanned: Repository, case: str) -> None:
+    """Also when git is set to colour its output, or the line is in another encoding."""
+    before = b"caf\xe9 " if case == "not-utf-8" else b""
+    (scanned.root / "notes.txt").write_bytes(before + TOKEN.encode() + b"\n")
+    scanned.git("add", "-A")
+    if case == "coloured":
+        scanned.git("config", "color.ui", "always")
+    done = scanned.script("scan-secrets.sh", "--cached")
+    assert done.returncode == 1
+    assert "diff line:" in done.stdout
+
+
+def test_a_scan_lists_a_file_renamed_to_a_key_name(scanned: Repository) -> None:
+    """The content is the same, the name is what gives it away."""
+    scanned.git("mv", "notes.txt", "server.pem")
+    done = scanned.script("scan-secrets.sh", "--cached")
+    assert (done.returncode, done.stdout) == (1, "file-name: server.pem\n")
+
+
+def test_a_scan_that_cannot_run_does_not_pass(scanned: Repository) -> None:
+    """A revision that isn't there is not a clean result."""
+    done = scanned.script("scan-secrets.sh", "nosuch", "HEAD")
+    assert done.returncode == 2
+    assert "did not run" in done.stderr
+
+
+@pytest.fixture
+def resettable(tmp_path: Path, tools: Path) -> Repository:
+    """A repository as `hard-reset-git-repo` likes it."""
+    repo = Repository(tmp_path / "repo", tools)
+    repo.use("reset-check.sh")
+    repo.commit("root", **{"notes.txt": "hello\n"})
+    return repo
+
+
+def test_a_reset_check_names_the_tags(resettable: Repository) -> None:
+    """They are lost with `.git`, which is for the user to know, not a reason to stop."""
+    assert resettable.script("reset-check.sh").stdout == ""
+    resettable.git("tag", "v1")
+    done = resettable.script("reset-check.sh")
+    assert (done.returncode, done.stdout) == (0, "TAG: v1\n")
+
+
+@pytest.mark.parametrize("held", ["stash", "worktree"])
+def test_a_reset_check_stops_on_what_would_be_destroyed(resettable: Repository, held: str) -> None:
+    """Stashed work, or another folder checked out from this repository."""
+    if held == "stash":
+        resettable.write("notes.txt", "not committed\n")
+        resettable.git("stash", "-q")
+    else:
+        other = str(resettable.root.parent / "other")
+        resettable.git("worktree", "add", "-q", "--detach", other)
+    done = resettable.script("reset-check.sh")
+    assert done.returncode == 1
+    assert done.stdout.startswith("STOP: ")
+    assert held in done.stdout
+
+
+def test_a_reset_check_outside_a_repository_does_not_pass(
+    resettable: Repository, tmp_path: Path
+) -> None:
+    """When it can't tell, it says so."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    done = subprocess.run(
+        ["bash", str(SCRIPTS / "reset-check.sh")],
+        cwd=elsewhere,
+        env=resettable.environment | {"GIT_CEILING_DIRECTORIES": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 2
+
+
+#: A `uv` that records how it is called, and answers as the real one does after a version bump:
+#: the dependencies are there, and the project itself reads as out of date.
+FAKE_INSTALLER_UV = """#!/bin/sh
+echo "${UV_PYTHON_DOWNLOADS-unset} $*" >>"$UV_LOG"
+case "$*" in
+  "python find"*) exit 0 ;;
+  "sync "*--no-install-project*) exit 0 ;;
+  sync*) exit 1 ;;
+esac
+"""
+
+DEBIAN = re.compile(r"^(ID|ID_LIKE)=.*(ubuntu|debian)", re.MULTILINE)
+
+
+@pytest.fixture
+def installer(tmp_path: Path) -> Repository:
+    """The installer on a made-up repository, with stand-ins for `uv`, `node` and `npm`."""
+    if not DEBIAN.search(Path("/etc/os-release").read_text()):
+        pytest.skip("the installer is for Ubuntu and Debian")
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    node = "#!/bin/sh\necho v99.0.0\n"
+    for name, script in (("uv", FAKE_INSTALLER_UV), ("node", node), ("npm", "#!/bin/sh\n")):
+        (tools / name).write_text(script)
+        (tools / name).chmod(0o755)
+    repo = Repository(tmp_path / "repo", tools)
+    # A home of its own: the installer looks there for `uv` first.
+    repo.environment |= {"HOME": str(tmp_path), "UV_LOG": str(tmp_path / "uv.log")}
+    repo.environment.pop("UV_PYTHON_DOWNLOADS", None)
+    repo.write(".dotfiles/install-ubuntu.sh", (ROOT / ".dotfiles/install-ubuntu.sh").read_text())
+    repo.write("python/pyproject.toml", '[project.scripts]\nsolitude = "solitude.cli:app"\n')
+    repo.write("python/.venv/bin/solitude", "#!/bin/sh\n")
+    (repo.root / "python/.venv/bin/solitude").chmod(0o755)
+    for project in ("react", "chromium", "workbench"):
+        (repo.root / project).mkdir()
+    return repo
+
+
+def check(repo: Repository) -> subprocess.CompletedProcess[str]:
+    return repo.run("bash", ".dotfiles/install-ubuntu.sh", "--check")
+
+
+def test_the_installers_check_passes_after_a_version_bump(installer: Repository) -> None:
+    """Nothing has to be installed, so nothing is reported missing."""
+    done = check(installer)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "already present: python/ dependencies" in done.stdout
+
+
+def test_the_installers_check_downloads_nothing(installer: Repository) -> None:
+    """`uv` would otherwise fetch a Python on its own when none fits."""
+    check(installer)
+    calls = Path(installer.environment["UV_LOG"]).read_text().splitlines()
+    assert calls
+    assert [call for call in calls if not call.startswith("never ")] == []
+
+
+def test_the_installers_check_wants_the_projects_commands(installer: Repository) -> None:
+    """Dependencies alone don't make `solitude` there."""
+    (installer.root / "python/.venv/bin/solitude").unlink()
+    done = check(installer)
+    assert done.returncode == 1
+    assert "MISSING:         python/ dependencies" in done.stdout

@@ -94,6 +94,7 @@ gives `myrepo Session - fix auth bug`.
      For secrets run `.claude/scripts/scan-secrets.sh --cached`: it lists key files
      (`*.pem`, `*.key`, `.env*`) and added lines that look like private keys, cloud or
      GitHub tokens or a `password = "..."` assignment, and exits 1 when it finds any.
+     Exit 2 means the scan did not run: sort that out first, it is not a clean result.
      Read every hit; a hit is a flag, not proof (a test constant such as the fake
      patient name in the DICOM tests is a known one), and you never rewrite or drop it
      yourself.

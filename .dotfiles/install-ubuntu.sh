@@ -40,6 +40,9 @@ sudo_cmd=()
 # A uv installed by this run lands here.
 export PATH="$HOME/.local/bin:$PATH"
 
+# uv fetches a Python on its own when none fits, which a check must not do.
+[ "$check_only" -eq 0 ] || export UV_PYTHON_DOWNLOADS=never
+
 run() { printf '+ %s\n' "$*"; "$@"; }
 
 apt_install() {
@@ -87,7 +90,17 @@ get_node() {
   run "${sudo_cmd[@]}" apt-get install -y nodejs
 }
 
-python_ready() { (cd "$root/python" && uv sync --locked --check >/dev/null 2>&1); }
+# The dependencies, then the project's commands. The project's own version is left out: after a
+# version bump uv would report it as out of date, though nothing has to be installed.
+python_ready() {
+  (
+    cd "$root/python" &&
+      uv sync --locked --check --no-install-project --inexact >/dev/null 2>&1 &&
+      for name in $(sed -n '/^\[project\.scripts\]/,/^\[[a-z]/s/^\([A-Za-z0-9_-]\{1,\}\) *=.*/\1/p' pyproject.toml); do
+        [ -x ".venv/bin/$name" ] || exit 1
+      done
+  )
+}
 get_python_deps() { (cd "$root/python" && run uv sync --locked); }
 
 # `npm ls` rather than file times: a version bump rewrites the lockfile without changing

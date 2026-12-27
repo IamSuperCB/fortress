@@ -2,13 +2,20 @@
 
 import base64
 import json
+import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 
 import msal
 import pytest
+import requests
 
-from iamsupercb.fastapi.auth.methods.msal import MicrosoftSignIn, MsalError, build_client
+from iamsupercb.fastapi.auth.methods.msal import (
+    TIMEOUT_SECONDS,
+    MicrosoftSignIn,
+    MsalError,
+    build_client,
+)
 from iamsupercb.fastapi.auth.settings import AuthSettings
 
 TENANT = "11111111-2222-3333-4444-555555555555"
@@ -82,6 +89,18 @@ class Microsoft:
         """Nothing is open."""
 
 
+def settings() -> AuthSettings:
+    """Microsoft sign-in, for one user."""
+    return AuthSettings(
+        jwt_secret_key="s" * 64,
+        msal_enabled=True,
+        msal_client_id="client",
+        msal_tenant_id=TENANT,
+        msal_client_secret="secret",
+        msal_allowed_users=["ann@example.com"],
+    )
+
+
 @pytest.mark.filterwarnings("error::UserWarning")
 def test_a_sign_in_through_the_library() -> None:
     """The answer comes back in the address, and none of Microsoft's tokens are kept."""
@@ -92,15 +111,7 @@ def test_a_sign_in_through_the_library() -> None:
         clients.append(build_client(settings, http_client=microsoft))
         return clients[-1]
 
-    settings = AuthSettings(
-        jwt_secret_key="s" * 64,
-        msal_enabled=True,
-        msal_client_id="client",
-        msal_tenant_id=TENANT,
-        msal_client_secret="secret",
-        msal_allowed_users=["ann@example.com"],
-    )
-    sign_in = MicrosoftSignIn(settings, client_factory=factory)
+    sign_in = MicrosoftSignIn(settings(), client_factory=factory)
     address, browser = sign_in.start(REDIRECT)
     query = {name: values[0] for name, values in parse_qs(urlsplit(address).query).items()}
     assert address.startswith(f"{BASE}/oauth2/v2.0/authorize")
@@ -119,3 +130,68 @@ def test_a_sign_in_through_the_library() -> None:
 
     with pytest.raises(MsalError):
         sign_in.complete({"state": query["state"], "code": "granted"}, browser)
+
+
+@pytest.mark.parametrize(
+    ("sent", "logged"),
+    [
+        ("access_denied", "access_denied"),
+        ("x\nWARNING iamsupercb: signed in: msal:1", "an error that is not a code"),
+        ("x" * 65, "an error that is not a code"),
+    ],
+)
+def test_what_a_refusal_in_the_callback_logs(
+    sent: str, logged: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The library passes on the address's `error`, which anyone can write."""
+    sign_in = MicrosoftSignIn(
+        settings(), client_factory=lambda found: build_client(found, http_client=Microsoft())
+    )
+    address, browser = sign_in.start(REDIRECT)
+    [state] = parse_qs(urlsplit(address).query)["state"]
+    with pytest.raises(MsalError):
+        sign_in.complete({"state": state, "error": sent}, browser)
+    assert [record.getMessage() for record in caplog.records] == [
+        f"Microsoft sign-in failed: {logged}"
+    ]
+
+
+def test_a_request_to_microsoft_is_not_waited_for_without_end(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The library sets no limit of its own."""
+    waits: list[object] = []
+
+    def request(session: object, method: str, url: str, **options: object) -> None:
+        waits.append(options.get("timeout"))
+        raise requests.ConnectionError("no network")
+
+    monkeypatch.setattr(requests.Session, "request", request)
+    with pytest.raises((ValueError, requests.ConnectionError)):
+        build_client(settings())
+    assert set(waits) == {TIMEOUT_SECONDS}
+
+
+def test_a_stalled_microsoft_holds_up_one_caller_only(caplog: pytest.LogCaptureFixture) -> None:
+    """Whoever else asks while it is being connected to is refused at once."""
+    asked, answer = threading.Event(), threading.Event()
+
+    def stalled(found: AuthSettings) -> msal.ConfidentialClientApplication:
+        asked.set()
+        answer.wait(5)
+        return build_client(found, http_client=Microsoft())
+
+    sign_in = MicrosoftSignIn(settings(), client_factory=stalled)
+    started: list[tuple[str, str]] = []
+    first = threading.Thread(target=lambda: started.append(sign_in.start(REDIRECT)))
+    first.start()
+    assert asked.wait(5)
+    began = time.monotonic()
+    with pytest.raises(MsalError):
+        sign_in.start(REDIRECT)
+    assert time.monotonic() - began < 1
+    assert "could not start: still connecting" in caplog.text
+    answer.set()
+    first.join(timeout=10)
+    assert len(started) == 1
+    assert sign_in.start(REDIRECT)

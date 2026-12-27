@@ -1,10 +1,16 @@
 """Named profiles, each with its own settings and working data."""
 
+import contextlib
 import shutil
+from collections.abc import Iterator
 
 from iamsupercb import config, paths
 from iamsupercb.errors import ProfileError, StorageError
-from iamsupercb.permissions import restrict_to_owner
+from iamsupercb.locks import locked
+from iamsupercb.permissions import make_private_dirs, restrict_to_owner
+
+#: Held while a profile is made, so that no two can differ only in case.
+LOCK_NAME = "profiles.lock"
 
 
 def profile_names() -> list[str]:
@@ -28,7 +34,7 @@ def current_profile() -> str:
 def resolve(name: str) -> str:
     """The folder spelling of an existing profile."""
     paths.check_name(name)
-    found = paths.find_folder(paths.profiles_root(), name)
+    found = paths.find_profile(name)
     if found is not None:
         return found
     if name.lower() == paths.DEFAULT_PROFILE:
@@ -41,6 +47,20 @@ def set_profile(name: str) -> None:
     paths.use_profile(resolve(name))
 
 
+@contextlib.contextmanager
+def _adding() -> Iterator[None]:
+    """Alone among the processes that make a profile."""
+    folder = paths.core_dirs().ephemeral
+    with contextlib.ExitStack() as held:
+        # Only the taking: a failure inside the block is not the lock's.
+        try:
+            make_private_dirs(folder)
+            held.enter_context(locked(folder / LOCK_NAME))
+        except OSError as error:
+            raise StorageError(f"the profiles can't be locked: {error.strerror}") from None
+        yield
+
+
 def create_profile(name: str) -> str:
     """Make an empty profile and return its name."""
     paths.check_name(name)
@@ -48,16 +68,17 @@ def create_profile(name: str) -> str:
         raise ProfileError("the default profile exists already")
     root = paths.profiles_root()
     exists = ProfileError(f"a profile named {name} exists already")
-    if paths.find_folder(root, name) is not None:
-        raise exists
     folder = root / name
-    try:
-        folder.mkdir(mode=0o700)
-    except FileExistsError:
-        raise exists from None
-    except OSError as error:
-        raise StorageError(f"profile {name} could not be created: {error.strerror}") from error
-    restrict_to_owner(folder, is_dir=True)
+    with _adding():
+        if paths.find_folder(root, name) is not None:
+            raise exists
+        try:
+            folder.mkdir(mode=0o700)
+        except FileExistsError:
+            raise exists from None
+        except OSError as error:
+            raise StorageError(f"profile {name} could not be created: {error.strerror}") from error
+        restrict_to_owner(folder, is_dir=True)
     return name
 
 

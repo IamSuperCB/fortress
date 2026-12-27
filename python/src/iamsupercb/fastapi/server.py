@@ -1,5 +1,6 @@
 """Running the app with uvicorn."""
 
+import asyncio
 import logging
 import signal
 from types import FrameType
@@ -8,7 +9,7 @@ import uvicorn
 from fastapi import FastAPI
 
 from iamsupercb.fastapi.settings import FastapiSettings
-from iamsupercb.lifecycle import confirm_exit
+from iamsupercb.lifecycle import ask_to_exit
 
 
 class _WithoutQuery(logging.Filter):
@@ -54,18 +55,18 @@ class Server(uvicorn.Server):
         # would end a stop the user asked for as a failure.
         if sig != signal.SIGINT:  # a service manager can't answer a question
             self.should_exit = True
-            if self._asking:
-                raise KeyboardInterrupt  # ends the open question
         elif self.should_exit:
             self.force_exit = True
         elif self._asking:
-            raise KeyboardInterrupt  # a second Ctrl+C answers the question with yes
+            self.should_exit = True  # a second Ctrl+C answers the question with yes
         else:
             self._asking = True
-            try:
-                if confirm_exit(self.label):
-                    self.should_exit = True
-            except KeyboardInterrupt:
-                self.should_exit = True
-            finally:
-                self._asking = False
+            # Asked through the event loop, so that requests are answered meanwhile.
+            loop = asyncio.get_running_loop()
+            loop.call_soon_threadsafe(ask_to_exit, loop, self.label, self._answered)
+
+    def _answered(self, stop: bool) -> None:
+        """Take the answer. A no does not take back a stop that a signal has asked for."""
+        self._asking = False
+        if stop:
+            self.should_exit = True

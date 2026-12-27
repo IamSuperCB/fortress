@@ -27,6 +27,8 @@ _NAME = re.compile(r"[A-Za-z0-9_-]+")
 
 _app: str | None = None
 _profile = DEFAULT_PROFILE
+#: The app folder whose layout has been made, so that it is made once.
+_made: Path | None = None
 
 
 class Dirs(NamedTuple):
@@ -65,22 +67,26 @@ def base_dir() -> Path:
     return chosen if chosen.is_absolute() else Path.home() / ".local" / "share"
 
 
+def _folder_of(name: str) -> Path:
+    """The folder of an app, whether or not it is there."""
+    return base_dir() / VENDOR / name
+
+
+def _uncreatable(name: str, error: OSError) -> StorageError:
+    """What to say when an app's folders can't be made."""
+    return StorageError(f"the data folder of {name} could not be created: {error.strerror}")
+
+
 def use_app(name: str) -> None:
-    """Choose whose data this process uses, creating its folders if they are missing."""
-    global _app, _profile
+    """Choose whose data this process uses. Its folders are made when first asked for, so that a
+    command that does nothing, as one asking for help, makes none."""
+    global _app, _profile, _made
     check_name(name)
-    root = base_dir() / VENDOR / name
-    profiles = root / "profiles"
     try:
-        default = find_folder(profiles, DEFAULT_PROFILE) or DEFAULT_PROFILE
-        for folder in (root / "core", profiles / default):
-            make_private_dirs(folder / "config")
-            make_private_dirs(folder / "ephemeral")
+        default = find_folder(_folder_of(name) / "profiles", DEFAULT_PROFILE) or DEFAULT_PROFILE
     except OSError as error:
-        raise StorageError(
-            f"the data folder of {name} could not be created: {error.strerror}"
-        ) from error
-    _app, _profile = name, default
+        raise _uncreatable(name, error) from error
+    _app, _profile, _made = name, default, None
 
 
 def app_name() -> str:
@@ -91,8 +97,25 @@ def app_name() -> str:
 
 
 def app_root() -> Path:
-    """The folder of the chosen app."""
-    return base_dir() / VENDOR / app_name()
+    """The folder of the chosen app, with the core's and the default profile's folders in it."""
+    global _made
+    root = _folder_of(app_name())
+    if _made != root:
+        profiles = root / "profiles"
+        try:
+            default = find_folder(profiles, DEFAULT_PROFILE) or DEFAULT_PROFILE
+            for folder in (root / "core", profiles / default):
+                make_private_dirs(folder / "config")
+                make_private_dirs(folder / "ephemeral")
+        except OSError as error:
+            raise _uncreatable(app_name(), error) from error
+        _made = root
+    return root
+
+
+def find_profile(name: str) -> str | None:
+    """The spelling of an existing profile's folder. Nothing is made in order to look."""
+    return find_folder(_folder_of(app_name()) / "profiles", name)
 
 
 def profiles_root() -> Path:

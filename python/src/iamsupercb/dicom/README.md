@@ -56,8 +56,11 @@ Under a profile's `ephemeral/dicom/archive/`, readable by its owner only:
 - A UID names a file only if it is digits separated by single dots, at most 64 characters. An instance with any
   other is refused.
 - The files are the record. The index is brought up to date before each query, so files added or removed by hand
-  are seen, and it can be deleted at any time.
+  are seen, and it can be deleted at any time. One added by hand is found by queries, but can only be retrieved or
+  deleted if it is named `<instance>.dcm` after its SOP Instance UID.
 - Storing an instance again replaces it, and moves it if its study or series changed.
+- A study or series folder that is a link is not part of the archive: nothing in it is found, and a store into it is
+  refused. The archive folder itself may be a link.
 - A move keeps in the source an instance that was stored there again while it was being moved, and counts it as failed.
 - A store into the archive of a profile that has been deleted is refused; it does not make the profile again.
 - A file that can't be read is passed over with a warning. A folder that can't be read is an error, as an answer
@@ -68,6 +71,10 @@ case counts. Empty values and sequences aren't matched on. There are no date ran
 
 With 10,000 instances on an SSD, a query naming a patient, study, series or instance took 0.2 s, one that has to
 read every file 2.4 s, and the first query, which builds the index, 3.7 s (measured 2026-12-25).
+
+To store, retrieve, delete or look for one instance, the `hierarchical` layout looks in every series folder, as
+nothing records where each instance is. With 10,000 series that takes 40 to 100 ms an instance (measured
+2026-12-27, with the folders already in the system's cache).
 
 ## Conversion
 
@@ -145,7 +152,18 @@ that may be left out may also be `null`.
 - AE titles and addresses are not authentication. To authenticate callers, set `tls_cafile`: a client certificate
   it issued is then required. Without TLS, images and names travel in clear text.
 - A refusal carries the standard code (`0x07` no such AE title, `0x03` caller not allowed, `0x01` its profile is
-  gone); the reason goes to the log.
+  gone, `0x02` too many are open); the reason goes to the log.
+
+### How many at once
+
+- `maximum_associations` counts only callers that asked for an association and were not refused.
+- A connection that has not asked yet is waiting. At most 32 from one address may wait, and 128 in all, or
+  `maximum_associations` if that is more. One past either closes the one that has waited longest, so a caller that
+  asks at once still gets in. The log says when this happens, at most once a minute.
+- Each waiting connection still takes two threads and some processor time until it asks or `timeout` passes.
+- A connection that stops in the middle of a message, before or after asking, is dropped once `timeout` passes
+  with nothing more, and its place is free again.
+- A connection that hangs up without saying anything, such as a port check, is dropped and not logged.
 
 ### What it answers
 

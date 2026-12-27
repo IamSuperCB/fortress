@@ -4,7 +4,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from iamsupercb import config, documents, paths
 from iamsupercb.dicom.remote import null_is_unset, validate_ae_title
-from iamsupercb.dicom.transfer_syntaxes import normalize_transfer_syntaxes
+from iamsupercb.dicom.transfer_syntaxes import check_transfer_syntaxes
 from iamsupercb.log import get_logger
 
 DOCUMENT = "dicom_scu"
@@ -41,7 +41,7 @@ class ScuSettings(BaseModel):
         "transfer_syntaxes", "tls_cafile", "tls_certfile", "tls_keyfile", "tls_server_hostname"
     )
     _check_titles = field_validator("ae_title", "default_remote_ae")(validate_ae_title)
-    _check_syntaxes = field_validator("transfer_syntaxes")(normalize_transfer_syntaxes)
+    _check_syntaxes = field_validator("transfer_syntaxes")(check_transfer_syntaxes)
 
     @model_validator(mode="after")
     def _key_and_certificate(self) -> "ScuSettings":

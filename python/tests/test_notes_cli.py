@@ -2,7 +2,9 @@
 
 import logging
 import os
+import subprocess
 import sys
+import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -53,6 +55,15 @@ def cli() -> Cli:
 def theirs() -> Notes:
     """Someone else's view of the core notes."""
     return Notes(core_location(), User("os:other", "other"))
+
+
+@pytest.fixture
+def scratch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Put the editor's scratch folders where the test can see them."""
+    folder = tmp_path / "scratch"
+    folder.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(folder))
+    return folder
 
 
 def editor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: str) -> None:
@@ -162,11 +173,42 @@ def test_edit_without_a_change(cli: Cli, tmp_path: Path, monkeypatch: pytest.Mon
     assert cli("edit", "a.md") == "unchanged\n"
 
 
-def test_an_editor_that_fails(cli: Cli, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The note is left as it was, and let go."""
+@pytest.mark.parametrize(("typed", "kept"), [("two", ["two"]), ("one", [])])
+def test_an_editor_that_fails(
+    cli: Cli,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    scratch: Path,
+    typed: str,
+    kept: list[str],
+) -> None:
+    """The note is left as it was and let go, and what was typed is kept."""
     cli("write", "a.md", "--text", "one")
-    editor(tmp_path, monkeypatch, "file.write_text('two')\nsys.exit(1)")
-    assert "unchanged" in cli("edit", "a.md", code=1)
+    editor(tmp_path, monkeypatch, f"file.write_text({typed!r})\nsys.exit(1)")
+    said = cli("edit", "a.md", code=1)
+    assert "the editor failed, so the note is unchanged" in said
+    assert [copy.read_text() for copy in scratch.glob("*/a.md")] == kept
+    assert ("your edited text is in" in said) == bool(kept)
+    assert cli("show", "a.md") == "one"
+    assert theirs().read("a.md").lock is None
+
+
+@pytest.mark.parametrize(("typed", "kept"), [("two", ["two"]), ("one", [])])
+def test_an_interrupted_edit(
+    cli: Cli, monkeypatch: pytest.MonkeyPatch, scratch: Path, typed: str, kept: list[str]
+) -> None:
+    """Ctrl+C keeps what was typed, and leaves nothing if nothing was."""
+    cli("write", "a.md", "--text", "one")
+    monkeypatch.setenv("VISUAL", "an-editor")
+
+    def interrupted(command: list[str], **options: object) -> None:
+        Path(command[-1]).write_text(typed)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(subprocess, "run", interrupted)
+    said = cli("edit", "a.md", code=130)
+    assert [copy.read_text() for copy in scratch.glob("*/a.md")] == kept
+    assert ("your edited text is in" in said) == bool(kept)
     assert cli("show", "a.md") == "one"
     assert theirs().read("a.md").lock is None
 

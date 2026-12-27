@@ -9,6 +9,7 @@ test('a link goes where it was asked for, or at the end once that place has chan
   assert.equal(placed('one two and more', arrival), 'one ![p](x.png)two and more')
   assert.equal(placed('One two', arrival), 'One two![p](x.png)')
   assert.equal(placed('typed', { link: '![p](x.png)', before: '' }), '![p](x.png)typed')
+  assert.equal(placed('typed', { link: '![p](x.png)' }), 'typed![p](x.png)')
 })
 
 test('what arrives is taken once, by the view that is up or the next one', () => {

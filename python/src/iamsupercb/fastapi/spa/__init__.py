@@ -33,10 +33,14 @@ logger = get_logger(__name__)
 
 
 def default_dist_dir() -> Path | None:
-    """The `react/dist` of the repository this package runs from, if it runs from one."""
-    for folder in Path(__file__).resolve().parents:
-        if (folder / "react" / "package.json").is_file():
-            return folder / "react" / "dist"
+    """The `react/dist` of this repository, if the package runs from its source there."""
+    # `<repository>/python/src/iamsupercb/fastapi/spa/__init__.py`. An installed package is
+    # elsewhere, and a `react` folder above it is another project's.
+    above = Path(__file__).resolve().parents
+    if len(above) > 5 and (above[3].name, above[4].name) == ("src", "python"):
+        repository = above[5]
+        if (repository / "react" / "package.json").is_file():
+            return repository / "react" / "dist"
     return None
 
 

@@ -17,10 +17,33 @@ folder. *Read*: confirmed in the source, not run (where a review agent did run i
   and Python faults and the two for the note view fail on the old code. Baseline: Python 1241 tests at 99%,
   `react` 68, `chromium` 1, `workbench` 50; ruff, lock, types and builds clean. No new sweep was made. Open:
   9 Medium, 26 Low.
+- **2026-12-27, second review, at `da728f4`.** Baseline: Python 1336 tests pass at 99% coverage, ruff check and format
+  and lock clean; `react` 85, `chromium` 1 and `workbench` 63 tests pass, types and builds clean. `npm audit` as
+  before: 4 low in `react`, 2 moderate in `workbench` (development only). Since the last entry: 54 fixed, L8 still
+  partly open. Five review agents re-checked the fixes and swept again. New: 1 Critical, 3 High, 8 Medium, 17 Low,
+  1 documentation, 3 test gaps. This round's fixes caused H2, M18 and A10, and L35 follows from M8. Some earlier
+  fixes are narrower than their titles: M4 (H2, H3), M5 (L40, L41), M10 (M20), M11 (H4), M12 (M21), L6 (M18) and
+  L26 (M23).
+- **2026-12-27, fixes on top of `da728f4`.** Fixed: C1, H2, H3, H4, M18, M23 and A10; T8 and T9 are partly done.
+  Each code fix has tests that fail on the old code. Baseline: Python 1359 tests at 99%, `react` 88; ruff, format,
+  lock, types and builds clean. `chromium` and `workbench` are unchanged. No new sweep was made. Open: 1 partial
+  (L8), 6 Medium, 17 Low, 3 test gaps.
+- **2026-12-27, fixes on top of `1bd7747`.** Fixed: M19, M20, M21 and M22, each with tests that fail on the old code.
+  Baseline: `react` 101 tests, types and build clean; nothing outside `react/` and the documents changed. New: L44,
+  seen while trying them. No new sweep was made. Open: 1 partial (L8), 2 Medium, 18 Low, 3 test gaps.
 
 ## Critical
 
-None found.
+- **C1 [FIXED 2026-12-27] Decompressing a colour JPEG makes a copy that can't be drawn, and reports success.**
+  `python/src/iamsupercb/dicom/transcode.py:137`. A JPEG image labelled `YBR_FULL_422`, the usual label, comes out with
+  full-resolution pixels but keeps that label, which promises a third fewer bytes. C-GET, C-MOVE and `scu store` send it
+  whenever an uncompressed syntax is chosen, and the listener prefers one; C-GET answers success. Fetched back into the
+  archive that holds the good JPEG, it replaces it. Present in `v0.1.0`; no test uses such a source. Converting to RLE,
+  JPEG-LS or JPEG 2000 is refused for the same reason (the reviewer's run). Fix: set `YBR_FULL` after decompressing;
+  the reviewer tried it and every target then rendered as the source does. *Reproduced through the listener and
+  `c_get`.*
+  *Fixed:* The label is set to `YBR_FULL` after decompressing, and every target renders as the source does. JPEG 2000
+  sources were already relabelled correctly. A copy already made with the old label is not repaired.
 
 ## High
 
@@ -29,6 +52,31 @@ None found.
   `2\*3 \[x]`; existing text in an edited paragraph is escaped too, and edited lists are laid out again. Text in
   blocks not edited is kept. Fix: offer Rich for `.md` only. *Reproduced.*
   *Fixed:* Rich is now offered for `.md` notes only (`offersRich`, `react/src/notes/choice.ts`); `NoteView.test.ts` covers it.
+- **H2 [FIXED 2026-12-27] One extra byte can stop the listener accepting anyone.**
+  `python/src/iamsupercb/dicom/scp/server.py:430`. With the association limit full, an allowed caller sends its request,
+  then one byte about 5 ms later, and keeps the socket open. The refusal is made while `_admitting` is held, and the
+  library's `kill()` waits on a read that never ends, so every later caller gets no answer, also after the other
+  associations are released. New with the fix for M4. Fix: decide under the lock and refuse after releasing it, with
+  H3. *Reproduced.*
+  *Fixed:* The refusal is made with the lock released.
+- **H3 [FIXED 2026-12-27] A half-sent message is never timed out.** `python/src/iamsupercb/dicom/scp/server.py:252` accepts sockets
+  with no timeout, and `server.py:271` takes it away after the TLS handshake. A caller that goes quiet mid-message, as
+  one that loses power or network may, keeps its place: at the default, ten of them block everyone else. A `stop()`
+  called meanwhile does not return, so after `disable` the status never answers. Both were in `v0.1.0`. Before a
+  request, such a connection also outlasts `timeout`, against `dicom/README.md:163` (the reviewer's run). Fix: give
+  accepted sockets a timeout; the reviewer found this frees the held places, and did not try `stop()` with it.
+  *Reproduced.*
+  *Fixed:* Every accepted socket has the `timeout` of the settings, for reads and writes alike, and `stop()` shuts
+  what has not ended in 2 s. A caller that sends a byte just inside each `timeout` still keeps its place. The sockets
+  the listener opens to a move destination are the library's, and were not changed or tried.
+- **H4 [FIXED 2026-12-27] A save that ends late deletes the stored copy of what was typed since.**
+  `react/src/notes/NoteView.tsx:182`. Press Save, open another note, come back and type before the save returns: the old
+  view finds its own text unchanged and removes the draft, which by now holds the newer typing. The box still shows it,
+  but leaving the note or reloading loses it, without asking. Needs a slow save. `v0.1.0` discarded the draft after
+  every save; the fix since covers only staying on the note. Fix: remove the draft only if it still holds what was
+  saved. *Reproduced in jsdom and headless Chrome.*
+  *Fixed:* A save that ends late is taken in by whichever view of the note is open, so newer typing is kept and is
+  not reported as overtaken. Tried in headless Chrome with both editors, against a made-up server.
 
 ## Medium
 
@@ -47,10 +95,13 @@ None found.
   the delete is deleted; the destination holds the old version. Fix: under the lock, delete only if the file is
   unchanged since it was read. *Reproduced with an injected re-send.*
   *Fixed:* A move takes the file's version before reading it and deletes only that version, under the lock; a newer one stays and counts as failed.
-- **M4 [OPEN] Idle connections lock out allowed callers.** `python/src/iamsupercb/dicom/scp/server.py:247`.
+- **M4 [FIXED 2026-12-27] Idle connections lock out allowed callers.** `python/src/iamsupercb/dicom/scp/server.py:247`.
   Sockets that send nothing count against `maximum_associations` (default 10) until they time out, and have no
   cap of their own: 300 added 355 threads. Matters when the listener is not on loopback and client certificates
   are not required. *Reproduced.*
+  *Fixed:* The limit now counts only callers that asked. Connections that have not are capped at 32 from one address
+  and 128 in all, the oldest closed first; with 300 silent sockets open a caller got in, beside about 70 threads.
+  Those that are held still take processor time, as the library looks at each every millisecond.
 - **M5 [FIXED 2026-12-26] Some `null` fields an earlier generation may have written are refused.**
   `python/src/iamsupercb/dicom/remote.py:78`, `python/src/iamsupercb/dicom/scp/settings.py:96`. Only an AE title's
   `transfer_syntaxes` and `repo_type` accept `null`. Refused: a move destination's `transfer_syntaxes`, a
@@ -59,35 +110,50 @@ None found.
   is **not confirmed**: the copy tried in step 11 had neither a destination nor an any-host caller. *Refusal
   reproduced.*
   *Fixed:* Every field named here may be `null`, meaning unset (`null_is_unset`). Whether the old code wrote them is still not confirmed.
-- **M6 [OPEN] Anyone can forge log lines, when Microsoft sign-in is on.**
+- **M6 [FIXED 2026-12-27] Anyone can forge log lines, when Microsoft sign-in is on.**
   `python/src/iamsupercb/fastapi/auth/methods/msal.py:111`. The callback's `?error=` value is logged raw (the
   MSAL library passes it through), newlines included, and this log is the only record of sign-ins. Fix: log it
   only if it looks like an error code. *Read; the reviewer reproduced it.*
-- **M7 [OPEN] A stalled Microsoft can stop the whole API.**
+  *Fixed:* Only an `error` shaped like a code is logged. Tried with the real library against a stand-in Microsoft.
+- **M7 [FIXED 2026-12-27] A stalled Microsoft can stop the whole API.**
   `python/src/iamsupercb/fastapi/auth/methods/msal.py:46-53` sets no timeout, and `msal.py:71-76` builds the client
   under a lock. `/login` needs no sign-in, so waiting requests fill the thread pool. Fix: pass `timeout=`.
   *Read; the reviewer reproduced it with a simulated hang.*
-- **M8 [OPEN] A session that is renewed never ends.** `python/src/iamsupercb/fastapi/auth/tokens.py:116-126`.
+  *Fixed:* A request to Microsoft gives up after 10 s (a connection that fails is tried twice), and while the client
+  is being built other sign-ins are refused at once. Trading a code still holds its thread for that long. Tried only
+  against a stand-in.
+- **M8 [FIXED 2026-12-27] A session that is renewed never ends.** `python/src/iamsupercb/fastapi/auth/tokens.py:116-126`.
   Each refresh gives a new refresh token. Someone who uses a stolen one first keeps the chain; the owner's
   sign-out with the old token does not end it, and neither does a password change. A user removed in Entra keeps
   renewing. Fix: end the chain when a used token comes back, and give it a maximum age. *Read; the reviewer
   reproduced the stolen-token case.*
-- **M9 [OPEN] Ctrl+S just after typing rebuilds the Rich editor.** `react/src/notes/NoteView.tsx:149`,
+  *Fixed:* A used token that comes back ends the sign-in, so does signing out with any token of it, and a sign-in can
+  be renewed for 30 days at most. Still so: a password change ends nothing, a user removed in Entra renews until the
+  30 days are up, and so does whoever took a token whose owner never uses it again. A used token that has expired
+  (7 days) no longer ends the sign-in by coming back to be renewed; signing out with it does.
+- **M9 [FIXED 2026-12-26] Ctrl+S just after typing rebuilds the Rich editor.** `react/src/notes/NoteView.tsx:149`,
   `react/src/notes/RichEditor.tsx:53`. The save is right, but the cursor, undo history and focus are lost, so
   further typing goes nowhere. *Reproduced.*
-- **M10 [OPEN] A picture added in the Rich editor can vanish without a message.**
+  *Fixed:* The editor records the text it hands over, so that text coming back no longer starts it over. The cursor is
+  also put back after a save: the editor is read-only meanwhile, which in a real browser takes the cursor away.
+- **M10 [FIXED 2026-12-26] A picture added in the Rich editor can vanish without a message.**
   `react/src/notes/NoteView.tsx:184`, `react/src/notes/rich.ts:109`. If the note is switched or the editor rebuilt
   while it uploads, the file is stored and never linked. *Reproduced.*
+  *Fixed:* A picture whose editor has been taken down goes into the note's text through `arrivals.ts`, at the end.
+  Also fixed, found while fixing: a picture that arrived while a save was on its way was dropped when the save
+  returned. A note not opened again before the tab reloads still keeps the picture unlinked, as in M11.
 - **M11 [FIXED 2026-12-26] A late upload in the plain editor overwrites newer unsaved text.**
   `react/src/notes/NoteView.tsx:197-209`. Paste a picture, open another note, come back and type: when the upload
   ends, it writes its old copy of the text over the new. Needs a slow upload. *Reproduced.*
   *Fixed:* The link now goes into the note's text as it is when the upload ends (`react/src/notes/arrivals.ts`). A note not opened again before the tab reloads keeps the picture unlinked.
-- **M12 [OPEN] "Copy image" then paste in the Rich editor does not attach the picture.**
+- **M12 [FIXED 2026-12-26] "Copy image" then paste in the Rich editor does not attach the picture.**
   `react/src/notes/rich.ts:81`. The clipboard holds both HTML and a file, the HTML wins, and the note gets a link
   to the other site, which the page then refuses to show. *Reproduced with a simulated clipboard.*
-- **M13 [OPEN] Each keystroke fetches every picture again in the plain editor's preview.**
+  *Fixed:* A paste whose HTML is one picture and no text attaches the file. Other HTML is pasted as before.
+- **M13 [FIXED 2026-12-26] Each keystroke fetches every picture again in the plain editor's preview.**
   `react/src/notes/NotesBrowser.tsx:75`, `react/src/notes/Preview.tsx:76`. A new `follow` function each render
   remounts every picture and diagram: 10 keystrokes made 10 more image requests. *Reproduced.*
+  *Fixed:* The preview keeps `onOpen` in a ref, so a new one no longer remounts anything.
 - **M14 [FIXED 2026-12-26] The release's docs check skips whole version files.**
   `.claude/skills/squash-funday-to-evolution/SKILL.md:72`. A new dependency, entry point or extension permission
   in `pyproject.toml`, a `package.json` or `manifest.json` leaves the docs counted as fresh. Fix: ignore only the
@@ -99,112 +165,285 @@ None found.
   then drops the session commits (still on `funday-backup`). This repository has one worktree. Fix: chain with
   `&&` and check the branch after each switch. *Read; the reviewer reproduced it in a clone.*
   *Fixed:* Squash and reset are now `.claude/scripts/release.sh`, which stops at the first failure and resets only a tagged, backed-up release; the other blocks are chained with `&&`.
-- **M16 [OPEN] `hard-reset-git-repo` can destroy stashes.** `.claude/skills/hard-reset-git-repo/SKILL.md:22-24`.
+- **M16 [FIXED 2026-12-26] `hard-reset-git-repo` can destroy stashes.** `.claude/skills/hard-reset-git-repo/SKILL.md:22-24`.
   It checks branches, remotes and status, not `git stash list` or tags, and deleting `.git` loses them. *Read.*
+  *Fixed:* `reset-check.sh` makes stashes and other worktrees a reason to stop, and names the tags that would be lost.
+- **M17 [OPEN] Disabling the listener does not end a TLS connection that has not shaken hands.**
+  `python/src/iamsupercb/dicom/scp/server.py:388`. `stop()` ends only what already has an association. A caller that had
+  connected can still shake hands and store, with status 0, after `disable` or (read) after every AE title is removed.
+  Fix: also shut down the waiting sockets. *Reproduced.*
+- **M18 [FIXED 2026-12-27] A password in a URL that begins with `#` or `?` is shown.** `python/src/iamsupercb/config.py:44`.
+  `config show` and `GET /api/core/config/{name}` print it. `v0.1.0` hid it: broken by the fix for L6. Also shown, as
+  before: the password after a user name that holds `@`, and a token given as `https://<token>:@host`. Fix: apply the
+  earlier pattern as well. *Reproduced.*
+  *Fixed:* All three are hidden. A password of digits followed by `/` still passes for a port when the URL has one,
+  as in `user:2024/x@host`, and a token written as `<token>:x-oauth-basic@host` still shows.
+- **M19 [FIXED 2026-12-27] A picture in the Rich editor replaces what is selected when its upload ends.**
+  `react/src/notes/rich.ts:123`. With nothing clicked yet, "Add picture" on a note starting with `---` replaces that
+  line, which breaks its front matter; after Ctrl+A during an upload only the picture is left. Undo brings the text
+  back. `react/README.md:31` says the picture goes where the cursor was. Fix: remember the place when asked, and insert
+  there without replacing. *Reproduced in headless Chrome (the `---` case; the reviewer the other).*
+  *Fixed:* The place is remembered when the picture is asked for and nothing is replaced; with no cursor put yet, it
+  goes at the end. Tried in headless Chrome.
+- **M20 [FIXED 2026-12-27] Share or Make private during a Rich upload loses the picture.** `react/src/notes/NoteView.tsx:357`, `:414`.
+  The button stays on, and the link is queued under the old visibility, which nothing reads: the file is stored, never
+  linked, and nothing says so. What is left of M10. Fix: disable the button while uploading, or carry the link across.
+  *Reproduced.*
+  *Fixed:* The button is off while a picture of the note is on its way, also in a view opened meanwhile.
+- **M21 [FIXED 2026-12-27] The plain editor attaches a picture instead of pasting the text that came with it.**
+  `react/src/notes/NoteView.tsx:247`. Spreadsheet cells put text, HTML and a picture on the clipboard, and the text is
+  not pasted. M12's rule was applied to the Rich editor only. Fix: take the file only when there is no text of its own.
+  *Reproduced with a simulated clipboard.*
+  *Fixed:* Both editors judge a paste the same way. Tried in headless Chrome with real pastes.
+- **M22 [FIXED 2026-12-27] Dragging a picture to move it in the Rich editor uploads a copy.** `react/src/notes/rich.ts:135`. Chrome
+  puts a file on a dragged picture, so it is uploaded and inserted where dropped, and the original stays. Fix: clear the
+  drag's files when it starts inside the editor. *Reproduced in headless Chrome, not in a desktop browser.*
+  *Fixed:* The files are taken off such a drag, so the picture is moved; a file dropped from outside is still
+  attached. Tried in headless Chrome, and by hand on 2026-12-27: picture paste and drag in the Rich editor.
+- **M23 [FIXED 2026-12-27] The next minor release drops the only branch holding `v0.1.0`'s history.**
+  `.claude/skills/squash-funday-to-evolution/SKILL.md:100`. `git branch -f funday-backup funday` moves the branch off 14
+  commits that no other branch or tag holds, which git may prune after about 30 days. Their files are in the `v0.1.0`
+  commit, and the skill says it replaces the branch, so no file content is lost. L26 was fixed for closing a generation
+  only. Fix before the release: `release.sh backup funday`. *Read; the reviewer reproduced it on a copy.*
+  *Fixed:* The skill backs up through that script. On a copy of this repository it kept the older branch as
+  `funday-backup-2198ec5`.
+- **M24 [OPEN] The printed force-push can delete commits on `origin/funday`.**
+  `.claude/skills/squash-funday-to-evolution/SKILL.md:94`, `:168`; the same in `squash-evolution-to-main`. The skill
+  fetches, compares only `evolution`, and prints `--force-with-lease`, which a fetch just before satisfies, so a commit
+  pushed from elsewhere is dropped. There is none now. Fix: stop if `origin/funday` holds a commit that `funday` and its
+  backup lack. *Read.*
 
 ## Low/Informational
 
-- **L1 [OPEN]** Two processes can create profiles that differ only in case.
+- **L1 [FIXED 2026-12-26]** Two processes can create profiles that differ only in case.
   `python/src/iamsupercb/profiles.py:51-55`. *Read; the reviewer reproduced it with a forced race.*
-- **L2 [OPEN]** A failed private-key write leaves a truncated file, a traceback, and then "exists already".
+  *Fixed:* A lock is held while the name is looked for and the folder made.
+- **L2 [FIXED 2026-12-26]** A failed private-key write leaves a truncated file, a traceback, and then "exists already".
   `python/src/iamsupercb/permissions.py:49-55`. *Read; the reviewer reproduced it.*
-- **L3 [OPEN]** A very deeply nested config document ends `config show` in a `RecursionError`.
+  *Fixed:* A file that isn't written whole is removed, and the failure is one line.
+- **L3 [FIXED 2026-12-27]** A very deeply nested config document ends `config show` in a `RecursionError`.
   `python/src/iamsupercb/config.py:206-221`. Only a hand-edited file gets there. *Reproduced.*
-- **L4 [OPEN]** `core config set notes` can overwrite a location added at the same moment: `changing` locks only
+  *Fixed:* A config document may nest 100 deep; a deeper one is refused in one line.
+- **L4 [FIXED 2026-12-26]** `core config set notes` can overwrite a location added at the same moment: `changing` locks only
   `dicom_scp`. `python/src/iamsupercb/documents.py:59-65`. *Read.*
-- **L5 [OPEN]** A notes location or AE title named `private`, `token` or `secret` is shown as `<redacted>` whole.
+  *Fixed:* Replacing `notes` takes the lock that adding and removing a location take.
+- **L5 [FIXED 2026-12-27]** A notes location or AE title named `private`, `token` or `secret` is shown as `<redacted>` whole.
   `python/src/iamsupercb/config.py:214`. *Reproduced.*
-- **L6 [OPEN]** Redaction misses keys `pwd` and `smtp_pass`, a token used as a URL's user name, a URL password
+  *Fixed:* The names of notes locations and AE titles are no longer taken for the names of secrets.
+- **L6 [FIXED 2026-12-27]** Redaction misses keys `pwd` and `smtp_pass`, a token used as a URL's user name, a URL password
   containing `/`, and a `Bearer` value. `python/src/iamsupercb/config.py:21-35`. The word list is inherited.
   *Reproduced.*
-- **L7 [OPEN]** `<app> <group> --help` creates the data folders. `python/src/iamsupercb/commands.py:146-165`. Known
+  *Fixed:* `pwd` and `pass` count as whole words, and the three other shapes are hidden.
+- **L7 [FIXED 2026-12-27]** `<app> <group> --help` creates the data folders. `python/src/iamsupercb/commands.py:146-165`. Known
   since step 3. *Read.*
+  *Fixed:* The data folders are made when first used, not when an app is chosen.
 - **L8 [OPEN]** The Microsoft allowed list also matches `preferred_username` and `email`, which can change.
-  `python/src/iamsupercb/fastapi/auth/methods/msal.py:19`. Inherited; needs a real tenant to judge. *Read.*
-- **L9 [OPEN]** A `422` for a bad transfer syntax repeats what was sent, against the promise at
+  `python/src/iamsupercb/fastapi/auth/methods/msal.py:25`. Inherited; needs a real tenant to judge. *Read.*
+  *Partly fixed 2026-12-27:* `email` is no longer matched. `preferred_username` still is, until a real tenant shows
+  which claims arrive.
+- **L9 [FIXED 2026-12-27]** A `422` for a bad transfer syntax repeats what was sent, against the promise at
   `python/src/iamsupercb/fastapi/app.py:37`. From `python/src/iamsupercb/dicom/transfer_syntaxes.py:29`. *Read.*
-- **L10 [OPEN]** The server answers nothing while "Stop the server?" is open.
+  *Fixed:* A model's refusal of a transfer syntax quotes nothing. The command line's `--transfer-syntax` still does.
+- **L10 [FIXED 2026-12-27]** The server answers nothing while "Stop the server?" is open.
   `python/src/iamsupercb/fastapi/server.py:66`. *Read; the reviewer reproduced it.*
-- **L11 [OPEN]** An installed package under a folder that has its own `react/package.json` serves that project's
+  *Fixed:* The answer is read through the server's event loop, so requests are answered while the question is open.
+  A second signal still means yes, and an input that is a file or `/dev/null` does too.
+- **L11 [FIXED 2026-12-27]** An installed package under a folder that has its own `react/package.json` serves that project's
   build. `python/src/iamsupercb/fastapi/spa/__init__.py:35-40`. *Read.*
-- **L12 [OPEN]** A shared note is left with no owner if the owner record fails after the file is written or moved.
+  *Fixed:* Only a package run from `python/src` of a repository serves its `react/dist`.
+- **L12 [FIXED 2026-12-26]** A shared note is left with no owner if the owner record fails after the file is written or moved.
   `python/src/iamsupercb/notes/store.py:328-330` and `385-387`. *Reproduced.*
-- **L13 [OPEN]** `notes edit` deletes the typed copy on Ctrl+C or a failing editor.
+  *Fixed:* The creator is recorded before the note is written or moved, and the record taken back if that fails.
+- **L13 [FIXED 2026-12-26]** `notes edit` deletes the typed copy on Ctrl+C or a failing editor.
   `python/src/iamsupercb/notes/cli.py:145-157`. *Reproduced.*
-- **L14 [OPEN]** Checking out a note that can't be read fails but keeps the lock for 8 hours.
+  *Fixed:* The editor's copy is kept, and its place printed, whenever it differs from the note and was not saved.
+- **L14 [FIXED 2026-12-26]** Checking out a note that can't be read fails but keeps the lock for 8 hours.
   `python/src/iamsupercb/notes/store.py:443-448`. *Reproduced.*
-- **L15 [OPEN]** A study folder replaced by a link is found by `exists` but not by queries, and storing the
+  *Fixed:* The note is read before the check-out is recorded.
+- **L15 [FIXED 2026-12-26]** A study folder replaced by a link is found by `exists` but not by queries, and storing the
   instance under another study deletes the file through the link.
   `python/src/iamsupercb/dicom/repo/hierarchical.py:27`, `filesystem.py:77`. Needs a hand-made link.
   *Reproduced.*
-- **L16 [OPEN]** A reload within 200 ms of typing in the Rich editor loses it without asking.
+  *Fixed:* A linked study or series folder is not part of the archive: nothing is found, stored or removed through it.
+- **L16 [FIXED 2026-12-26]** A reload within 200 ms of typing in the Rich editor loses it without asking.
   `react/src/notes/rich.ts:94`. *Reproduced.*
-- **L17 [OPEN]** After a session ends, closing the tab drops unsaved drafts without asking.
+  *Fixed:* The page tells the editor to write out what it holds before it asks whether it may be left. The editor
+  also does so when the cursor leaves it.
+- **L17 [FIXED 2026-12-26]** After a session ends, closing the tab drops unsaved drafts without asking.
   `react/src/App.tsx:85-91`. *Reproduced.*
-- **L18 [OPEN]** Pasting Markdown with an outside picture into the Rich editor puts that address on an `<img>`.
+  *Fixed:* The question is asked whether or not someone is signed in, for any unsaved text the tab holds.
+- **L18 [FIXED 2026-12-26]** Pasting Markdown with an outside picture into the Rich editor puts that address on an `<img>`.
   The served page's content policy blocks the request; the development server has none.
   `react/src/notes/rich.ts:73-95`. *Read; the reviewer reproduced it.*
-- **L19 [OPEN]** Workbench: pressing Start while a Stop is still ending the old process group loses track of the
+  *Fixed:* The elements made from pasted Markdown are made in a document apart from the page, so none asks for its
+  address.
+- **L19 [FIXED 2026-12-27]** Workbench: pressing Start while a Stop is still ending the old process group loses track of the
   new process. `workbench/src/core/processes.ts:144` deletes by key. The window is about the grace time. *Read.*
-- **L20 [OPEN]** Workbench: closing the window can leave a server running, when it does not end on `SIGTERM` at
+  *Fixed:* A stop forgets only the command it stopped.
+- **L20 [FIXED 2026-12-27]** Workbench: closing the window can leave a server running, when it does not end on `SIGTERM` at
   once. The grace before `SIGKILL` (`workbench/src/core/processes.ts:80`) is 5 s, all the time VS Code allows.
   *Read; the reviewer saw `solitude serve` alive after 7 s with a request still arriving.*
-- **L21 [OPEN]** `install-ubuntu.sh --check` can download Python when none that fits is installed.
+  *Fixed:* On window close each has 2 s before `SIGKILL`, a stop already under way included, and so is what a command
+  left running when it ended by itself. The Stop button still gives 5 s. With a real `solitude serve` and a request
+  still arriving, closing took 5.1 s before and 2.1 s now.
+- **L21 [FIXED 2026-12-26]** `install-ubuntu.sh --check` can download Python when none that fits is installed.
   `.dotfiles/install-ubuntu.sh:90`. Fix: `UV_PYTHON_DOWNLOADS=never`. *Read; the reviewer reproduced it.*
-- **L22 [OPEN]** The Workbench health probe has an idle timeout but no deadline, so a slow answer stops the
+  *Fixed:* `--check` sets `UV_PYTHON_DOWNLOADS=never`. It also no longer reports the Python packages missing after a
+  version bump.
+- **L22 [FIXED 2026-12-27]** The Workbench health probe has an idle timeout but no deadline, so a slow answer stops the
   panel refreshing. `workbench/src/core/server.ts:54-91`. *Read; the reviewer reproduced it.*
-- **L23 [OPEN]** A task that can't start shows only a failed mark: the error is dropped.
+  *Fixed:* The whole answer has 1.5 s, however it arrives.
+- **L23 [FIXED 2026-12-27]** A task that can't start shows only a failed mark: the error is dropped.
   `workbench/src/vscode/tasks.ts:52-55` resolves before it rejects. *Read.*
-- **L24 [OPEN]** The Log and Terminal icons are clipped: drawn to 24 units, shown in a 16-unit box.
+  *Fixed:* The task's promise is rejected before it can be resolved, so the reason is shown.
+- **L24 [FIXED 2026-12-27]** The Log and Terminal icons are clipped: drawn to 24 units, shown in a 16-unit box.
   `workbench/src/core/icons.ts:45`. *Read.*
-- **L25 [OPEN]** `scan-secrets.sh` reports no secrets when `git diff` fails, and misses a file renamed to a key
+  *Fixed:* Those two shapes have a box of their own. Looked at in headless Chrome.
+- **L25 [FIXED 2026-12-26]** `scan-secrets.sh` reports no secrets when `git diff` fails, and misses a file renamed to a key
   name. `.claude/scripts/scan-secrets.sh:20-31`. *Read; the reviewer reproduced it.*
-- **L26 [OPEN]** Closing a generation replaces `funday-backup`, losing the last release's commit-by-commit copy.
+  *Fixed:* A diff that can't be made ends in exit 2, and a renamed file is listed under its new name. Two more ways it
+  passed a token, found while fixing, are closed too: with `color.ui=always` set in git, and on a line that is not
+  UTF-8. No tracked file here is like that and git has no colour setting.
+- **L26 [FIXED 2026-12-26]** Closing a generation replaces `funday-backup`, losing the last release's commit-by-commit copy.
   `.claude/skills/squash-evolution-to-main/SKILL.md:79`. It says so and shows the old tip. *Read.*
+  *Fixed:* Both backups are made by `release.sh backup`, which first keeps an older one that would lose commits as
+  `<branch>-backup-<commit>`.
+- **L27 [OPEN]** A hand-made link in a shared notes folder lets another user take over a note.
+  `python/src/iamsupercb/notes/store.py:244`, `:256`. The creator is recorded by the path asked for, so `alias/plan.md`
+  has none: whoever checks it out may make it private or delete it. Fix: refuse when the resolved path differs.
+  *Reproduced.*
+- **L28 [OPEN]** A note whose name is 249 bytes or more reports failure when shared or deleted, though it was.
+  `python/src/iamsupercb/notes/store.py:397`, `:482`. `<name>.assets` is too long a name. Sharing also leaves the
+  check-out recorded under the old place. *Reproduced.*
+- **L29 [OPEN]** Adding a notes location whose folder name is not UTF-8 ends in a traceback.
+  `python/src/iamsupercb/notes/locations.py:107`. *Reproduced.*
+- **L30 [OPEN]** Any failed write in the data folder, a full disk included, says it "can't keep that file private".
+  `python/src/iamsupercb/notes/store.py:277`. *Reproduced.*
+- **L31 [OPEN]** A deleted profile comes back, empty, when a view opened before the deletion saves.
+  `python/src/iamsupercb/notes/locks.py:27`. The save fails, but the folder is made again. Fix: pass `within=` to
+  `make_private_dirs`, as for M1. *Reproduced.*
+- **L32 [OPEN]** A used refresh token can be traded again at the moment it expires.
+  `python/src/iamsupercb/fastapi/auth/stores.py:78`. Expiry is checked before the lock, and the record of its use is
+  dropped after it. Needs a stolen, used token and timing to the millisecond. Fix: refuse an expired one under the
+  lock. *Reproduced with a stand-in clock.*
+- **L33 [OPEN]** A background server sent `kill -INT` stops when someone next types in that shell.
+  `python/src/iamsupercb/lifecycle.py:76`. It reads a terminal it does not own, and job control stops it. `input()`
+  would have been stopped too. Fix: take it as yes when not in the foreground. *Reproduced.*
+- **L34 [OPEN]** `dicom scp serve` ignores setting changes while "Stop?" is open.
+  `python/src/iamsupercb/lifecycle.py:104`. After `disable` the port stays open until the question is answered. Fix:
+  wait with a timeout and keep calling `tick`. *Reproduced.*
+- **L35 [OPEN]** A renewal whose answer is lost, or a reload during it, ends the sign-in. `react/src/api.ts:76`. The tab
+  still holds the used token and sends it again (M8). Drafts stay. Fix: allow an immediate repeat on the server, or
+  record it in `DECISIONS.md`. *Read; the reviewer reproduced it.*
+- **L36 [OPEN]** Drawing a diagram fetches outside pictures where there is no content policy.
+  `react/src/notes/Mermaid.tsx:20`. The served build blocks it; the development server does not, and
+  `docs/DECISIONS.md:108` says a diagram loads nothing. Fix: put the image policy in `index.html` too. *Read; the
+  reviewer reproduced it.*
+- **L37 [OPEN]** A pasted or dropped picture is lost, without a word, if the text around it is replaced during the
+  upload. `react/src/notes/rich.ts:135`. The library's placeholder goes with the text. Fix: insert it as for M19.
+  *Reproduced.*
+- **L38 [OPEN]** A link appended to a note without a final newline can vanish from view.
+  `react/src/notes/arrivals.ts:44`. After a table it is an extra cell; after a code fence it is code. Fix: add a
+  newline first. *Reproduced.*
+- **L39 [OPEN]** A draft equal to the saved note can't be discarded. `react/src/notes/NoteView.tsx:105`. If a save's
+  answer is lost and saving again meets a `409`, no "Discard changes" is offered, yet the tab counts it as unsaved.
+  Fix: forget a draft equal to the note just read. *Reproduced.*
+- **L40 [OPEN]** `"tls": null` on a move destination stops the listener. `python/src/iamsupercb/dicom/remote.py:96`.
+  `allowed_callers`, `move_destinations`, `allow_any_caller`, `enabled` and `min_free_mb` refuse `null` too, though
+  `dicom/README.md:147` says any field that may be left out may be `null`. *Reproduced.*
+- **L41 [OPEN]** `null` in a settings `PATCH` resets the setting. `python/src/iamsupercb/fastapi/api/core/dicom.py:126`.
+  `{"transfer_syntaxes": null}` turns a list of accepted syntaxes into all of them. The command line can't send it.
+  Fix: refuse `null` there. *Reproduced at `change_settings`; the route is read.*
+- **L42 [OPEN]** The secret scan passes some secrets. `.claude/scripts/scan-secrets.sh:27-31`. It misses key files with
+  non-ASCII names (git quotes them) or upper-case suffixes, and a token in a binary file. Fix: `core.quotePath=false`,
+  `grep -i` on names, `--text` on the diff. *Reproduced.*
+- **L43 [OPEN]** The release script tests can commit to the real repository.
+  `python/tests/test_release_scripts.py:29`. They pass on `GIT_DIR`, which git sets for hooks and `rebase -x`; this
+  repository has no hook now. Fix: drop every `GIT_*` variable. *Read; the reviewer reproduced it on a copy.*
+- **L44 [OPEN]** The Rich editor writes `<br />` for an empty line, and the preview shows it as text.
+  `react/src/notes/rich.ts` (the library's commonmark preset, `remarkPreserveEmptyLinePlugin`). It comes of pressing
+  Enter twice, or of deleting or moving a picture that had a paragraph to itself. Fix: leave that plugin out, or hide
+  the tag in the preview; neither was tried. *Reproduced in headless Chrome.*
 
 ## Architecture/Doc Consistency
 
-- **A1 [OPEN]** `docs/ARCHITECTURE.md` and `docs/IMPLEMENTATION_PROMPTS.md` are still the earlier generation's,
+- **A1 [FIXED 2026-12-26]** `docs/ARCHITECTURE.md` and `docs/IMPLEMENTATION_PROMPTS.md` are still the earlier generation's,
   stamped with a commit that is not in this repository. `/reverse-engineer-repo` replaces them before release.
-- **A2 [OPEN]** `python/src/solitude/README.md:157` calls the UI an empty skeleton.
-- **A3 [OPEN]** `python/src/iamsupercb/overview.py:63` says it opens no document; it reads two.
-- **A4 [OPEN]** `python/src/iamsupercb/dicom/README.md:58` says files added by hand are seen. One not named
+  *Fixed:* Both were regenerated before `v0.1.0`.
+- **A2 [FIXED 2026-12-26]** `python/src/solitude/README.md:157` calls the UI an empty skeleton.
+  *Fixed:* The line was corrected before `v0.1.0`.
+- **A3 [FIXED 2026-12-27]** `python/src/iamsupercb/overview.py:63` says it opens no document; it reads two.
+  *Fixed:* The description says which documents are read.
+- **A4 [FIXED 2026-12-27]** `python/src/iamsupercb/dicom/README.md:58` says files added by hand are seen. One not named
   `<SOPInstanceUID>.dcm` is found by queries but can't be retrieved. *Reproduced.*
-- **A5 [OPEN]** `react/README.md` says unsaved text is kept and asked about; see M10, L16, L17.
-- **A6 [OPEN]** `docs/DECISIONS.md:115` says a picture's address is never put into the page; see L18.
+  *Fixed:* The README says that a file added by hand needs its instance's name to be retrieved or deleted.
+- **A5 [FIXED 2026-12-26]** `react/README.md` says unsaved text is kept and asked about; see M10, L16, L17.
+  *Fixed:* True again with L16, L17 and M10.
+- **A6 [FIXED 2026-12-26]** `docs/DECISIONS.md:115` says a picture's address is never put into the page; see L18.
+  *Fixed:* True again with L18.
 - **A7 [FIXED 2026-12-26]** The lock comment at `python/src/iamsupercb/dicom/repo/filesystem.py:20` covers one change, not a
   transfer; see M3.
   *Fixed:* A move now checks under the lock that the file is unchanged, which closes what the comment did not cover.
-- **A8 [OPEN]** `README.md:12`, `.dotfiles/README.md:8` and `.dotfiles/install-ubuntu.sh:6` say `--check` changes
+- **A8 [FIXED 2026-12-26]** `README.md:12`, `.dotfiles/README.md:8` and `.dotfiles/install-ubuntu.sh:6` say `--check` changes
   nothing; see L21.
-- **A9 [OPEN]** `workbench/README.md:14-15` overstates what is stopped and installed; see L19 to L21.
+  *Fixed:* True again with L21.
+- **A9 [FIXED 2026-12-27]** `workbench/README.md:14-15` overstates what is stopped and installed; see L19 to L21.
+  *Fixed:* The README says what is stopped, the 2 s on close, and that a killed VS Code stops nothing.
+- **A10 [FIXED 2026-12-27]** `python/src/solitude/README.md:150` says requests wait while "Stop?" is open. Since L10
+  they are answered. *Read; the reviewer reproduced it.*
+  *Fixed:* The line says they are still answered.
 
 ## Simplification/Efficiency
 
-- **E1 [OPEN]** `monitor_until_dead`, `monitor_until_dead_or_confirm_exit`, `Watched` and `ServiceDiedError` are
+- **E1 [FIXED 2026-12-27]** `monitor_until_dead`, `monitor_until_dead_or_confirm_exit`, `Watched` and `ServiceDiedError` are
   used only by tests. `python/src/iamsupercb/lifecycle.py:94-115`.
-- **E2 [OPEN]** `save_fastapi_settings` is used only by a test. `python/src/iamsupercb/fastapi/settings.py:68`.
-- **E3 [OPEN]** Every store, exists, retrieve and delete lists all series folders.
+  *Fixed:* Removed, with `ServiceDiedError`.
+- **E2 [FIXED 2026-12-27]** `save_fastapi_settings` is used only by a test. `python/src/iamsupercb/fastapi/settings.py:68`.
+  *Fixed:* Removed.
+- **E3 [FIXED 2026-12-27]** Every store, exists, retrieve and delete lists all series folders.
   `python/src/iamsupercb/dicom/repo/hierarchical.py:27`. Per store: 3 ms with 1 series, 207 ms with 10,000, the
   archive size of `docs/DECISIONS.md:79`, where only queries were measured. *Reproduced.*
-- **E4 [OPEN]** The Rich editor blocks the page while it writes out a large note: about 0.5 s at 100 KB after
+  *Fixed:* Each series folder is still looked in, but what it holds is no longer listed, and a delete looks once, not
+  twice. A store takes 50 to 100 ms with 10,000 series. There is no record of where instances are.
+- **E4 [FIXED 2026-12-26]** The Rich editor blocks the page while it writes out a large note: about 0.5 s at 100 KB after
   each pause. `react/src/notes/rich.ts:94`. *Read; the reviewer measured it.*
-- **E5 [OPEN]** With DICOM TLS on, the Workbench's 5 s port check logs a failed handshake warning each time.
+  *Fixed:* A note over 20,000 characters is written out after 1 s of quiet instead of 0.2 s, so it is written less often.
+  Each write takes as long as before.
+- **E5 [FIXED 2026-12-27]** With DICOM TLS on, the Workbench's 5 s port check logs a failed handshake warning each time.
   `workbench/src/vscode/workbench.ts:196`, `python/src/iamsupercb/dicom/scp/server.py:200`. *Read.*
-- **E6 [OPEN]** Two upload paths with different guarantees (`richPicture`, `addPictures`); sending the Rich one through
+  *Fixed:* A connection that closes before saying anything is dropped without a handshake or a warning. Tried with the
+  Workbench's own check against a running listener.
+- **E6 [FIXED 2026-12-26]** Two upload paths with different guarantees (`richPicture`, `addPictures`); sending the Rich one through
   `arrivals.ts` too would fix M10.
+  *Fixed:* Both paths now keep a picture's link when its editor is gone. They are still two paths.
 
 ## Test Coverage Gaps
 
-- **T1 [OPEN]** Of the `.tsx` files only `NoteView` has a test, and only for the plain editor. Nothing covers Ctrl+S,
+- **T1 [FIXED 2026-12-26]** Of the `.tsx` files only `NoteView` has a test, and only for the plain editor. Nothing covers Ctrl+S,
   pictures or the clipboard in the Rich editor, or the preview's requests (M9, M10, M12, M13).
+  *Fixed:* `NoteView.test.ts` covers all of these. The other `.tsx` files still have no test.
 - **T2 [FIXED 2026-12-26]** No test deletes a profile while something is still writing to it. This hid M1.
   *Fixed:* `test_a_deleted_profile_stays_deleted` and `test_a_store_never_brings_a_profile_back`.
-- **T3 [OPEN]** No DICOM test opens silent sockets against the listener (M4).
-- **T4 [OPEN]** No test reads what a failed Microsoft sign-in logs, or refuses a refresh after a user leaves the
+- **T3 [FIXED 2026-12-27]** No DICOM test opens silent sockets against the listener (M4).
+  *Fixed:* A test opens 300 beside a real caller, and others cover the caps, the association limit and a port check.
+- **T4 [FIXED 2026-12-27]** No test reads what a failed Microsoft sign-in logs, or refuses a refresh after a user leaves the
   allowed list; the no-echo test covers only the password route (M6, L9).
-- **T5 [OPEN]** No test creates profiles at once, fails a private-file write, or covers the shapes in L6.
-- **T6 [OPEN]** No Workbench test stops during a start, restarts, hides the view, runs the page script or fails a
+  *Fixed:* Tests read what a refused callback logs, refuse a renewal after a user leaves the allowed list, and check
+  that a refused transfer syntax is not echoed. Microsoft is a stand-in in all of them.
+- **T5 [FIXED 2026-12-27]** No test creates profiles at once, fails a private-file write, or covers the shapes in L6.
+  *Fixed:* All three are tested.
+- **T6 [FIXED 2026-12-27]** No Workbench test stops during a start, restarts, hides the view, runs the page script or fails a
   task.
-- **T7 [OPEN]** The release scripts are now tested; the rest of the skills' text is not, and nothing checks that
+  *Fixed:* All five are tested. The page script runs against a stand-in document, not a browser.
+- **T7 [FIXED 2026-12-26]** The release scripts are now tested; the rest of the skills' text is not, and nothing checks that
   `--check` leaves the machine unchanged (L21).
+  *Fixed:* The stash check and the backups are scripts with tests, and `--check` is tested with stand-ins. The rest of
+  the skills' text is instructions a model reads, and stays untested.
+- **T8 [OPEN]** No DICOM test sends part of a message and goes quiet, decompresses a `YBR_FULL_422` JPEG, or disables
+  with a handshake pending. This hid C1, H2, H3 and M17. *Read.*
+  *Partly fixed 2026-12-27:* The first two are tested. Disabling with a handshake pending (M17) is not.
+- **T9 [OPEN]** No test lets a save end after its note was left and opened again, or has a selection, Share or a drag
+  during a Rich upload. This hid H4, M19, M20 and M22. *Read.*
+  *Partly fixed 2026-12-27:* Late saves are tested. A Rich upload with a selection, Share or a drag is not.
+- **T10 [OPEN]** No test signs in again after building the Microsoft client failed, so nothing would catch a lock left
+  held (`python/src/iamsupercb/fastapi/auth/methods/msal.py:97`). *Read.*

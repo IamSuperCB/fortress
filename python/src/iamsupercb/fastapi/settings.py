@@ -65,11 +65,6 @@ def peek_fastapi_settings() -> FastapiSettings:
     return documents.parse(DOCUMENT, FastapiSettings, value)
 
 
-def save_fastapi_settings(settings: FastapiSettings) -> None:
-    """Replace the document."""
-    config.save_config(DOCUMENT, settings.model_dump(mode="json"), paths.CORE)
-
-
 def is_loopback(host: str) -> bool:
     """Whether only this machine can reach a server bound to `host`."""
     if host.lower() == "localhost":

@@ -43,6 +43,9 @@ commit as part of this skill; leave changes for the user to review.
    - auth/security model
    - a deep-dive section per subsystem
    - configuration and persistence
+   - the shape of every settings document, response body and file the code writes to disk: each
+     field with its type and default, and what a missing or `null` one means. A rebuild that has
+     to guess these can't read old data
    - deployment topology
    - sequence diagrams for the key flows (fenced ```mermaid `sequenceDiagram` blocks)
    - full CLI command trees

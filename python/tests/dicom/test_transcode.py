@@ -7,11 +7,13 @@ from types import SimpleNamespace
 import pytest
 from pydicom import dcmread, uid
 from pydicom.dataset import Dataset
+from pydicom.encaps import encapsulate
 
 from dicom.datasets import instance
 from iamsupercb.dicom import transcode as module
 from iamsupercb.dicom.contexts import accepted_syntaxes, store_contexts
 from iamsupercb.dicom.errors import DicomError
+from iamsupercb.dicom.render import render_frame
 from iamsupercb.dicom.repo import files
 from iamsupercb.dicom.transcode import can_decode, can_encode, choose_syntax, transcode
 
@@ -349,3 +351,39 @@ def test_what_a_peer_accepted() -> None:
         accepted_contexts=[context("1.1", EXPLICIT), context("1.1", RLE), context("1.2", RLE)]
     )
     assert accepted_syntaxes(association) == {"1.1": {EXPLICIT, RLE}, "1.2": {RLE}}
+
+
+def colour_jpeg(subsampling: int) -> Dataset:
+    """A colour JPEG with the label such images usually carry, which halves the colour."""
+    numpy = pytest.importorskip("numpy")
+    images = pytest.importorskip("PIL.Image")
+    y, x = numpy.mgrid[0:SIDE, 0:SIDE]
+    colours = numpy.dstack([x * 4, y * 4, (x + y) * 2]).astype("uint8")
+    stream = BytesIO()
+    images.fromarray(colours).save(stream, "JPEG", quality=95, subsampling=subsampling)
+    dataset = instance(
+        bits=8,
+        samples=3,
+        rows=SIDE,
+        columns=SIDE,
+        PhotometricInterpretation="YBR_FULL_422",
+        syntax=uid.JPEGBaseline8Bit,
+    )
+    dataset.PixelData = encapsulate([stream.getvalue()])
+    dataset["PixelData"].VR = "OB"
+    return dataset
+
+
+@pytest.mark.parametrize("subsampling", [1, 2], ids=["4:2:2", "4:2:0"])
+@pytest.mark.parametrize("target", [EXPLICIT, IMPLICIT, RLE, JLS, J2K])
+def test_a_colour_jpeg_is_still_a_picture_once_converted(target: str, subsampling: int) -> None:
+    """Decompressing gives every pixel colour values of its own, and the label must say so."""
+    if not can_decode(uid.JPEGBaseline8Bit) or not can_encode(target):
+        pytest.skip("needs the imaging extra")
+    numpy = pytest.importorskip("numpy")
+    dataset = round_trip(colour_jpeg(subsampling))
+    drawn = numpy.asarray(render_frame(dataset))
+    transcode(dataset, target)
+    back = round_trip(dataset)
+    assert back.PhotometricInterpretation == "YBR_FULL"
+    assert numpy.array_equal(numpy.asarray(render_frame(back)), drawn)

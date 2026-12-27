@@ -78,3 +78,28 @@ test('over TLS only the certificate the server names is believed', async (t) => 
   const wrong = await probe({ ...address, tls_certfile: other.cert })
   assert.deepEqual(wrong, { state: 'other', why: 'what answers shows another certificate' })
 })
+
+test('an answer that never finishes is given up on', async (t) => {
+  const trickle = (socket: import('node:net').Socket, first: string) => {
+    socket.write(first)
+    // Often enough that the connection is never idle.
+    const more = setInterval(() => socket.write('a'), 50)
+    socket.on('error', () => {})
+    socket.on('close', () => clearInterval(more))
+  }
+  const open = new Set<import('node:net').Socket>()
+  t.after(() => void open.forEach((socket) => socket.destroy()))
+  // One whose body never ends, and one that never gets through its headers.
+  for (const first of ['HTTP/1.1 200 OK\r\n\r\n{', 'HTTP/1.1 200 OK\r\nX-Slow: ']) {
+    const server = tcp((socket) => {
+      open.add(socket)
+      socket.once('data', () => trickle(socket, first))
+    })
+    const port = await listen(t, server)
+    let timer: NodeJS.Timeout | undefined
+    const late = new Promise((resolve) => (timer = setTimeout(resolve, 3000, 'still waiting')))
+    const found = await Promise.race([probe(plain(port), 300), late])
+    clearTimeout(timer)
+    assert.deepEqual(found, { state: 'other', why: 'something else is on the port' })
+  }
+})

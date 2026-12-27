@@ -11,7 +11,9 @@ that has this repository, the folder with `fortress.code-workspace`, open.
 
 - It never signs in. It reads what an app holds with `uv run --no-sync <app> overview`, and asks the ports who is
   there.
-- It stops only what it started, also when the window closes. A server started elsewhere is shown and left alone.
+- It stops only the servers, dev servers and watch builds that it started, also when the window closes: each then
+  has 2 seconds to end before it is killed. A server started elsewhere is shown and left alone. If VS Code itself
+  is killed or crashes, nothing is stopped.
 - Nothing is installed except from Setup, after a dialog.
 - It works on your real data folder: the servers it starts read and write your data.
 

@@ -34,6 +34,15 @@ def normalize_transfer_syntaxes(values: Iterable[str]) -> list[str]:
     return list(dict.fromkeys(str(parse_transfer_syntax(value)) for value in values))
 
 
+def check_transfer_syntaxes(values: Iterable[str]) -> list[str]:
+    """`normalize_transfer_syntaxes` for a field of a model. A refusal doesn't quote what was
+    sent, as the web answers with it."""
+    try:
+        return normalize_transfer_syntaxes(values)
+    except InvalidValueError:
+        raise InvalidValueError("not a transfer syntax: see `dicom syntaxes`") from None
+
+
 def resolve_transfer_syntaxes(values: Iterable[str]) -> list[str]:
     """The UIDs of the syntaxes named, or of every one if none is."""
     return normalize_transfer_syntaxes(values) or [str(uid) for uid in all_transfer_syntaxes()]

@@ -49,6 +49,7 @@ class IdentityProvider:
             issuer=self.issuer,
             access_seconds=settings.access_expire_minutes * 60,
             refresh_seconds=settings.refresh_expire_minutes * 60,
+            session_seconds=settings.session_expire_minutes * 60,
             spent=SpentTokens(paths.ephemeral_dir(paths.CORE) / "spent_tokens.json", clock),
             clock=clock,
         )
@@ -116,7 +117,7 @@ class IdentityProvider:
         return self.tokens.refresh(refresh_token, self._admitted)
 
     def sign_out(self, refresh_token: str) -> None:
-        """Use up a refresh token."""
+        """End the sign-in a refresh token belongs to."""
         self.tokens.revoke(refresh_token)
 
     def authenticate(self, access_token: str) -> Principal:

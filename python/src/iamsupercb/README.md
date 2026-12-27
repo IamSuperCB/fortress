@@ -16,7 +16,7 @@ The library the `solitude` and `multitude` apps share.
 | `overview` | `overview()`: the app's folders, document names and where it listens, for the Workbench |
 | [`notes`](notes/README.md) | Markdown and text notes kept as files, with their commands |
 | [`dicom`](dicom/README.md) | DICOM archives, lossless conversion, drawing and TLS, with their commands |
-| `lifecycle` | Port checks, and running and watching long-running services |
+| `lifecycle` | Port checks, and running a service until it is told to stop |
 | `locks` | A lock that other processes and threads respect |
 | `fastapi` | The web server: `create_app`, sign-in and tokens, the routes under `api/`, and serving the web UI |
 | `clikit` | `fail` and `cli_errors` for command lines |
@@ -33,6 +33,7 @@ core/{config,ephemeral}                  once per app
 profiles/<profile>/{config,ephemeral}    once per profile
 ```
 
+The folders are made when first used, not when an app is chosen, so asking for help makes none.
 `config/` holds settings documents and `ephemeral/` holds working data. Cloning a profile copies the settings only.
 Profile names ignore case, and `default` always exists.
 

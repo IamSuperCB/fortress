@@ -9,11 +9,9 @@ from iamsupercb import config, documents, paths
 from iamsupercb.errors import ConfigInvalidError
 from iamsupercb.fastapi.auth.settings import load_auth_settings
 from iamsupercb.fastapi.settings import (
-    FastapiSettings,
     is_loopback,
     load_fastapi_settings,
     peek_fastapi_settings,
-    save_fastapi_settings,
 )
 
 
@@ -38,9 +36,10 @@ def test_the_environment_is_read_once(app_root, monkeypatch: pytest.MonkeyPatch)
     assert peek_fastapi_settings().host == "0.0.0.0"
 
 
-def test_saving(app_root) -> None:
-    """What is saved is what is loaded."""
-    save_fastapi_settings(FastapiSettings(port=8123, tls_certfile="c", tls_keyfile="k"))
+def test_a_saved_document_is_loaded(app_root) -> None:
+    """What the file says is what the server does."""
+    value = {"port": 8123, "tls_certfile": "c", "tls_keyfile": "k"}
+    config.save_config("fastapi", value, paths.CORE)
     assert load_fastapi_settings().port == 8123
 
 

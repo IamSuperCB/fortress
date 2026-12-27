@@ -50,13 +50,23 @@ def create_private_file(path: Path, data: bytes) -> None:
         raise StorageError(f"{path.name} exists already, so it was not replaced") from None
     except OSError as error:
         raise StorageError(f"{path.name} could not be written: {error.strerror}") from error
-    with os.fdopen(handle, "wb") as file:
-        if not restrict_to_owner(path):
-            path.unlink()
-            raise StorageError(
-                f"{path.name} was not written: it can't be made private to its owner here"
-            )
-        file.write(data)
+    written = False
+    try:
+        with os.fdopen(handle, "wb") as file:
+            if not restrict_to_owner(path):
+                raise StorageError(
+                    f"{path.name} was not written: it can't be made private to its owner here"
+                )
+            file.write(data)
+            file.flush()
+            os.fsync(file.fileno())
+        written = True
+    except OSError as error:
+        raise StorageError(f"{path.name} could not be written: {error.strerror}") from error
+    finally:
+        if not written:  # half a file is of no use, and would stand in the way of another try
+            with contextlib.suppress(OSError):
+                path.unlink()
 
 
 @contextlib.contextmanager

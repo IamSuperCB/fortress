@@ -3,7 +3,7 @@ import test from 'node:test'
 
 import { FakeStorage } from '../fakes.ts'
 import { mermaidConfig, pictureSvg, svgAddress } from './diagram.ts'
-import { clearDrafts, readDraft, userDrafts, writeDraft } from './drafts.ts'
+import { clearDrafts, hasDrafts, readDraft, userDrafts, writeDraft } from './drafts.ts'
 import { boxText, withEndings } from './endings.ts'
 import { resolvePath, target } from './links.ts'
 import { noteActions, notePath, type Note } from './state.ts'
@@ -26,6 +26,16 @@ test('a draft belongs to its user, place and note', () => {
   clearDrafts(storage, 'os:ann')
   assert.deepEqual(userDrafts(storage, 'os:ann'), [])
   assert.equal(userDrafts(storage, 'msal:1').length, 1)
+})
+
+test('a tab holds unsaved text whoever typed it', () => {
+  const storage = new FakeStorage()
+  storage.setItem('iamsupercb.session', '{}')
+  assert.equal(hasDrafts(storage), false)
+  writeDraft(storage, { ...place, user: 'msal:1' }, draft)
+  assert.equal(hasDrafts(storage), true)
+  clearDrafts(storage, 'msal:1')
+  assert.equal(hasDrafts(storage), false)
 })
 
 test('a draft that can’t be kept leaves no older one behind', () => {

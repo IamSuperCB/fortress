@@ -1,5 +1,6 @@
 """Signing in, staying signed in and signing out."""
 
+import time
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -128,11 +129,12 @@ def test_a_refresh_token_works_once_even_after_a_restart(client: TestClient) -> 
     response = post(client, "tokens/refresh", refresh_token=old)
     new = response.json()
     assert client.get(f"{AUTH}/principal", headers=bearer(new)).status_code == 200
-    assert post(client, "tokens/refresh", refresh_token=old).status_code == 401
     restarted = client_of(make_app())
     response = post(restarted, "tokens/refresh", refresh_token=old)
     assert (response.status_code, response.json()) == (401, {"detail": "Your session has ended."})
-    assert post(restarted, "tokens/refresh", refresh_token=new["refresh_token"]).status_code == 200
+    # Coming back, it ended the sign-in, and that is on disk too.
+    again = client_of(make_app())
+    assert post(again, "tokens/refresh", refresh_token=new["refresh_token"]).status_code == 401
 
 
 def test_logout_ends_the_session(client: TestClient) -> None:
@@ -142,6 +144,27 @@ def test_logout_ends_the_session(client: TestClient) -> None:
     assert post(client, "tokens/refresh", refresh_token=token).status_code == 401
     assert post(client, "tokens/logout", refresh_token=token).status_code == 204
     assert post(client, "tokens/logout", refresh_token="nonsense").status_code == 204
+
+
+def test_signing_out_ends_tokens_made_from_the_one_given(client: TestClient) -> None:
+    """Someone who renewed with a copy of it is out as well."""
+    mine = password_sign_in(client)["refresh_token"]
+    theirs = post(client, "tokens/refresh", refresh_token=mine).json()["refresh_token"]
+    assert post(client, "tokens/logout", refresh_token=mine).status_code == 204
+    assert post(client, "tokens/refresh", refresh_token=theirs).status_code == 401
+
+
+def test_the_setting_that_limits_a_sign_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    """In minutes, 30 days unless set."""
+    assert auth_settings().session_expire_minutes == 30 * 24 * 60
+    app = make_app(session_expire_minutes=1)
+    client = client_of(app)
+    tokens = password_sign_in(client)
+    assert tokens["expires_in"] <= 60
+    later = time.time() + 61
+    monkeypatch.setattr(app.state.idp.tokens, "_clock", lambda: later)
+    refused = post(client, "tokens/refresh", refresh_token=tokens["refresh_token"])
+    assert refused.status_code == 401
 
 
 def test_switching_a_method_off_ends_its_sessions(client: TestClient) -> None:
@@ -289,6 +312,17 @@ def test_microsoft_sign_in() -> None:
     assert response.status_code == 200
 
 
+def test_leaving_the_allowed_list_ends_a_microsoft_session() -> None:
+    """At the next renewal."""
+    app = microsoft_app()
+    client = client_of(app)
+    client.get(f"{AUTH}/methods/msal/login")
+    code = parse_qs(urlsplit(client.get(CALLBACK).headers["location"]).query)["code"][0]
+    token = post(client, "tokens/exchange", code=code).json()["refresh_token"]
+    app.state.idp.settings.msal_allowed_users.clear()
+    assert post(client, "tokens/refresh", refresh_token=token).status_code == 401
+
+
 def test_a_code_sent_to_someone_else_is_useless() -> None:
     """Whoever opens another person's `/?code=` address is not signed in as that person."""
     app = microsoft_app()
@@ -319,6 +353,8 @@ def test_another_browser_cannot_finish_a_sign_in() -> None:
     [
         ({"tid": "another"}, "forbidden"),
         ({"preferred_username": "bob@example.com"}, "forbidden"),
+        # Microsoft does not check an `email`, so it admits nobody.
+        ({"preferred_username": "bob@example.com", "email": "ann@example.com"}, "forbidden"),
         ({"oid": ""}, "failed"),
     ],
 )

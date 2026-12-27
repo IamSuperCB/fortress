@@ -348,3 +348,97 @@ def test_delete_only_what_is_unchanged(repo: FilesystemRepo) -> None:
     assert repo.exists("1.2.3.1.1")
     assert repo.delete("1.2.3.1.1", unchanged_since=repo.version("1.2.3.1.1"))
     assert not repo.exists("1.2.3.1.1")
+
+
+def moved_away(folder: Path, away: Path) -> None:
+    """Move a folder out of the archive and leave a link to it in its place."""
+    folder.rename(away)
+    folder.symlink_to(away, target_is_directory=True)
+
+
+@pytest.fixture(params=["1.2.3", "1.2.3/1.2.3.1"], ids=["study", "series"])
+def linked(request: pytest.FixtureRequest, tmp_path: Path) -> HierarchicalRepo:
+    """An archive holding one instance behind a link."""
+    repo = HierarchicalRepo(tmp_path / "archive")
+    repo.store(instance())
+    moved_away(repo.root / request.param, tmp_path / "away")
+    return repo
+
+
+def test_a_linked_folder_is_not_part_of_the_archive(linked: HierarchicalRepo) -> None:
+    """Queries don't enter one, so nothing else does either."""
+    assert list(linked.find(Dataset())) == []
+    assert not linked.exists("1.2.3.1.1")
+    with pytest.raises(DicomNotFoundError):
+        linked.retrieve("1.2.3.1.1")
+    with pytest.raises(DicomNotFoundError):
+        linked.delete("1.2.3.1.1")
+
+
+def test_nothing_is_removed_through_a_link(linked: HierarchicalRepo, tmp_path: Path) -> None:
+    """Sent again under another study, an instance does not move out of what a link leads to."""
+    linked.store(instance(study="9.9", series="9.9.1"))
+    assert [path.name for path in (tmp_path / "away").rglob("*.dcm")] == ["1.2.3.1.1.dcm"]
+    assert uids(linked.find(Dataset())) == ["1.2.3.1.1"]
+
+
+def test_nothing_is_written_through_a_link(linked: HierarchicalRepo, tmp_path: Path) -> None:
+    """It would be kept where no query would find it."""
+    with pytest.raises(DicomStoreError, match="is a link") as raised:
+        linked.store(instance("1.2.3.1.2"))
+    assert str(tmp_path) not in str(raised.value)
+    assert [path.name for path in (tmp_path / "away").rglob("*.dcm")] == ["1.2.3.1.1.dcm"]
+
+
+def test_an_archive_that_is_itself_a_link(tmp_path: Path) -> None:
+    """The whole archive may be kept elsewhere."""
+    (tmp_path / "away").mkdir()
+    (tmp_path / "archive").symlink_to(tmp_path / "away", target_is_directory=True)
+    repo = HierarchicalRepo(tmp_path / "archive")
+    repo.store(instance())
+    assert uids(repo.find(Dataset())) == ["1.2.3.1.1"]
+    assert repo.delete("1.2.3.1.1")
+
+
+def test_a_delete_looks_for_the_files_once(
+    repo: FilesystemRepo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In the layout by study, looking asks every series folder."""
+    repo.store(instance())
+    looked: list[str] = []
+    copies = repo._copies
+    monkeypatch.setattr(repo, "_copies", lambda uid: looked.append(uid) or copies(uid))
+    assert repo.delete("1.2.3.1.1")
+    assert looked == ["1.2.3.1.1"]
+    assert not repo.exists("1.2.3.1.1")
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
+def test_a_folder_that_can_not_be_read_is_passed_over(tmp_path: Path) -> None:
+    """The other studies are still found."""
+    repo = HierarchicalRepo(tmp_path / "archive")
+    repo.store(instance("1.1.1.1", "1.1", "1.1.1"))
+    repo.store(instance("1.2.1.1", "1.2", "1.2.1"))
+    (repo.root / "1.1").chmod(0)
+    try:
+        assert repo.exists("1.2.1.1")
+        assert not repo.exists("1.1.1.1")
+    finally:
+        (repo.root / "1.1").chmod(0o700)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root enters any folder")
+def test_a_folder_that_can_not_be_entered_says_so(tmp_path: Path) -> None:
+    """Only for what it holds: a second copy would be kept, or an instance thought gone."""
+    repo = HierarchicalRepo(tmp_path / "archive")
+    repo.store(instance("1.1.1.1", "1.1", "1.1.1"))
+    repo.store(instance("1.2.1.1", "1.2", "1.2.1"))
+    (repo.root / "1.1" / "1.1.1").chmod(0o600)
+    try:
+        assert repo.exists("1.2.1.1")
+        with pytest.raises(DicomStoreError, match="the archive can't be read: Permission denied"):
+            repo.exists("1.1.1.1")
+        with pytest.raises(DicomStoreError, match="the archive can't be read: Permission denied"):
+            repo.delete("1.1.1.1")
+    finally:
+        (repo.root / "1.1" / "1.1.1").chmod(0o700)

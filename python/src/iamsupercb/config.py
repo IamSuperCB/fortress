@@ -5,7 +5,7 @@ import json
 import logging
 import os
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
@@ -17,6 +17,9 @@ from iamsupercb.permissions import make_private_dirs, staged
 #: Core documents that only their own code writes.
 RESERVED_NAMES = frozenset({"fastapi_auth", "fastapi_keys"})
 REDACTED = "<redacted>"
+#: How many objects and lists a document may hold one inside another. What checks and shows a
+#: document follows it down, and can't follow it for ever.
+MAX_DEPTH = 100
 
 _SENSITIVE_WORDS = (
     "apikey",
@@ -30,9 +33,21 @@ _SENSITIVE_WORDS = (
     "secret",
     "token",
 )
+# Names for a password too short to look for inside other words, as `pass` is in `bypass`.
+_SHORT_WORDS = frozenset({"pass", "pwd"})
+# The words of a name such as `smtp_pass`, `DB_PWD` or `userPass`.
+_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
 # Query parameters that carry a secret under a name too short to match by part of a word.
 _SENSITIVE_PARAMETERS = frozenset({"auth", "code", "key", "pwd", "sig", "signature"})
-_URL_PASSWORD = re.compile(r"(://[^\s/?#:@]*:)[^\s/]*(?=@)")
+# A password in a URL, after a user name that may be an e-mail address. It may hold a `/` when
+# written as it is, and then digits alone before a `/`, `?` or `#` are taken for a port; with no
+# `/` before the `@`, anything is a password. Nothing is looked for past the next URL.
+_URL_PASSWORD = re.compile(
+    r"(://[^\s/?#:\[]*:)(?:(?!\d*(?:[/?#]|\s|$))(?:(?!://)\S)+|[^\s/]+)(?=@)"
+)
+# A user name with no password, which in a web address is how a token is written.
+_URL_TOKEN = re.compile(r"((?:https?|wss?)://)[^\s/?#:@\[<]+(?=:?@)", re.IGNORECASE)
+_BEARER = re.compile(r"\b(bearer[ \t]+)[A-Za-z0-9._~+/=-]{8,}", re.IGNORECASE)
 _PARAMETER_NAME = re.compile(r"[?&;#]([^=&?#;\s]+)=")
 _PARAMETER_END = re.compile(r"[&#\s]")
 
@@ -65,6 +80,19 @@ def config_names(scope: paths.Scope = None) -> list[str]:
     )
 
 
+def _too_deep(value: object) -> bool:
+    """Whether a value nests further than `MAX_DEPTH`."""
+    waiting = [(value, 1)]
+    while waiting:
+        item, depth = waiting.pop()
+        if isinstance(item, dict | list | tuple):
+            if depth > MAX_DEPTH:
+                return True
+            below = item.values() if isinstance(item, dict) else item
+            waiting.extend((each, depth + 1) for each in below)
+    return False
+
+
 def load_config(name: str, scope: paths.Scope = None) -> dict[str, Any]:
     """Read a document."""
     path = config_path(name, scope)
@@ -85,6 +113,8 @@ def load_config(name: str, scope: paths.Scope = None) -> dict[str, Any]:
         raise ConfigInvalidError(f"{document} is not JSON") from None
     if not isinstance(value, dict):
         raise ConfigInvalidError(f"{document} is not a JSON object")
+    if _too_deep(value):
+        raise ConfigInvalidError(f"{document} is nested too deeply")
     return value
 
 
@@ -92,6 +122,8 @@ def _encode(document: str, value: object) -> bytes:
     """A document as the bytes of its file."""
     if not isinstance(value, dict):
         raise ConfigInvalidError(f"config document {document} must be a JSON object")
+    if _too_deep(value):
+        raise ConfigInvalidError(f"config document {document} is nested too deeply")
     try:
         text = json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False)
         return f"{text}\n".encode()
@@ -178,7 +210,9 @@ def load_or_seed_config(
 def _is_sensitive(key: str) -> bool:
     """Whether a name says its value is a secret."""
     flat = key.lower().replace("_", "").replace("-", "")
-    return any(word in flat for word in _SENSITIVE_WORDS)
+    return any(word in flat for word in _SENSITIVE_WORDS) or any(
+        word.lower() in _SHORT_WORDS for word in _WORD.findall(key)
+    )
 
 
 def _scrub_parameters(text: str) -> str:
@@ -199,21 +233,28 @@ def _scrub_parameters(text: str) -> str:
 
 
 def _scrub(text: str) -> str:
-    """Text fit to show: secrets written into a URL are replaced."""
-    return _scrub_parameters(_URL_PASSWORD.sub(rf"\1{REDACTED}", text))
+    """Text fit to show: secrets written into a URL, and bearer tokens, are replaced."""
+    for pattern in (_URL_PASSWORD, _URL_TOKEN):
+        text = pattern.sub(rf"\1{REDACTED}", text)
+    return _BEARER.sub(rf"\1{REDACTED}", _scrub_parameters(text))
 
 
-def redact_sensitive_values(value: Any) -> Any:
-    """A copy of `value` fit to show, with secrets known by name or by type replaced."""
+def redact_sensitive_values(value: Any, named: Collection[str] = ()) -> Any:
+    """A copy of `value` fit to show, with secrets known by name or by type replaced. What `value`
+    holds under a key in `named` is kept under names the user chose, such as AE titles, so those
+    are not taken for the names of secrets."""
     if hasattr(value, "get_secret_value"):  # Pydantic's SecretStr, SecretBytes and Secret
         return REDACTED
     if hasattr(value, "model_dump"):  # a Pydantic model
-        return redact_sensitive_values(value.model_dump())
+        return redact_sensitive_values(value.model_dump(), named)
     if isinstance(value, Mapping):
-        return {
-            key: REDACTED if _is_sensitive(str(key)) else redact_sensitive_values(item)
-            for key, item in value.items()
-        }
+        shown = {}
+        for key, item in value.items():
+            if key in named:
+                shown[key] = {name: redact_sensitive_values(held) for name, held in item.items()}
+            else:
+                shown[key] = REDACTED if _is_sensitive(str(key)) else redact_sensitive_values(item)
+        return shown
     if isinstance(value, list | tuple | set | frozenset):
         return [redact_sensitive_values(item) for item in value]
     if isinstance(value, str):

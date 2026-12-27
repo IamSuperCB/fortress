@@ -13,7 +13,14 @@ export const made = {
   notices: [] as string[],
 }
 
-export const answers = { next: undefined as string | undefined, exitCode: 0 }
+export const answers = {
+  next: undefined as string | undefined,
+  exitCode: 0,
+  /** Why no task can start, when none can. */
+  refuse: undefined as string | undefined,
+  /** A task then ends without ever having had a process. */
+  noProcess: false,
+}
 
 export const settings: Record<string, { workspaceValue?: unknown; globalValue?: unknown }> = {}
 
@@ -112,13 +119,19 @@ export class Task {
 
 type Ended = (event: { execution: unknown; exitCode: number }) => void
 const ended = new Set<Ended>()
+const gone = new Set<(event: { execution: unknown }) => void>()
 
 export const tasks = {
   async executeTask(task: Task) {
     const { process, args } = task.execution
+    if (answers.refuse) throw new Error(answers.refuse)
     made.tasks.push([process, ...args])
     const execution = { task }
     setImmediate(() => {
+      if (answers.noProcess) {
+        for (const listener of gone) listener({ execution })
+        return
+      }
       for (const listener of ended) listener({ execution, exitCode: answers.exitCode })
     })
     return execution
@@ -127,5 +140,8 @@ export const tasks = {
     ended.add(listener)
     return { dispose: () => void ended.delete(listener) }
   },
-  onDidEndTask: () => nothing,
+  onDidEndTask(listener: (event: { execution: unknown }) => void) {
+    gone.add(listener)
+    return { dispose: () => void gone.delete(listener) }
+  },
 }

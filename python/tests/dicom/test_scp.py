@@ -5,7 +5,7 @@ import socket
 import ssl
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,6 +16,7 @@ from pydicom import dcmread
 from pydicom.dataset import Dataset
 from pydicom.sequence import Sequence
 from pydicom.uid import ExplicitVRLittleEndian, ImplicitVRLittleEndian, RLELossless
+from pynetdicom import evt
 from pynetdicom.acse import ACSE
 from pynetdicom.dsutils import encode
 from pynetdicom.presentation import build_context
@@ -216,9 +217,13 @@ def test_too_many_associations(
     first = associate(port)
     assert first.is_established
     second = associate(port)
-    assert second.is_rejected
+    assert refusal(second) == "Local limit exceeded"
+    # Transient, from the presentation layer: the caller may try again.
+    assert (second.acceptor.primitive.result, second.acceptor.primitive.result_source) == (2, 3)
     first.release()
-    assert "too many are open" in caplog.text
+    assert (
+        "Association refused: 'CT1' -> 'TESTAPP' from 127.0.0.1: too many are open" in caplog.text
+    )
 
 
 def test_stored_as_it_arrived(
@@ -753,3 +758,291 @@ def test_move_to_a_tls_destination(listener: ScpListener, port: int, certificate
 def test_verification_is_all_that_is_offered_unrouted(listener: ScpListener, port: int) -> None:
     """The server's own contexts allow nothing to be stored."""
     assert [str(cx.abstract_syntax) for cx in listener._server.contexts] == [str(Verification)]
+
+
+def silent(port: int, source: str = "127.0.0.1") -> socket.socket:
+    """A connection that has sent nothing, from an address of this machine."""
+    return socket.create_connection(("127.0.0.1", port), timeout=5, source_address=(source, 0))
+
+
+def closed(connection: socket.socket, within: float = 3) -> bool:
+    """Whether the listener closes a connection in so many seconds."""
+    connection.settimeout(within)
+    try:
+        while connection.recv(4096):
+            pass
+    except TimeoutError:
+        return False
+    except ConnectionError:
+        return True
+    return True
+
+
+def soon(found: Callable[[], bool], within: float = 3) -> bool:
+    """Whether something becomes true."""
+    deadline = time.monotonic() + within
+    while not found():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.02)
+    return True
+
+
+def room(
+    monkeypatch: pytest.MonkeyPatch, listener: ScpListener, from_one: int, in_all: int
+) -> None:
+    """Leave room for so few connections that have not been taken."""
+    monkeypatch.setattr(server, "MAX_WAITING_PER_ADDRESS", from_one, raising=False)
+    monkeypatch.setattr(server, "MAX_WAITING", in_all, raising=False)
+    ae_titles.change_settings(maximum_associations=1)
+    listener.apply(load_scp_settings())
+
+
+def test_silent_connections_do_not_keep_a_caller_out(port: int) -> None:
+    """Hundreds that ask for nothing."""
+    ae_titles.change_settings(timeout=30)
+    started = start_scp(load_scp_settings())
+    others: list[socket.socket] = []
+    try:
+        began = time.monotonic()
+        others = [silent(port) for _ in range(300)]
+        opened_in = time.monotonic() - began
+        association = associate(port)
+        assert association.is_established
+        assert association.send_c_echo().Status == status.SUCCESS
+        association.release()
+        # Only so many are waited for, each on threads of its own.
+        assert soon(lambda: len(started._associations()) <= server.MAX_WAITING_PER_ADDRESS)
+        # With a short backlog, callers are dropped and try again a second or more later.
+        assert opened_in < 10
+    finally:
+        for other in others:
+            other.close()
+        started.stop()
+
+
+def test_only_callers_that_asked_count_towards_the_limit(listener: ScpListener, port: int) -> None:
+    """Silent connections take none of the places."""
+    ae_titles.change_settings(maximum_associations=1)
+    listener.apply(load_scp_settings())
+    others = [silent(port) for _ in range(3)]
+    association = associate(port)
+    assert association.is_established
+    association.release()
+    for other in others:
+        other.close()
+
+
+def test_callers_arriving_together_are_taken_up_to_the_limit(
+    listener: ScpListener, port: int
+) -> None:
+    """Neither more than the limit, nor fewer."""
+    ae_titles.change_settings(maximum_associations=3)
+    listener.apply(load_scp_settings())
+    together = threading.Barrier(8)
+    found: list[Any] = []
+
+    def call() -> None:
+        together.wait(5)
+        found.append(associate(port))
+
+    callers = [threading.Thread(target=call) for _ in range(8)]
+    for caller in callers:
+        caller.start()
+    for caller in callers:
+        caller.join(timeout=10)
+    taken = [association for association in found if association.is_established]
+    for association in taken:
+        association.release()
+    assert (len(found), len(taken)) == (8, 3)
+
+
+def test_the_one_waiting_longest_makes_room(
+    listener: ScpListener,
+    port: int,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """From the same address first, and otherwise from any."""
+    room(monkeypatch, listener, from_one=2, in_all=3)
+    first, second, elsewhere = silent(port), silent(port), silent(port, "127.0.0.2")
+    third = silent(port)
+    assert closed(first)
+    assert not closed(second, 0.3)
+    assert not closed(elsewhere, 0.3)
+    another = silent(port, "127.0.0.3")
+    assert closed(second)
+    for kept in (elsewhere, third, another):
+        assert not closed(kept, 0.3)
+        kept.close()
+    assert "connections that ask for nothing are being closed to make room" in caplog.text
+
+
+def test_a_refused_caller_that_is_still_being_read_gives_up_its_place(
+    listener: ScpListener,
+    port: int,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A byte sent while it is being decided, and the library reads on instead of hanging up."""
+    ae_titles.change_settings(timeout=30)
+    listener.close()
+    listener.start()
+    room(monkeypatch, listener, from_one=2, in_all=3)
+    sent: list[bytes] = []
+    keep = (evt.EVT_DATA_SENT, lambda event: sent.append(event.data))
+    refusal(associate(port, called="NOBODY", evt_handlers=[keep]))
+    route = server.route_for
+
+    def slowly(*args: Any) -> Any:
+        time.sleep(0.5)
+        return route(*args)
+
+    monkeypatch.setattr(server, "route_for", slowly)
+    caplog.clear()
+    with silent(port) as stays:
+        stays.sendall(sent[0])  # the same request
+        time.sleep(0.2)
+        stays.sendall(b"\x01")
+        assert soon(lambda: "-> 'NOBODY'" in caplog.text)
+        assert not closed(stays, 0.3)
+        others = [silent(port), silent(port)]
+        assert closed(stays)
+        assert soon(lambda: len(listener._associations()) == len(others))
+        for other in others:
+            other.close()
+
+
+def restart(listener: ScpListener, **changes: Any) -> None:
+    """Take new settings, and open the port again, so that its timeouts follow them."""
+    ae_titles.change_settings(**changes)
+    listener.apply(load_scp_settings())
+    listener.close()
+    listener.start()
+
+
+def test_a_caller_refused_for_the_limit_does_not_hold_up_later_ones(
+    listener: ScpListener,
+    port: int,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """One byte after its request, which the library reads on for while the refusal waits."""
+    restart(listener, timeout=30, maximum_associations=1)
+    sent: list[bytes] = []
+    keep = (evt.EVT_DATA_SENT, lambda event: sent.append(event.data))
+    held = associate(port, evt_handlers=[keep])
+    assert held.is_established
+    route = server.route_for
+
+    def slowly(*args: Any) -> Any:
+        time.sleep(0.5)
+        return route(*args)
+
+    monkeypatch.setattr(server, "route_for", slowly)
+    with silent(port) as stays:
+        stays.sendall(sent[0])  # the same request
+        time.sleep(0.2)
+        stays.sendall(b"\x01")
+        assert soon(lambda: "too many are open" in caplog.text)
+        monkeypatch.setattr(server, "route_for", route)
+        held.release()
+        later = associate(port)
+        assert later.is_established
+        later.release()
+
+
+def stopped_halfway(port: int, context: ssl.SSLContext | None = None) -> socket.socket:
+    """A caller that was accepted, sent the first byte of a message, and nothing more."""
+    sent: list[bytes] = []
+    keep = (evt.EVT_DATA_SENT, lambda event: sent.append(event.data))
+    options = {"tls_args": (context, "127.0.0.1")} if context else {}
+    associate(port, evt_handlers=[keep], **options).release()
+    connection = silent(port)
+    if context:
+        connection = context.wrap_socket(connection, server_hostname="127.0.0.1")
+    connection.sendall(sent[0])
+    assert connection.recv(1) == b"\x02"  # accepted
+    connection.sendall(b"\x04")
+    return connection
+
+
+@pytest.mark.parametrize("secure", [False, True], ids=["plain", "tls"])
+def test_a_caller_that_stops_halfway_through_a_message_loses_its_place(
+    request: pytest.FixtureRequest, port: int, certificates: Path, secure: bool
+) -> None:
+    """As one that loses power or its network does."""
+    listener = request.getfixturevalue("secured" if secure else "listener")
+    context = client_context(certificates) if secure else None
+    options = {"tls_args": (context, "127.0.0.1")} if context else {}
+    restart(listener, timeout=1, maximum_associations=1)
+    with stopped_halfway(port, context):
+        found: list[Any] = []
+
+        def given_a_place() -> bool:
+            found.append(associate(port, **options))
+            return found[-1].is_established
+
+        assert soon(given_a_place, within=8)
+        found[-1].release()
+
+
+def test_stopping_does_not_wait_for_a_caller_halfway_through_a_message(
+    listener: ScpListener, port: int
+) -> None:
+    """The library's abort would, until the message timed out."""
+    restart(listener, timeout=60)
+    with stopped_halfway(port):
+        time.sleep(0.3)
+        stopping = threading.Thread(target=listener.stop, daemon=True)
+        stopping.start()
+        stopping.join(timeout=server.ABORT_GRACE + 5)
+        assert not stopping.is_alive()
+
+
+def test_half_a_request_is_not_waited_for_beyond_the_timeout(
+    listener: ScpListener, port: int
+) -> None:
+    """The first byte of one, and nothing more."""
+    restart(listener, timeout=1)
+    with silent(port) as connection:
+        connection.sendall(b"\x01")
+        assert closed(connection, 6)
+
+
+def test_a_connection_that_hangs_up_is_not_waited_for(
+    listener: ScpListener, port: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    """As a check of the port does."""
+    silent(port).close()
+    time.sleep(0.2)
+    assert soon(lambda: not listener._associations(), 2)
+    assert [record for record in caplog.records if record.levelno >= logging.WARNING] == []
+
+
+def test_a_port_check_is_not_a_failed_handshake(
+    secured: ScpListener, port: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Nothing was tried. What is tried and fails is still said."""
+    silent(port).close()
+    time.sleep(0.5)
+    assert "handshake" not in caplog.text
+    with silent(port) as wrong:
+        wrong.sendall(b"not a handshake\r\n")
+        assert soon(lambda: "TLS handshake with 127.0.0.1 failed" in caplog.text)
+
+
+def test_making_room_is_not_a_failed_handshake(
+    secured: ScpListener,
+    port: int,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The listener closed it, so the caller did nothing wrong."""
+    room(monkeypatch, secured, from_one=1, in_all=2)
+    first = silent(port)
+    second = silent(port)
+    assert closed(first)
+    time.sleep(0.3)
+    assert "handshake" not in caplog.text
+    second.close()

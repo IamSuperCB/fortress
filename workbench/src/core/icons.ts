@@ -4,7 +4,7 @@
  * (https://creativecommons.org/licenses/by/4.0/).
  */
 
-const SHAPES = {
+export const SHAPES = {
   play:
     '<path d="M4.74514 3.06414C4.41183 2.87665 4 3.11751 4 3.49993V12.5002C4 12.8826 4.41182 13.1235 4.74512 12.936L12.7454 8.43601C13.0852 8.24486 13.0852 7.75559 12.7454 7.56443L4.74514 3.06414ZM3 3.49993C3 2.35268 4.2355 1.63011 5.23541 2.19257L13.2357 6.69286C14.2551 7.26633 14.2551 8.73415 13.2356 9.30759L5.23537 13.8076C4.23546 14.37 3 13.6474 3 12.5002V3.49993Z"/>',
   'debug-stop':
@@ -39,10 +39,17 @@ const SHAPES = {
 
 export type IconName = keyof typeof SHAPES
 
+/** The box of each shape that is drawn on 24 units, where the rest use 16. */
+const BOXES: Partial<Record<IconName, string>> = {
+  output: '0 0.567749 24 24',
+  terminal: '0 0 24 24',
+}
+
 /** An icon as SVG, which takes the colour of the text around it. */
 export function icon(name: IconName): string {
   return (
-    `<svg class="icon icon-${name}" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">` +
+    `<svg class="icon icon-${name}" viewBox="${BOXES[name] ?? '0 0 16 16'}"` +
+    ` fill="currentColor" aria-hidden="true">` +
     `${SHAPES[name]}</svg>`
   )
 }

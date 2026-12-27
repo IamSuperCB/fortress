@@ -156,6 +156,17 @@ def test_where_the_build_is_looked_for(tmp_path: Path, monkeypatch: pytest.Monke
     assert resolve_dist_dir("relative") == tmp_path / "relative"
 
 
+def test_another_projects_build_is_not_served(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A package installed below a project that has a `react` folder of its own."""
+    (tmp_path / "react").mkdir()
+    (tmp_path / "react" / "package.json").write_text("{}")
+    installed = tmp_path / ".venv/lib/python3.12/site-packages/iamsupercb/fastapi/spa/__init__.py"
+    monkeypatch.setattr(spa, "__file__", str(installed))
+    assert default_dist_dir() is None
+
+
 def test_outside_a_repository_there_is_no_default(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

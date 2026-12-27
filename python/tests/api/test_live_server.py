@@ -124,6 +124,17 @@ def test_ctrl_c_asks_before_stopping(running: Running) -> None:
     assert "Traceback" not in output
 
 
+def test_requests_are_answered_while_it_asks(running: Running) -> None:
+    """The question waits for as long as it takes."""
+    running.process.send_signal(signal.SIGINT)
+    running.wait_for(lambda: QUESTION in running.output.read_text())
+    assert running.get("/api/core/health")[0] == 200
+    running.process.send_signal(signal.SIGINT)  # asked twice: stop
+    code, output = running.stopped()
+    assert code == 0, output
+    assert "Traceback" not in output
+
+
 def test_a_dicom_command_reaches_a_live_server(running: Running) -> None:
     """Commands in other processes, and the listener follows within three seconds."""
     with socket.socket() as probe:

@@ -2,10 +2,13 @@
 
 import contextlib
 import copy
+import math
 import socket
 import socketserver
 import ssl
+import sys
 import threading
+import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -32,6 +35,15 @@ if TYPE_CHECKING:
 NO_REASON = 0x01
 CALLING_AE_UNKNOWN = 0x03
 CALLED_AE_UNKNOWN = 0x07
+# The one exception, of the DICOM presentation layer and worth another try.
+LOCAL_LIMIT_EXCEEDED = 0x02
+#: How many connections may be open that no association was made of, from one address and in all.
+#: Each costs two threads until it asks for one or its time runs out. One past either closes the
+#: one that has waited longest, so a caller that asks at once still gets in.
+MAX_WAITING_PER_ADDRESS = 32
+MAX_WAITING = 128
+#: How long an association is given to end as the listener stops, before its socket is shut.
+ABORT_GRACE = 2
 # Explicit and implicit little endian, then the lossless compressions made here.
 _PREFERRED = (
     "1.2.840.10008.1.2.1",
@@ -173,7 +185,61 @@ def _entity() -> Any:
     return Entity(ae_title="IAMSUPERCB")
 
 
-def _server_class(handshake_timeout: float) -> type:
+class _Waiting:
+    """The connections that no association was made of, oldest first: those yet to ask for one,
+    and those refused one."""
+
+    def __init__(self) -> None:
+        self.from_one, self.in_all = MAX_WAITING_PER_ADDRESS, MAX_WAITING
+        self._lock = threading.Lock()
+        self._open: dict[socket.socket, str] = {}
+        self._said = -math.inf
+
+    def __contains__(self, connection: object) -> bool:
+        with self._lock:
+            return connection in self._open
+
+    def add(self, connection: socket.socket, address: str) -> None:
+        """Note a new one, making room for it."""
+        with self._lock:
+            for ended in [each for each in self._open if each.fileno() == -1]:
+                del self._open[ended]
+            same = [each for each, found in self._open.items() if found == address]
+            if len(same) >= self.from_one:
+                self._close(same[0])
+            elif len(self._open) >= self.in_all:
+                self._close(next(iter(self._open)))
+            self._open[connection] = address
+
+    def taken(self, connection: socket.socket) -> None:
+        """Forget one that an association is being made of."""
+        with self._lock:
+            self._open.pop(connection, None)
+
+    def _close(self, connection: socket.socket) -> None:
+        """End one, for the thread that has it to close. Said once a minute at most."""
+        address = self._open.pop(connection)
+        # Not a TLS socket's own `shutdown`, which pulls the session from under that thread.
+        with contextlib.suppress(OSError):
+            socket.socket.shutdown(connection, socket.SHUT_RDWR)
+        if time.monotonic() - self._said >= 60:
+            self._said = time.monotonic()
+            logger.warning(
+                "connections that ask for nothing are being closed to make room, as from %s",
+                address,
+            )
+
+
+def _says_something(connection: socket.socket) -> bool:
+    """Whether a caller sends anything before it hangs up. A check of the port does not."""
+    try:
+        # Looked at below TLS, whose socket can't look without taking.
+        return bool(socket.socket.recv(connection, 1, socket.MSG_PEEK))
+    except ConnectionError:
+        return False
+
+
+def _server_class(timeout: float, waiting: _Waiting) -> type:
     """A server that shakes hands on each connection's own thread. The library does it while
     accepting, so one silent connection would keep every other caller out."""
     from pynetdicom.transport import ThreadedAssociationServer
@@ -181,23 +247,34 @@ def _server_class(handshake_timeout: float) -> type:
     class Server(ThreadedAssociationServer):
         daemon_threads = True
         block_on_close = False
+        # The standard library's 5 drops callers who arrive while a few are being accepted.
+        request_queue_size = 128
 
         def get_request(self) -> tuple[Any, Any]:
             client, address = self.socket.accept()
+            # It has none of its own, and the library's timers don't reach a read or a write
+            # that waits: a caller that stopped halfway through a message was held for ever.
+            client.settimeout(timeout)
             if self.ssl_context:
                 client = self.ssl_context.wrap_socket(
                     client, server_side=True, do_handshake_on_connect=False
                 )
             return client, address
 
+        def verify_request(self, request: Any, client_address: Any) -> bool:
+            waiting.add(request, client_address[0])
+            return True
+
         def process_request_thread(self, request: Any, client_address: Any) -> None:
             if isinstance(request, ssl.SSLSocket):
                 try:
-                    request.settimeout(handshake_timeout)
+                    if not _says_something(request):  # so no handshake was tried
+                        self.shutdown_request(request)
+                        return
                     request.do_handshake()
-                    request.settimeout(None)
                 except (OSError, ValueError):
-                    logger.warning("TLS handshake with %s failed", client_address[0])
+                    if request in waiting:  # and so not closed here, to make room
+                        logger.warning("TLS handshake with %s failed", client_address[0])
                     self.shutdown_request(request)
                     return
             super().process_request_thread(request, client_address)
@@ -208,18 +285,25 @@ def _server_class(handshake_timeout: float) -> type:
             self.server_close()
 
         def handle_error(self, request: Any, client_address: Any) -> None:
-            logger.warning("a connection from %s failed", client_address[0])
+            if request in waiting:
+                logger.warning("a connection from %s failed", client_address[0])
 
     return Server
 
 
-def _reject(association: Any, diagnostic: int) -> None:
+def _reject(association: Any, diagnostic: int, result: int = 0x01, source: int = 0x01) -> None:
     """Refuse an association that was asked for."""
     # Set first: the library sets it only once the refusal is sent, and goes on to accept
     # an association that has not been marked.
     association.is_rejected = True
-    association.acse.send_reject(0x01, 0x01, diagnostic)
+    association.acse.send_reject(result, source, diagnostic)
     association.kill()
+
+
+def _hang_up(association: Any) -> None:
+    """Shut a connection's socket, which ends a read or a write that waits on it."""
+    with contextlib.suppress(OSError, AttributeError):  # or it has just hung up
+        association.dul.socket.socket.shutdown(socket.SHUT_RDWR)
 
 
 class ScpListener:
@@ -232,6 +316,10 @@ class ScpListener:
         self.events = events or ScpEvents()
         self.generation = 0
         self._ae = _entity()
+        # The library counts every connection, asked or not, so the limit is kept here.
+        self._ae.maximum_associations = sys.maxsize
+        self._admitting = threading.Lock()
+        self._waiting = _Waiting()
         self._server: Any = None
         self._thread: threading.Thread | None = None
 
@@ -244,7 +332,9 @@ class ScpListener:
         """Take new settings, for the associations from now on. The port stays as it is."""
         self.settings = settings
         self._ae.maximum_pdu_size = settings.max_pdu_length
-        self._ae.maximum_associations = settings.maximum_associations
+        # Room too for a caller that opens at once as many as it may use.
+        self._waiting.from_one = max(MAX_WAITING_PER_ADDRESS, settings.maximum_associations)
+        self._waiting.in_all = max(MAX_WAITING, settings.maximum_associations)
 
     def start(self) -> None:
         """Bind the port and serve on a thread of its own."""
@@ -267,7 +357,7 @@ class ScpListener:
         handlers = [
             (evt.EVT_REQUESTED, self._on_requested),
             (evt.EVT_ACCEPTED, self._on_accepted),
-            (evt.EVT_REJECTED, self._on_rejected),
+            (evt.EVT_CONN_CLOSE, self._on_hung_up),
             (evt.EVT_RELEASED, self._on_closed),
             (evt.EVT_ABORTED, self._on_closed),
             (evt.EVT_C_ECHO, handle_echo),
@@ -283,7 +373,7 @@ class ScpListener:
                 contexts=[build_context(Verification)],
                 ssl_context=context,
                 evt_handlers=handlers,
-                server_class=_server_class(settings.timeout),
+                server_class=_server_class(settings.timeout, self._waiting),
             )
         except (OSError, OverflowError, UnicodeError) as error:
             reason = getattr(error, "strerror", None) or "that is not a usable address"
@@ -307,15 +397,26 @@ class ScpListener:
     def stop(self) -> None:
         """Stop accepting and end every open association."""
         self.close()
-        for association in self._associations():
-            # The library can't abort a connection that has asked for nothing yet.
-            if association.is_established:
-                association.abort()
-                continue
-            with contextlib.suppress(OSError, AttributeError):  # or has just hung up
-                association.dul.socket.socket.shutdown(socket.SHUT_RDWR)
-            # Its thread would otherwise wait out the timeout for a request that can't come.
-            association.dul.to_user_queue.put(None)
+        found = self._associations()
+
+        def cut_off() -> None:
+            for association in found:
+                _hang_up(association)
+
+        # One halfway through a message can't be told to go until that times out.
+        cut = threading.Timer(ABORT_GRACE, cut_off)
+        cut.start()
+        try:
+            for association in found:
+                # The library can't abort a connection that has asked for nothing yet.
+                if association.is_established:
+                    association.abort()
+                    continue
+                _hang_up(association)
+                # Its thread would otherwise wait out the timeout for a request that can't come.
+                association.dul.to_user_queue.put(None)
+        finally:
+            cut.cancel()
 
     def _associations(self) -> list[Any]:
         """The connections that callers have open."""
@@ -345,7 +446,27 @@ class ScpListener:
                 _reject(association, found.diagnostic)
                 return
             association.acceptor.supported_contexts = _supported_contexts(found.transfer_syntaxes)
-            association.scp_session = Session(found, calling, address, self.generation)
+            # One at a time, so that callers arriving together can't all find room.
+            with self._admitting:
+                others = sum(
+                    hasattr(each, "scp_session") and each is not association
+                    for each in self._associations()
+                )
+                room = others < self.settings.maximum_associations
+                if room:
+                    association.scp_session = Session(found, calling, address, self.generation)
+            # Refused with the lock let go: the refusal can be kept waiting by the caller, and
+            # every later one would wait for the lock.
+            if not room:
+                logger.warning(
+                    "Association refused: %r -> %r from %s: too many are open",
+                    calling,
+                    called,
+                    address,
+                )
+                _reject(association, LOCAL_LIMIT_EXCEEDED, result=0x02, source=0x03)
+                return
+            self._waiting.taken(association.dul.socket.socket)
         except Exception as error:  # noqa: BLE001 - whatever fails here must refuse
             logger.error("Association refused: it could not be checked (%s)", type(error).__name__)
             _reject(association, NO_REASON)
@@ -374,16 +495,14 @@ class ScpListener:
             )
         self.events.accepted(session.route.ae_title)
 
-    def _on_rejected(self, event: "Event") -> None:
-        """Note an association the library itself refused."""
-        session = getattr(event.assoc, "scp_session", None)
-        if session is not None:
-            logger.warning(
-                "Association refused: %r -> %r from %s: too many are open",
-                session.calling,
-                session.route.ae_title,
-                session.address,
-            )
+    def _on_hung_up(self, event: "Event") -> None:
+        """End a wait for a request that can't come now, which the library would sit out."""
+        association = event.assoc
+        # Its states while it awaits a request, and after it could not take what came.
+        if association.requestor.primitive is None and (
+            association.dul.state_machine.current_state in ("Sta2", "Sta13")
+        ):
+            association.dul.to_user_queue.put(None)
 
     def _on_closed(self, event: "Event") -> None:
         """Sum up an association that has ended."""

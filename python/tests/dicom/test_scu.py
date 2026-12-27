@@ -208,6 +208,13 @@ def test_store_in_the_syntax_asked(listener: ScpListener, scu: int, tmp_path: Pa
     assert files.read(kept).file_meta.TransferSyntaxUID == RLELossless
 
 
+def test_a_syntax_that_is_not_one_is_named(scu: int, tmp_path: Path) -> None:
+    """On the command line the value is the user's own."""
+    found = Result("dicom", "scu", "store", str(dicom_file(tmp_path)), "--transfer-syntax", "gzip")
+    assert found.code != 0
+    assert "'gzip' is not a transfer syntax" in found.err
+
+
 def test_store_of_an_empty_folder(scu: int, tmp_path: Path) -> None:
     """Nothing to do, and nobody is called."""
     (tmp_path / "empty").mkdir()

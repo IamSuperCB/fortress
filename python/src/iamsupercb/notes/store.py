@@ -9,7 +9,7 @@ import secrets
 import stat
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import quote
 
@@ -240,6 +240,19 @@ class Notes:
         with staged(self.location.owners, json.dumps(owners)) as temp:
             temp.replace(self.location.owners)
 
+    @contextlib.contextmanager
+    def _claiming(self, path: str) -> Iterator[None]:
+        """Record this user as a shared note's creator before the note is put there, as one with
+        no record is anyone's. The record is taken back if the note can't be put there."""
+        before = self._owners().get(path)
+        self._set_owner(path, self.user.subject)
+        try:
+            yield
+        except BaseException:
+            with contextlib.suppress(StorageError, OSError):  # what failed first is what to say
+                self._set_owner(path, before)
+            raise
+
     def _require_creator(self, path: str) -> None:
         """Only its creator takes a shared note away. One with no record is anyone's."""
         creator = self._owners().get(path)
@@ -325,9 +338,8 @@ class Notes:
                 if os.path.lexists(self._root(each).joinpath(*parts)):
                     raise NoteExistsError(f"there is a note {path} already")
             file = inside(self._root(visibility), parts, note_parts)
-            self._write(file, data)
-            if visibility == SHARED:
-                self._set_owner(path, self.user.subject)
+            with self._claiming(path) if visibility == SHARED else contextlib.nullcontext():
+                self._write(file, data)
             return self._note(path, visibility, file)
 
     def save(self, path: str, content: str, revision: str, visibility: str | None = None) -> Note:
@@ -380,11 +392,13 @@ class Notes:
             if os.path.lexists(new_named) or os.path.lexists(new_pictures):
                 raise NoteExistsError(f"there is a {visibility} note {path} already")
             self._make_folder(new_named.parent)
-            named.replace(new_named)
+            with self._claiming(path) if visibility == SHARED else contextlib.nullcontext():
+                named.replace(new_named)
             if pictures.is_dir():
                 pictures.replace(new_pictures)
             locks.move(self.location.locks, file, target)
-            self._set_owner(path, self.user.subject if visibility == SHARED else None)
+            if visibility == PRIVATE:  # only now that it is no longer there for others
+                self._set_owner(path, None)
             return self._note(path, visibility, target)
 
     def add_image(
@@ -440,12 +454,14 @@ class Notes:
             if lock is not None and not lock.mine:
                 raise NoteLockedError(f"the note is checked out by {lock.user}")
             expires = self._clock() + hours * 3600
+            # Read first: a note that can't be read is not held.
+            note = self._note(path, visibility, file)
             locks.write(
                 self.location.locks,
                 file,
                 locks.Checkout(self.user.subject, self.user.name, expires),
             )
-            return self._note(path, visibility, file)
+            return replace(note, lock=Lock(self.user.name, expires, True))
 
     def check_in(self, path: str, visibility: str | None = None, *, force: bool = False) -> Note:
         """Let a note go. `force` takes it from someone else, which only the command line does."""

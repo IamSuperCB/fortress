@@ -1,4 +1,4 @@
-import { isValidElement, memo, useMemo, type ReactNode } from 'react'
+import { isValidElement, memo, useMemo, useRef, type ReactNode } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
@@ -21,6 +21,10 @@ export const Preview = memo(function Preview({
   loadImage: (path: string) => Promise<Blob>
   onOpen: (path: string) => void
 }) {
+  // The list gives a new `onOpen` each time it draws. Were `components` to change with it, every
+  // picture and diagram would be fetched and drawn again.
+  const open = useRef(onOpen)
+  open.current = onOpen
   const components = useMemo<Components>(
     () => ({
       a({ href = '', id, children }) {
@@ -49,7 +53,7 @@ export const Preview = memo(function Preview({
         }
         if (to.kind === 'note') {
           return (
-            <button className="link" onClick={() => onOpen(to.path)}>
+            <button className="link" onClick={() => open.current(to.path)}>
               {children}
             </button>
           )
@@ -73,7 +77,7 @@ export const Preview = memo(function Preview({
         return <pre>{children}</pre>
       },
     }),
-    [from, loadImage, onOpen],
+    [from, loadImage],
   )
   return (
     <div className="preview">

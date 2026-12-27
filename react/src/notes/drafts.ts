@@ -3,6 +3,12 @@ import type { NoteRef } from './state.ts'
 
 const PREFIX = 'iamsupercb.draft:'
 
+/**
+ * Sent on the window before the page asks whether it may be left: an editor that holds typed text
+ * it has not reported writes it out then.
+ */
+export const LEAVING = 'iamsupercb:leaving'
+
 export interface Draft {
   content: string
   /** The revision the typing started from. */
@@ -42,6 +48,14 @@ export function writeDraft(storage: Storage, place: DraftPlace, draft: Draft): b
 
 export function removeDraft(storage: Storage, place: DraftPlace): void {
   storage.removeItem(draftKey(place))
+}
+
+/** Whether the tab keeps text that is not saved, whoever typed it: closing the tab loses all of it. */
+export function hasDrafts(storage: Storage): boolean {
+  for (let index = 0; index < storage.length; index += 1) {
+    if (storage.key(index)?.startsWith(PREFIX)) return true
+  }
+  return false
 }
 
 /** Every draft of a user. */

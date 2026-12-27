@@ -1,10 +1,29 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import type { ClipboardEvent, KeyboardEvent } from 'react'
 
 import { api, ApiError, messageOf } from '../api.ts'
 import { Notice } from '../Notice.tsx'
-import { arrived, placed, receive, type Arrival } from './arrivals.ts'
+import {
+  arrived,
+  isUploading,
+  placed,
+  receive,
+  saveEnded,
+  uploading,
+  watchSaves,
+  watchUploads,
+  type Arrival,
+} from './arrivals.ts'
 import { chooseEditor, editorChoice, offersRich } from './choice.ts'
+import { isPicture, lonePicture } from './clipboard.ts'
 import {
   draftKey,
   readDraft,
@@ -124,6 +143,7 @@ export function NoteView({
   function type(text: string): Draft | null {
     if (!note) return draft
     const whole = withEndings(note.content, text)
+    held.current = boxText(whole)
     if (whole === note.content) {
       forget()
       return null
@@ -136,14 +156,17 @@ export function NoteView({
   // A link can arrive before the next render, so the text is followed as it changes.
   const held = useRef('')
   held.current = boxText(content)
+  /** The text as it now is: the Rich editor reports after a pause, so it is asked. */
+  const current = () => rich.current?.markdown(held.current) ?? held.current
   const takeIn = useRef<(arrivals: Arrival[]) => void>(() => {})
   takeIn.current = (arrivals) => {
-    held.current = arrivals.reduce(placed, held.current)
-    type(held.current)
+    type(arrivals.reduce(placed, current()))
   }
   // Only a note that has been read has a text to put them into.
   const loaded = note !== null
   const key = draftKey(place)
+  /** Whether a picture is still on its way, perhaps one an earlier view asked for. */
+  const sending = useSyncExternalStore(watchUploads, () => isUploading(key))
   useEffect(() => {
     if (loaded) return receive(key, (arrivals) => takeIn.current(arrivals))
   }, [key, loaded])
@@ -167,15 +190,57 @@ export function NoteView({
     run(async () => setNote(await call<Note>('Checkout', { body: asked })))
   const checkIn = () => run(async () => setNote(await call<Note>('Checkin', { body: asked })))
 
+  /** Whether this view is still on the page. A save it asked for can end after it has left. */
+  const up = useRef(false)
+  useEffect(() => {
+    up.current = true
+    return () => {
+      up.current = false
+    }
+  }, [])
+
+  /** What a save stored takes the place of the text that was sent. What was typed since stays. */
+  function settle(saved: Note, sent: Draft) {
+    setNote(saved)
+    // A picture's link can come into the text while the save is on its way.
+    const now = current()
+    if (now === boxText(sent.content)) forget()
+    else keep({ content: withEndings(saved.content, now), revision: saved.revision })
+  }
+
+  // A save that an earlier view of this note asked for, ending while this one is up.
+  const takeSave = useRef<(saved: Note, sent: Draft) => void>(() => {})
+  takeSave.current = (saved, sent) => {
+    if (draft !== null || current() !== held.current) settle(saved, sent)
+    else {
+      // Nothing is typed here, so this view shows what was saved.
+      setNote(saved)
+      forget()
+    }
+  }
+  useEffect(() => watchSaves(key, (saved, sent) => takeSave.current(saved, sent)), [key])
+
+  /** For a save that ends with no view of the note up, which leaves only the tab's copy. */
+  function settleKept(saved: Note, sent: Draft) {
+    const kept = readDraft(sessionStorage, place)
+    if (!kept) return
+    if (kept.content === sent.content) removeDraft(sessionStorage, place)
+    // It was typed on top of what was sent, so the save is no change made behind its back.
+    else if (kept.revision === sent.revision)
+      writeDraft(sessionStorage, place, { content: kept.content, revision: saved.revision })
+    onDraftsChanged()
+  }
+
   function save() {
     if (!note || outdated || busy) return
-    // The Rich editor reports after a pause, so what it holds is asked for.
-    const held = rich.current ? type(rich.current.markdown()) : draft
-    if (!held || held.content === note.content) return
+    const typed = rich.current ? type(current()) : draft
+    if (!typed || typed.content === note.content) return
     void run(async () => {
-      const body = { content: held.content, revision: held.revision }
-      setNote(await call<Note>('Save', { query, body }))
-      forget()
+      const body = { content: typed.content, revision: typed.revision }
+      const saved = await call<Note>('Save', { query, body })
+      if (up.current) settle(saved, typed)
+      // Left meanwhile, and the note may be open again with more typed into it.
+      else if (!saveEnded(key, saved, typed)) settleKept(saved, typed)
     })
   }
 
@@ -201,7 +266,8 @@ export function NoteView({
   }
 
   function upload(file: File, name: string) {
-    return call<{ link: string }>('ImageAdd', { query: { path, name, visibility }, file })
+    const asked = { query: { path, name, visibility }, file }
+    return uploading(key, () => call<{ link: string }>('ImageAdd', asked))
   }
 
   /** A picture for the Rich editor, which puts it in itself. */
@@ -210,7 +276,7 @@ export function NoteView({
     try {
       const { link } = await upload(file, file.name)
       const [, alt = '', src = ''] = /^!\[(.*)\]\((.*)\)$/.exec(link) ?? []
-      return { alt: alt.replace(/\\(.)/g, '$1'), src }
+      return { alt: alt.replace(/\\(.)/g, '$1'), src, link }
     } catch (error) {
       setProblem(messageOf(error))
       return null
@@ -239,8 +305,12 @@ export function NoteView({
   }
 
   function pasted(event: ClipboardEvent) {
-    const files = [...event.clipboardData.files].filter((each) => each.type.startsWith('image/'))
+    const { clipboardData } = event
+    const files = [...clipboardData.files].filter(isPicture)
     if (!files.length) return
+    // Office apps put a picture of what they copy beside its text, and then the text is meant.
+    const html = clipboardData.getData('text/html')
+    if (html && clipboardData.getData('text/plain') && !lonePicture(html)) return
     event.preventDefault()
     // While something else is under way, the text is not to change.
     if (busy && !waiting.current.length) return
@@ -349,7 +419,12 @@ export function NoteView({
               />
             </label>
             {hasVisibility && (
-              <button disabled={busy || unsaved} onClick={changeVisibility}>
+              <button
+                // A picture's link would go to the note as it is named now, and be lost.
+                disabled={busy || unsaved || sending}
+                title={sending ? 'A picture is still on its way' : undefined}
+                onClick={changeVisibility}
+              >
                 {visibility === 'private' ? 'Share' : 'Make private'}
               </button>
             )}
@@ -406,6 +481,7 @@ export function NoteView({
               readOnly={busy}
               loadImage={loadImage}
               upload={richPicture}
+              onLate={({ link }) => arrived(key, { link })}
               onChange={type}
             />
           </Suspense>

@@ -132,6 +132,14 @@ def _editor() -> list[str]:
     fail("set VISUAL or EDITOR to the editor to open")
 
 
+def _still_holds(copy: Path, content: bytes) -> bool:
+    """Whether the editor's copy holds `content`, so that removing it loses nothing."""
+    try:
+        return copy.read_bytes() == content
+    except OSError:  # gone or unreadable, so what the editor left beside it may be all there is
+        return False
+
+
 def edit(path: NotePath, location: Where = "core", visibility: Visibility = None) -> None:
     """Check a note out, edit it, save it and check it in."""
     with cli_errors():
@@ -141,12 +149,12 @@ def edit(path: NotePath, location: Where = "core", visibility: Visibility = None
             # A private folder, and the note's own name so the editor knows what it is.
             scratch = Path(tempfile.mkdtemp(prefix="note-"))
             copy = scratch / Path(path).name
-            copy.write_bytes(note.content.encode())
-            keep = False
+            original = note.content.encode()
+            copy.write_bytes(original)
+            saved = False
             try:
                 if subprocess.run([*command, str(copy)], check=False).returncode != 0:
                     fail("the editor failed, so the note is unchanged")
-                keep = True
                 content = copy.read_bytes().decode()
                 if content == note.content:
                     typer.echo("unchanged")
@@ -154,16 +162,17 @@ def edit(path: NotePath, location: Where = "core", visibility: Visibility = None
                     notes.check_out(path, note.visibility)  # it may have run out meanwhile
                     notes.save(path, content, note.revision, note.visibility)
                     typer.echo(f"saved {path}")
-                keep = False
+                saved = True
             except OSError as error:
                 fail(f"the edit could not be done: {error.strerror}")
             except UnicodeDecodeError:
                 fail("the edited text is not UTF-8")
             finally:
-                if keep:
-                    typer.echo(f"your edited text is in {copy}", err=True)
-                else:
+                # However this ends, Ctrl+C included, what was typed and not saved stays.
+                if saved or _still_holds(copy, original):
                     shutil.rmtree(scratch, ignore_errors=True)  # and what the editor left
+                else:
+                    typer.echo(f"your edited text is in {copy}", err=True)
 
 
 def checkout(path: NotePath, location: Where = "core", visibility: Visibility = None) -> None:

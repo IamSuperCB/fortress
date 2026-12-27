@@ -1,16 +1,23 @@
-"""Short-lived values in memory, and used token ids on disk."""
+"""Short-lived values in memory, and used tokens and ended sign-ins on disk."""
 
+import contextlib
 import json
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from iamsupercb.errors import StorageError
 from iamsupercb.locks import locked
+from iamsupercb.log import get_logger
 from iamsupercb.permissions import make_private_dirs, staged
 
 Clock = Callable[[], float]
+
+#: Marks an ended sign-in in the record. A token's id has no colon.
+_ENDED = "ended:"
+
+logger = get_logger(__name__)
 
 
 class ExpiringStore[T]:
@@ -43,7 +50,7 @@ class ExpiringStore[T]:
 
 
 class SpentTokens:
-    """Ids of used refresh tokens, kept in a file until the tokens would have expired."""
+    """Ids of used refresh tokens and of ended sign-ins, kept in a file while they matter."""
 
     def __init__(self, path: Path, clock: Clock = time.time) -> None:
         self._path = path
@@ -61,20 +68,38 @@ class SpentTokens:
                 f"{self._path.name} can't be read; delete it to reset sign-in sessions"
             ) from error
 
-    def spend(self, token_id: str, expires: float) -> bool:
-        """Record a token as used, and say whether it was unused until now."""
+    @contextlib.contextmanager
+    def _record(self) -> Iterator[dict[str, float]]:
+        """What is on record, held alone. What the block adds is written back."""
         try:
             make_private_dirs(self._path.parent)
             with locked(self._path.with_suffix(".lock")):
                 now = self._clock()
-                spent = {key: until for key, until in self._read().items() if until > now}
-                if token_id in spent:
-                    return False
-                spent[token_id] = expires
-                with staged(self._path, json.dumps(spent)) as temp:
-                    temp.replace(self._path)
+                found = {key: until for key, until in self._read().items() if until > now}
+                before = len(found)
+                yield found
+                if len(found) != before:
+                    with staged(self._path, json.dumps(found)) as temp:
+                        temp.replace(self._path)
         except OSError as error:
             raise StorageError(
                 f"{self._path.name} could not be written: {error.strerror}"
             ) from error
+
+    def spend(self, token_id: str, expires: float, sign_in: str, ends: float, holder: str) -> bool:
+        """Record a refresh token as used, and say whether it may be traded for another. One
+        that comes back ends its sign-in: someone else may hold what it was first traded for."""
+        with self._record() as found:
+            if _ENDED + sign_in in found:
+                return False
+            if token_id in found:
+                found[_ENDED + sign_in] = ends
+                logger.warning("a used refresh token came back: ended that sign-in of %s", holder)
+                return False
+            found[token_id] = expires
         return True
+
+    def end(self, sign_in: str, ends: float) -> None:
+        """Let no token of a sign-in be traded from now on."""
+        with self._record() as found:
+            found[_ENDED + sign_in] = ends

@@ -6,6 +6,9 @@
 #       Squash <source> onto <target> as one commit at version <new> (<level> is what
 #       bump-version.sh takes), tag it v<new>, return to funday and print the commit.
 #       A failure before the commit leaves every branch as it was.
+#   release.sh backup <branch>...
+#       Copy each branch to <branch>-backup. An older backup holding commits that would be lost
+#       is kept as <branch>-backup-<commit>.
 #   release.sh reset <new> <to> <branch>...
 #       Reset each branch to <to>. Refused unless <to> is the commit tagged v<new> and every
 #       branch is kept in its <branch>-backup. Ends on funday.
@@ -63,6 +66,26 @@ squash() {
   git rev-parse "$target"
 }
 
+backup() {
+  [ "$#" -ge 1 ] || die "backup takes <branch>..."
+  local branch old kept
+  for branch in "$@"; do
+    git rev-parse -q --verify "refs/heads/$branch" >/dev/null || die "there is no branch $branch"
+  done
+  for branch in "$@"; do
+    if old=$(git rev-parse -q --verify "refs/heads/$branch-backup"); then
+      # After a release the backup is the only commit-by-commit copy of it: keep it.
+      if ! git merge-base --is-ancestor "$old" "$branch"; then
+        kept="$branch-backup-$(git rev-parse --short "$old")"
+        git rev-parse -q --verify "refs/heads/$kept" >/dev/null || git branch "$kept" "$old"
+        echo "kept the older $branch-backup as $kept"
+      fi
+      echo "replacing $branch-backup, which was at $(git rev-parse --short "$old")"
+    fi
+    git branch -f "$branch-backup" "$branch"
+  done
+}
+
 reset_to() {
   [ "$#" -ge 3 ] || die "reset takes <new> <to> <branch>..."
   local new=$1 to=$2 branch tagged
@@ -87,6 +110,7 @@ reset_to() {
 cd "$(git rev-parse --show-toplevel)"
 case "${1:-}" in
   squash) shift; squash "$@" ;;
+  backup) shift; backup "$@" ;;
   reset) shift; reset_to "$@" ;;
-  *) die "usage: release.sh squash ... | reset ..." ;;
+  *) die "usage: release.sh squash ... | backup ... | reset ..." ;;
 esac

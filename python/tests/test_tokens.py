@@ -40,6 +40,7 @@ def service(tmp_path: Path, clock: Clock, **changes: object) -> TokenService:
         "issuer": "iamsupercb:testapp",
         "access_seconds": 10,
         "refresh_seconds": 100,
+        "session_seconds": 1000,
         "spent": SpentTokens(tmp_path / "spent" / "tokens.json", clock),
         "clock": clock,
     }
@@ -90,16 +91,98 @@ def test_tokens_that_are_forged(tmp_path: Path, clock: Clock) -> None:
             tokens.decode(forged, "access")
 
 
+def still_in(person: Principal) -> bool:
+    """Everyone is let in."""
+    return True
+
+
+def test_a_used_refresh_token_that_comes_back_ends_the_sign_in(
+    tmp_path: Path, clock: Clock, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Whoever traded it first may not be who it was made for, so neither goes on."""
+    tokens = service(tmp_path, clock)
+    stolen = tokens.issue_pair(ANN).refresh_token
+    elsewhere = tokens.issue_pair(ANN).refresh_token
+    thief = tokens.refresh(stolen, still_in).refresh_token
+    thief = tokens.refresh(thief, still_in).refresh_token
+    with pytest.raises(TokenError):
+        tokens.refresh(stolen, still_in)
+    with pytest.raises(TokenError):
+        tokens.refresh(thief, still_in)
+    # Her other sign-in is none the worse.
+    assert tokens.refresh(elsewhere, still_in)
+    assert "a used refresh token came back: ended that sign-in of os:ann" in caplog.text
+
+
+def test_signing_out_with_an_earlier_token_ends_the_sign_in(tmp_path: Path, clock: Clock) -> None:
+    """Even one that has expired: a later one may not have."""
+    tokens = service(tmp_path, clock)
+    first = tokens.issue_pair(ANN).refresh_token
+    clock.now += 90
+    later = tokens.refresh(first, still_in).refresh_token
+    clock.now += 20  # the first has expired, the later one has not
+    with pytest.raises(TokenError):
+        tokens.decode(first, "refresh")
+    tokens.revoke(first)
+    with pytest.raises(TokenError):
+        tokens.refresh(later, still_in)
+
+
+def test_a_sign_in_can_be_renewed_only_so_long(tmp_path: Path, clock: Clock) -> None:
+    """However often, and no token outlives it."""
+    tokens = service(tmp_path, clock, session_seconds=150)
+    pair = tokens.issue_pair(ANN)
+    for _ in range(2):
+        clock.now += 70
+        pair = tokens.refresh(pair.refresh_token, still_in)
+    assert pair.expires_in == 10
+    clock.now += 7
+    pair = tokens.refresh(pair.refresh_token, still_in)
+    assert pair.expires_in == 3
+    assert tokens.decode(pair.access_token, "access").expires == 1150
+    clock.now += 3
+    for token, kind in ((pair.access_token, "access"), (pair.refresh_token, "refresh")):
+        with pytest.raises(TokenError):
+            tokens.decode(token, kind)
+
+
+def test_a_shorter_limit_applies_to_sign_ins_already_made(tmp_path: Path, clock: Clock) -> None:
+    """The setting as it is now counts, not as it was."""
+    token = service(tmp_path, clock).issue_pair(ANN).refresh_token
+    clock.now += 50
+    with pytest.raises(TokenError):
+        service(tmp_path, clock, session_seconds=50).refresh(token, still_in)
+
+
+@pytest.mark.parametrize("claim", ["sid", "auth_time"])
+def test_a_token_that_names_no_sign_in(tmp_path: Path, clock: Clock, claim: str) -> None:
+    """As those made before sign-ins were numbered: everyone signs in once more."""
+    tokens = service(tmp_path, clock)
+    claims = jwt.decode(
+        tokens.issue_pair(ANN).refresh_token,
+        SECRET,
+        algorithms=["HS256"],
+        options={"verify_exp": 0},
+    )
+    del claims[claim]
+    with pytest.raises(TokenError):
+        tokens.refresh(jwt.encode(claims, SECRET, algorithm="HS256"), still_in)
+
+
 def test_used_ids_are_kept_privately_until_they_expire(tmp_path: Path, clock: Clock) -> None:
     """The record does not grow for ever."""
     path = tmp_path / "spent" / "tokens.json"
     spent = SpentTokens(path, clock)
-    assert spent.spend("one", clock.now + 5) is True
-    assert spent.spend("one", clock.now + 5) is False
+    assert spent.spend("one", clock.now + 5, "first", clock.now + 50, "ann") is True
+    assert spent.spend("one", clock.now + 5, "first", clock.now + 50, "ann") is False
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     clock.now += 6
-    assert spent.spend("two", clock.now + 5) is True
-    assert list(json.loads(path.read_text())) == ["two"]
+    assert spent.spend("two", clock.now + 5, "second", clock.now + 50, "ann") is True
+    # An ended sign-in is remembered for as long as any token of it could be renewed.
+    assert list(json.loads(path.read_text())) == ["ended:first", "two"]
+    clock.now += 50
+    spent.end("third", clock.now + 50)
+    assert list(json.loads(path.read_text())) == ["ended:third"]
 
 
 def test_an_unreadable_record_refuses(tmp_path: Path) -> None:
@@ -107,7 +190,7 @@ def test_an_unreadable_record_refuses(tmp_path: Path) -> None:
     path = tmp_path / "tokens.json"
     path.write_text("{")
     with pytest.raises(StorageError, match="can't be read"):
-        SpentTokens(path).spend("one", 2**40)
+        SpentTokens(path).spend("one", 2**40, "first", 2**40, "ann")
     assert path.read_text() == "{"
 
 

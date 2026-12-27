@@ -2,6 +2,8 @@
 
 import shutil
 import stat
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -47,6 +49,50 @@ def test_names_are_case_insensitive(app_root: Path) -> None:
         profiles.create_profile("work")
     with pytest.raises(ProfileError, match="default profile exists already"):
         profiles.create_profile("Default")
+
+
+def test_two_made_at_once_never_differ_only_in_case(
+    app_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second waits until the first is there, and then finds it."""
+    find = paths.find_folder
+
+    def slow(parent: Path, name: str) -> str | None:
+        found = find(parent, name)
+        if found is None:
+            time.sleep(0.2)  # long enough for the other to look before this one is made
+        return found
+
+    monkeypatch.setattr(paths, "find_folder", slow)
+    refused: list[ProfileError] = []
+
+    def create(name: str) -> None:
+        try:
+            profiles.create_profile(name)
+        except ProfileError as error:
+            refused.append(error)
+
+    threads = [threading.Thread(target=create, args=(name,)) for name in ("Work", "work")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len(refused) == 1
+    assert len(profiles.profile_names()) == 2
+
+
+def test_a_lock_that_cannot_be_taken_is_a_storage_error(
+    app_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing is made without it."""
+
+    def fail(path: Path) -> None:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(profiles, "locked", fail)
+    with pytest.raises(StorageError, match="can't be locked: Permission denied"):
+        profiles.create_profile("work")
+    assert profiles.profile_names() == ["default"]
 
 
 def test_a_file_in_the_way(app_root: Path) -> None:

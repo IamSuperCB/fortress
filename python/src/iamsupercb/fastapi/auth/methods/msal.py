@@ -1,5 +1,6 @@
 """Signing in with Microsoft Entra ID, by its authorization-code flow."""
 
+import re
 import secrets
 import threading
 import time
@@ -15,8 +16,13 @@ from iamsupercb.log import get_logger
 
 #: How long someone has to finish signing in at Microsoft.
 FLOW_SECONDS = 600
-#: The claims that can name a user on the allowed list.
-_USER_CLAIMS = ("preferred_username", "upn", "email", "oid")
+#: How long Microsoft has to answer a request.
+TIMEOUT_SECONDS = 10
+#: An OAuth error code, such as `access_denied`. The callback's `?error=` gets this far, so anyone
+#: can choose what is there: nothing of another shape is logged.
+_ERROR_CODE = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+#: The claims that can name a user on the allowed list. Not `email`, which Entra does not verify.
+_USER_CLAIMS = ("preferred_username", "upn", "oid")
 
 logger = get_logger(__name__)
 
@@ -50,7 +56,17 @@ def build_client(settings: AuthSettings, http_client: Any = None) -> Any:
         token_cache=Forgetful(),
         exclude_scopes=["offline_access"],
         http_client=http_client,
+        timeout=TIMEOUT_SECONDS,
     )
+
+
+def _reason(error: object) -> str:
+    """What to log of the `error` in Microsoft's answer."""
+    if error is None:
+        return "no identity"
+    if isinstance(error, str) and _ERROR_CODE.fullmatch(error):
+        return error
+    return "an error that is not a code"
 
 
 class MicrosoftSignIn:
@@ -69,11 +85,17 @@ class MicrosoftSignIn:
         self._lock = threading.Lock()
 
     def _get_client(self) -> Any:
-        """The client, built on first use."""
-        with self._lock:
-            if self._client is None:
-                self._client = self.client_factory(self._settings)
-            return self._client
+        """The client, built on first use, which asks Microsoft about the directory."""
+        if self._client is None:
+            # Waiting for whoever is asking would hold one of the server's threads for each.
+            if not self._lock.acquire(blocking=False):
+                raise MsalError("still connecting to Microsoft")
+            try:
+                if self._client is None:
+                    self._client = self.client_factory(self._settings)
+            finally:
+                self._lock.release()
+        return self._client
 
     def is_allowed(self, entry: str) -> bool:
         """Whether a user name or object id is on the allowed list."""
@@ -86,6 +108,9 @@ class MicrosoftSignIn:
                 self._settings.msal_scopes, redirect_uri=redirect_uri, response_mode="query"
             )
             address, state = flow["auth_uri"], flow["state"]
+        except MsalError as error:
+            logger.warning("Microsoft sign-in could not start: %s", error)
+            raise
         except Exception as error:  # noqa: BLE001 - msal raises whatever its HTTP client does
             logger.warning("Microsoft sign-in could not start: %s", type(error).__name__)
             raise MsalError("Microsoft sign-in could not start") from None
@@ -108,7 +133,7 @@ class MicrosoftSignIn:
             raise MsalError("Microsoft sign-in failed") from None
         claims = result.get("id_token_claims")
         if not claims or not claims.get("oid"):
-            logger.warning("Microsoft sign-in failed: %s", result.get("error", "no identity"))
+            logger.warning("Microsoft sign-in failed: %s", _reason(result.get("error")))
             raise MsalError("Microsoft sign-in failed")
         return self._admit(claims)
 

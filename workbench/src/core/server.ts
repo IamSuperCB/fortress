@@ -79,13 +79,13 @@ export function probe(address: Address, timeout = 1500): Promise<Probe> {
       port: address.port,
       path: '/api/core/health',
       agent: false,
-      timeout,
+      // For the whole answer: a time-out on silence would never end one that trickles.
+      signal: AbortSignal.timeout(timeout),
     }
     // The certificate is compared above, with the one file the server itself names.
     const call = secure
       ? https({ ...options, rejectUnauthorized: false }, answered)
       : http(options, answered)
-    call.on('timeout', () => call.destroy(new Error('timed out')))
     call.on('error', (error: NodeJS.ErrnoException) => {
       resolve(error.code === 'ECONNREFUSED' ? { state: 'stopped' } : OTHER)
     })

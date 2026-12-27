@@ -1,6 +1,8 @@
 """Where notes are kept: the core, a profile, or a folder of the owner's that is registered."""
 
+import contextlib
 import os
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -161,15 +163,22 @@ def location_ids() -> list[str]:
     ]
 
 
-def _change(edit) -> None:
-    """Read, change and write the document without another process in between."""
+@contextlib.contextmanager
+def changing_settings() -> Iterator[None]:
+    """Alone with the document, across processes. Don't take it twice."""
     try:
         with held(paths.ephemeral_dir(paths.CORE) / "notes_locks"):
-            settings = load_settings()
-            edit(settings.external)
-            config.save_config(DOCUMENT, settings.model_dump(), paths.CORE)
+            yield
     except OSError as error:
         raise StorageError(f"the locations could not be changed: {error.strerror}") from error
+
+
+def _change(edit) -> None:
+    """Read, change and write the document without another process in between."""
+    with changing_settings():
+        settings = load_settings()
+        edit(settings.external)
+        config.save_config(DOCUMENT, settings.model_dump(), paths.CORE)
 
 
 def add_external(name: str, path: str, writeable: bool = False) -> None:

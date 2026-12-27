@@ -22,11 +22,14 @@ skip the confirmation gate just because the skill has been run before.
 - `git branch -a` — every local and remote-tracking branch.
 - `git remote -v` — every remote name and URL.
 - `git status` — anything uncommitted.
+- `.claude/scripts/reset-check.sh` — what else deleting `.git` would destroy. It prints a `STOP:`
+  line for stashes and other worktrees and a `TAG:` line for each tag; it exits 1 when there is a
+  `STOP:` line and 2 when it can't tell.
 
 If `git branch -a` shows more than one branch (local or remote-tracking), or
 there's more than one remote, or there are uncommitted changes that aren't
-expected to be swept into the new bootstrap commit: **stop and report this to
-the user** rather than proceeding. This skill is for the simple case of one
+expected to be swept into the new bootstrap commit, or the reset check exits
+non-zero: **stop and report this to the user** rather than proceeding. This skill is for the simple case of one
 branch, one remote, clean-or-expected working tree. A more tangled repo needs
 the user to decide what to do with the extra branches/remotes first. (In a repo
 that also has a `funday` or `evolution` branch this rule stops the skill, which is intended:
@@ -39,6 +42,7 @@ State plainly to the user, in this run:
 - The exact branch name and remote(s) captured in step 1.
 - That deleting `.git` permanently discards all local commit history, and
   this cannot be undone locally.
+- Every tag the reset check named: they are lost with `.git`, apart from any copy a remote has.
 - Whether the remote will be restored afterward (yes, by default — see step
   4) and that this skill never pushes/force-pushes on its own.
 

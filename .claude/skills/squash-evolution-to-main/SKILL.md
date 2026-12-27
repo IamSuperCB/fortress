@@ -76,10 +76,12 @@ Every guard stops with a one-line reason and changes nothing (until step 1).
      main..origin/main` and `evolution..origin/evolution` are 0). Otherwise stop:
      "origin/<branch> has commits you don't have; update it first."
 1. **Back up first.** Right after the guards pass, this is the first change:
-   `git branch -f evolution-backup evolution` and `git branch -f funday-backup funday` —
-   local copies at their current tips (the same commit). If either already existed it is
-   **replaced**: say so and show the old tip's hash. Never push them. If any later step fails,
-   `evolution` and `funday` are untouched and the backups are just spare copies.
+   `.claude/scripts/release.sh backup evolution funday` — local copies `evolution-backup` and
+   `funday-backup` at their current tips (the same commit). If either already existed it is
+   **replaced**: pass on the old tip the script prints. An older backup holding commits that
+   would otherwise be lost (after a release, `funday-backup` is its only commit-by-commit copy)
+   is first kept as `<branch>-backup-<commit>`. Never push any of them. If any later step
+   fails, `evolution` and `funday` are untouched and the backups are just spare copies.
 2. **Verify the generation about to be closed** — all four projects, whatever the diff
    touches, because this commit is the baseline of the generation. Commands that cannot
    install or change dependencies (never `uv sync`, `npm install`, `npm ci`):
@@ -89,7 +91,7 @@ Every guard stops with a one-line reason and changes nothing (until step 1).
    - `cd chromium && npm test && npm run typecheck && npm run build`
    - `cd workbench && npm test && npm run typecheck && npm run build`
    Also scan `.claude/scripts/scan-secrets.sh main evolution` (exit 1 = hits; read each one,
-   a hit is a flag, not proof) and the diff for debug scaffolding and commented-out code.
+   a hit is a flag, not proof; exit 2 = the scan did not run, so stop) and the diff for debug scaffolding and commented-out code.
    Any failure: stop and report; `main`, `evolution` and `funday` are unchanged (only the spare
    backups exist). A suspected secret is never squashed on a re-run alone: wait for an explicit
    "yes, commit it".
@@ -233,7 +235,8 @@ Every guard stops with a one-line reason and changes nothing (until step 1).
 9. **Report**, concisely: the closing `main` commit and tag `v$NEW` (`OLD -> NEW`, N commits and
    the releases squashed), the start-of-generation commit and `$NEXT`, whether the virgin reset
    happened (which answer, which versions changed, the major jumps), where the old history is
-   (`evolution-backup`, `funday-backup`, the minor-release tags, `main`), and that **nothing was
+   (`evolution-backup`, `funday-backup`, any older backup kept in step 1, the minor-release
+   tags, `main`), and that **nothing was
    pushed**. Print the commands to run:
 
    ```bash
@@ -244,10 +247,10 @@ Every guard stops with a one-line reason and changes nothing (until step 1).
    ```
 
    Say what the skill did not run, because it never installs: `uv sync` and `npm ci`, then each
-   project's checks. If the projects were reset, the next steps are `docs/IMPLEMENTATION_PROMPTS.md`
-   (it is the build guide of the closed generation and stays as committed) and, at the end of the
-   build, `/reverse-engineer-repo` and `/commit-funday-session` so the docs describe the new tree,
-   then `/squash-funday-to-evolution` for `v$NEXT`.
+   project's checks. If the projects were reset, the next step is `/plan-generation`, which plans
+   the rebuild from `docs/` (`docs/IMPLEMENTATION_PROMPTS.md` is the closed generation's build
+   guide). At the end of the build: `/reverse-engineer-repo` and `/commit-funday-session`, so the
+   docs describe the new tree, then `/squash-funday-to-evolution` for `v$NEXT`.
 
 ## Rules
 

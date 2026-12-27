@@ -59,8 +59,10 @@ export function findProgram(name: string, path: string): string | null {
 export interface Managed {
   /** Resolves with the exit code once the command has ended. */
   ended: Promise<number | null>
-  /** End the command and everything it started. */
-  stop(): Promise<void>
+  /** Whether anything it started is still running. */
+  alive(): boolean
+  /** End the command and everything it started, killing what takes longer than `grace`. */
+  stop(grace?: number): Promise<void>
 }
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -107,24 +109,31 @@ export function keepRunning(
     }
   }
   async function wait(ms: number) {
-    const until = Date.now() + ms
-    while (signal(0) && Date.now() < until) await pause(50)
+    // Not the wall clock, which can jump while this waits.
+    const until = performance.now() + ms
+    while (signal(0) && performance.now() < until) await pause(50)
   }
 
   return {
     ended,
-    async stop() {
+    alive: () => signal(0),
+    async stop(within = grace) {
       signal('SIGTERM')
-      await wait(grace)
+      await wait(within)
       signal('SIGKILL')
       await wait(2000)
     },
   }
 }
 
+/** How long each has to end as the window closes, for which VS Code allows five seconds. */
+const CLOSING_GRACE = 2000
+
 /** What this window started, and so may stop. */
 export class Started {
   private readonly running = new Map<string, Managed>()
+  /** Those being stopped, or ended with something of theirs still running. */
+  private readonly ending = new Set<Managed>()
 
   has(key: string): boolean {
     return this.running.has(key)
@@ -134,17 +143,23 @@ export class Started {
     this.running.set(key, managed)
     void managed.ended.then(() => {
       if (this.running.get(key) === managed) this.running.delete(key)
+      if (managed.alive()) this.ending.add(managed)
     })
   }
 
   async stop(key: string): Promise<void> {
     const managed = this.running.get(key)
     if (!managed) return
+    this.ending.add(managed)
     await managed.stop()
-    this.running.delete(key)
+    this.ending.delete(managed)
+    // Another may have been started under the name in the meantime.
+    if (this.running.get(key) === managed) this.running.delete(key)
   }
 
+  /** Stop everything, as the window closes. */
   async stopAll(): Promise<void> {
-    await Promise.all([...this.running.keys()].map((key) => this.stop(key)))
+    const all = new Set([...this.running.values(), ...this.ending])
+    await Promise.all([...all].map((each) => each.stop(CLOSING_GRACE)))
   }
 }

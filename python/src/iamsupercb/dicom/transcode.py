@@ -135,6 +135,9 @@ def _decompress(dataset: "Dataset") -> None:
     if dataset.file_meta.TransferSyntaxUID != _RLE:
         # Colours stay as they were stored: turning YBR into RGB is not exact.
         dataset.decompress(as_rgb=False, generate_instance_uid=False)
+        # Every pixel now has colour values of its own, which the library's label denies.
+        if dataset.get("PhotometricInterpretation") == "YBR_FULL_422":
+            dataset.PhotometricInterpretation = "YBR_FULL"
         return
     # `decompress` needs arrays, which RLE doesn't.
     frames, described = [], {}

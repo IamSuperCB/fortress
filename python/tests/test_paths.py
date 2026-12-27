@@ -29,10 +29,12 @@ def test_base_dir_ignores_a_relative_or_missing_value(
     assert paths.base_dir() == Path.home() / ".local" / "share"
 
 
-def test_use_app_creates_the_private_layout(data_home: Path) -> None:
+def test_the_private_layout_is_made_when_first_asked_for(data_home: Path) -> None:
     """The core and default profile folders appear under <base>/iamsupercb/<app>/."""
     paths.use_app(APP)
-    root = data_home / "iamsupercb" / APP
+    assert list(data_home.iterdir()) == []
+    root = paths.app_root()
+    assert root == data_home / "iamsupercb" / APP
     for folder in ("core/config", "core/ephemeral", "profiles/default/config"):
         assert stat.S_IMODE((root / folder).stat().st_mode) == 0o700
     assert (root / "profiles" / "default" / "ephemeral").is_dir()
@@ -55,6 +57,7 @@ def test_a_bad_app_name_changes_nothing(data_home: Path) -> None:
 def test_a_failure_keeps_the_previous_app(data_home: Path) -> None:
     """If the folders can't be made, the chosen app stays."""
     paths.use_app(APP)
+    paths.app_root()
     (data_home / "iamsupercb" / "other").write_text("a file in the way")
     with pytest.raises(StorageError, match="could not be created") as raised:
         paths.use_app("other")

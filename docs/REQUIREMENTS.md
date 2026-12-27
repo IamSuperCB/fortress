@@ -124,6 +124,6 @@ A step is accepted when its boxes below are ticked, the checks are clean and the
 ## Step 12: Release
 
 - [x] `EVALUATION.md` records the result against these requirements.
-- [ ] On a fresh data folder, both apps run side by side: sign in, edit a note, exchange a DICOM instance and open
+- [x] On a fresh data folder, both apps run side by side: sign in, edit a note, exchange a DICOM instance and open
       the Workbench panel.
-- [ ] `v0.1.0` is tagged on `evolution`.
+- [x] `v0.1.0` is tagged on `evolution`.

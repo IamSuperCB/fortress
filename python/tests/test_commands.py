@@ -64,6 +64,64 @@ def command_tree(app: typer.Typer) -> dict[str, object]:
     return walk(typer.main.get_command(app))
 
 
+def every_command(app: typer.Typer) -> list[list[str]]:
+    """The way to every group and command of an app."""
+
+    def walk(command: object, path: list[str]) -> Iterator[list[str]]:
+        yield path
+        for name, below in getattr(command, "commands", {}).items():
+            yield from walk(below, [*path, name])
+
+    return list(walk(typer.main.get_command(app), []))
+
+
+def test_asking_for_help_makes_no_folder(data_home: Path) -> None:
+    """Nothing is made until something is done."""
+    for path in every_command(solitude):
+        assert Result(solitude, *path, "--help").code == 0, path
+    for group in (["profile"], ["notes"], ["core", "config"], ["dicom", "scu"]):
+        Result(solitude, *group)  # a group alone shows its help
+    assert list(data_home.iterdir()) == []
+
+
+def test_a_data_folder_that_cannot_be_made_is_one_line(data_home: Path) -> None:
+    """Said when it is first needed."""
+    data_home.chmod(0o500)
+    try:
+        said = refused("profile", "list")
+    finally:
+        data_home.chmod(0o700)
+    assert "the data folder of solitude could not be created: Permission denied" in said
+
+
+@pytest.mark.parametrize(
+    ("document", "value"),
+    [
+        ("notes", {"external": {"private": {"path": "/a"}, "token": {"path": "/b"}}}),
+        ("dicom_scp", {"ae_titles": {"SECRET": {"profile": "default"}}}),
+    ],
+)
+def test_the_names_you_chose_are_shown(document: str, value: dict[str, object]) -> None:
+    """A location or AE title may be called anything, and only what it holds can be secret."""
+    paths.use_app("solitude")
+    config.save_config(document, value, paths.CORE)
+    assert json.loads(run("core", "config", "show", document)) == value
+
+
+def test_a_document_of_your_own_still_hides_by_any_name() -> None:
+    """There is no telling which of its names you chose."""
+    run("core", "config", "set", "mine", "--json", '{"credentials": {"user": "u"}}')
+    assert json.loads(run("core", "config", "show", "mine")) == {"credentials": "<redacted>"}
+
+
+def test_a_document_nested_too_deeply_is_one_line() -> None:
+    """Not a traceback."""
+    paths.use_app("solitude")
+    text = '{"a": ' + "[" * 2000 + "]" * 2000 + "}"
+    config.config_path("deep", paths.CORE).write_text(text)
+    assert "nested too deeply" in refused("core", "config", "show", "deep")
+
+
 def test_both_apps_have_the_same_commands() -> None:
     """The trees are identical and hold what has been built."""
     tree = command_tree(solitude)

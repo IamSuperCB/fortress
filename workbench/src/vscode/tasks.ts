@@ -50,8 +50,9 @@ export async function runTask(root: string, action: Action, processes: Processes
         execution = started
       },
       (error) => {
-        done(false)
+        // Rejected first: once `done` has resolved the promise, the reason is dropped.
         reject(error)
+        done(false)
       },
     )
   })

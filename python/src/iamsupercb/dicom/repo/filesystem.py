@@ -58,6 +58,9 @@ class FilesystemRepo:
         """Where an instance belongs."""
         return self.root / f"{uid}.dcm"
 
+    def _check_target(self, target: Path) -> None:
+        """Refuse to write where the file would not be found again: in this layout, nowhere."""
+
     def _copies(self, uid: str) -> list[Path]:
         """Every file that holds an instance."""
         path = self.root / f"{uid}.dcm"
@@ -107,6 +110,7 @@ class FilesystemRepo:
         target = self._target(dataset, uid)
         data = files.encode(dataset) if data is None else data
         with self._changing():
+            self._check_target(target)
             old = self._copies(uid)
             make_private_dirs(target.parent, self.within)
             with staged(target, data) as temp:
@@ -173,10 +177,13 @@ class FilesystemRepo:
     def delete(self, uid: str, unchanged_since: object = None) -> bool:
         """Remove an instance, unless it was stored again since its `version` was taken."""
         missing = DicomNotFoundError("there is no such instance in the archive")
-        if not self.exists(uid):
-            raise missing
+        # Looked for only once, under the lock: in the layout by study that takes a while.
+        with reading():
+            if not (files.is_uid(uid) and self.root.is_dir()):
+                raise missing
         with self._changing():
-            copies = self._copies(uid)
+            with reading():
+                copies = self._copies(uid)
             if not copies:
                 raise missing
             if unchanged_since is not None and self._version_of(copies) != unchanged_since:

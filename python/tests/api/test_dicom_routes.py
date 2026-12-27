@@ -214,6 +214,23 @@ def test_destinations(owner: TestClient) -> None:
     assert "no such destination" in detail(owner.delete(f"{where}?destination=WS"), 404)
 
 
+@pytest.mark.parametrize(
+    ("address", "body"),
+    [
+        (TITLES, {"ae_title": "NEW", "profile": "default"}),
+        (f"{ONE}/destinations", {"ae_title": "WS", "host": "10.0.0.7", "port": 104}),
+    ],
+)
+def test_a_bad_transfer_syntax_is_not_sent_back(
+    owner: TestClient, address: str, body: dict[str, Any]
+) -> None:
+    """What was sent may be anything, such as something pasted in the wrong box."""
+    response = owner.post(address, json=body | {"transfer_syntaxes": ["hunter2-pasted"]})
+    assert response.status_code == 422
+    assert "not a transfer syntax" in response.text
+    assert "hunter2-pasted" not in response.text
+
+
 def test_who_changed_what_is_logged(owner: TestClient, caplog: pytest.LogCaptureFixture) -> None:
     """Once for each change that changes something."""
     caplog.set_level(logging.INFO, "iamsupercb")

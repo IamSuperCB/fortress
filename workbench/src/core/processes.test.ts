@@ -99,3 +99,82 @@ test('a command that ends by itself is forgotten', async () => {
   assert.equal(await managed.ended, 0)
   assert.ok(!started.has('short'))
 })
+
+test('a stop does not drop a command started while it was under way', async () => {
+  const started = new Started()
+  let exit = () => {}
+  let emptied = () => {}
+  const old = {
+    ended: new Promise<number | null>((resolve) => (exit = () => resolve(0))),
+    stop: () => new Promise<void>((resolve) => (emptied = resolve)),
+    alive: () => false,
+  }
+  started.add('server', old)
+  const stopping = started.stop('server')
+  // The command has ended, though the rest of its group has not.
+  exit()
+  await old.ended
+  let stopped = false
+  started.add('server', {
+    ended: new Promise<number | null>(() => {}),
+    stop: async () => void (stopped = true),
+    alive: () => true,
+  })
+  emptied()
+  await stopping
+  assert.ok(started.has('server'))
+  await started.stopAll()
+  assert.ok(stopped)
+})
+
+/** A shell script kept running, and the process it says it left behind. */
+async function leaving(t: test.TestContext, script: string) {
+  let heard = (_text: string) => {}
+  const said = new Promise<string>((resolve) => (heard = resolve))
+  const managed = keepRunning('sh', ['-c', script], { ...here, output: (text) => heard(text) })
+  const pid = Number((await said).trim())
+  t.after(() => {
+    if (alive(pid)) process.kill(pid, 'SIGKILL')
+  })
+  assert.ok(alive(pid))
+  return { managed, pid }
+}
+
+// Says its number, then will not end when asked to.
+const STUBBORN = 'trap "" TERM; echo $$; exec sleep 30'
+// The window may be closed for five seconds in all, so it must not take them.
+const IN_TIME = 4000
+
+test('closing kills what will not end, while the window is still there', async (t) => {
+  const { managed, pid } = await leaving(t, STUBBORN)
+  const started = new Started()
+  started.add('server', managed)
+  const before = performance.now()
+  await started.stopAll()
+  assert.ok(performance.now() - before < IN_TIME, 'closing took too long')
+  assert.ok(!alive(pid))
+})
+
+test('closing finishes a stop that is under way', async (t) => {
+  // The shell ends when asked to, and what it started does not.
+  const { managed, pid } = await leaving(t, `sh -c '${STUBBORN}' & wait`)
+  const started = new Started()
+  started.add('server', managed)
+  const stopping = started.stop('server')
+  await managed.ended
+  const before = performance.now()
+  await started.stopAll()
+  assert.ok(performance.now() - before < IN_TIME, 'closing took too long')
+  assert.ok(!alive(pid))
+  await stopping
+})
+
+test('closing stops what a command left behind when it ended', async (t) => {
+  const { managed, pid } = await leaving(t, 'sleep 30 > /dev/null 2>&1 & echo $!')
+  const started = new Started()
+  started.add('server', managed)
+  await managed.ended
+  assert.ok(!started.has('server'))
+  await started.stopAll()
+  assert.ok(!alive(pid))
+})

@@ -4,6 +4,7 @@ import logging
 import multiprocessing
 import os
 import stat
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -253,6 +254,12 @@ def test_reserved_names() -> None:
         "private_key",
         "client_secret",
         "refresh_token",
+        "pwd",
+        "db_pwd",
+        "dbPwd",
+        "smtp_pass",
+        "DB_PASS",
+        "userPass",
     ],
 )
 def test_secrets_are_hidden_by_name(key: str) -> None:
@@ -274,13 +281,42 @@ def test_secrets_are_hidden_by_name(key: str) -> None:
         ("https://h/p?token=ab;cd&page=2", "https://h/p?token=<redacted>&page=2"),
         ("https://h/p?a=1;token=abc", "https://h/p?a=1;token=<redacted>"),
         ("https://h/p?token=ab;key=cd&page=2", "https://h/p?token=<redacted>&page=2"),
-        ("https://user@host/path?page=2", "https://user@host/path?page=2"),
         ("https://host:8000/path", "https://host:8000/path"),
+        # A user name alone in a web address is how a token is written.
+        ("https://user@host/path?page=2", "https://<redacted>@host/path?page=2"),
+        ("git+https://ghp_abc123@host/r.git", "git+https://<redacted>@host/r.git"),
+        ("ssh://git@host/repo", "ssh://git@host/repo"),
+        ("postgres://reader:ab/cd+e=@db/x", "postgres://reader:<redacted>@db/x"),
+        ("https://host:8000/users/me@example.com", "https://host:8000/users/me@example.com"),
+        ("https://[::1]:8000/a@b", "https://[::1]:8000/a@b"),
+        ("postgres://reader:#Sup3r@db/x", "postgres://reader:<redacted>@db/x"),
+        ("postgres://reader:?Sup3r@db", "postgres://reader:<redacted>@db"),
+        ("postgres://reader:2024#Sup3r@db", "postgres://reader:<redacted>@db"),
+        ("smtp://joe@example.com:hunter2@host", "smtp://joe@example.com:<redacted>@host"),
+        ("https://ghp_abc123:@host/r.git", "https://<redacted>:@host/r.git"),
+        ("https://reader@host:8000/path", "https://<redacted>@host:8000/path"),
+        ("Bearer eyJhbGciOi.abc-def_ghi", "Bearer <redacted>"),
+        ("send: bearer abcdefgh1234 now", "send: bearer <redacted> now"),
+        ("the Bearer token", "the Bearer token"),
     ],
 )
 def test_secrets_in_urls_are_hidden(text: str, shown: str) -> None:
     """A password or sensitive parameter inside a URL is scrubbed."""
     assert config.redact_sensitive_values({"url": text}) == {"url": shown}
+
+
+@pytest.mark.parametrize("key", ["bypass", "passive_mode", "compass", "passed"])
+def test_a_name_that_only_holds_a_short_word_is_shown(key: str) -> None:
+    """`pass` and `pwd` count as whole words."""
+    assert config.redact_sensitive_values({key: "x"}) == {key: "x"}
+
+
+def test_a_long_run_of_almost_urls_is_scrubbed_quickly() -> None:
+    """Looking for a password in one does not read all the others."""
+    text = "://a:" * 20000
+    started = time.monotonic()
+    assert config.redact_sensitive_values(text) == text
+    assert time.monotonic() - started < 2
 
 
 def test_any_number_of_parameters_is_scrubbed_without_recursing() -> None:
@@ -317,3 +353,22 @@ def test_redaction_leaves_the_original_and_plain_values() -> None:
     shown = config.redact_sensitive_values(original)
     assert shown == {"password": "<redacted>", "port": 1, "on": True, "none": None, "pair": [1, 2]}
     assert original["password"] == "hunter2"
+
+
+def nested(depth: int) -> object:
+    """A value inside `depth` lists."""
+    value: object = "x"
+    for _ in range(depth):
+        value = [value]
+    return value
+
+
+def test_a_document_nested_too_deeply_is_refused(app_root: Path) -> None:
+    """Deeper than anything that shows or checks a document could follow."""
+    config.config_path("deep", paths.CORE).write_text('{"a": ' + "[" * 2000 + "]" * 2000 + "}")
+    with pytest.raises(ConfigInvalidError, match="nested too deeply"):
+        config.load_config("deep", paths.CORE)
+    with pytest.raises(ConfigInvalidError, match="nested too deeply"):
+        config.save_config("deep", {"a": nested(config.MAX_DEPTH)}, paths.CORE)
+    config.save_config("deep", {"a": nested(config.MAX_DEPTH - 1)}, paths.CORE)
+    assert config.load_config("deep", paths.CORE)

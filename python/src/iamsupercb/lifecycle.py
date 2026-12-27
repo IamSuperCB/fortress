@@ -1,22 +1,14 @@
 """Starting, watching and stopping long-running commands."""
 
+import asyncio
+import os
 import signal
 import socket
+import sys
 import time
 from collections.abc import Callable
-from typing import NoReturn, Protocol
 
-from iamsupercb.errors import PortUnavailableError, ServiceDiedError
-
-
-class Watched(Protocol):
-    """A running service. It may also keep the exception that stopped it in `error`."""
-
-    name: str
-
-    def is_alive(self) -> bool:
-        """Whether the service is still running."""
-        ...
+from iamsupercb.errors import PortUnavailableError
 
 
 def ensure_port_available(host: str, port: int) -> None:
@@ -44,13 +36,46 @@ def ensure_port_available(host: str, port: int) -> None:
             ) from error
 
 
+def _question(label: str) -> str:
+    """What is asked before stopping."""
+    return f"Stop {label}? [Y/n] "
+
+
+def _means_yes(answer: str) -> bool:
+    """Anything but no is taken as yes."""
+    return answer.strip().lower() not in {"n", "no"}
+
+
 def confirm_exit(label: str) -> bool:
     """Ask whether to stop, taking anything but no, or no way to answer, as yes."""
     try:
-        answer = input(f"Stop {label}? [Y/n] ")
+        answer = input(_question(label))
     except (EOFError, KeyboardInterrupt, OSError, RuntimeError, ValueError):
         return True
-    return answer.strip().lower() not in {"n", "no"}
+    return _means_yes(answer)
+
+
+def ask_to_exit(
+    loop: asyncio.AbstractEventLoop, label: str, decided: Callable[[bool], None]
+) -> None:
+    """`confirm_exit` for a program that runs on an event loop, which goes on while the question
+    is open. `decided` is told the answer."""
+
+    def read() -> None:
+        loop.remove_reader(number)
+        try:
+            answer = os.read(number, 1024).decode(errors="replace")
+        except OSError:
+            answer = ""  # as for the end of the input
+        decided(_means_yes(answer.partition("\n")[0]))
+
+    try:
+        print(_question(label), end="", flush=True)
+        number = sys.stdin.fileno()
+        # Refused for a file and for `/dev/null`, which nobody can answer through.
+        loop.add_reader(number, read)
+    except (AttributeError, OSError, RuntimeError, ValueError):
+        decided(True)
 
 
 def run_until_stopped(label: str, tick: Callable[[], None], interval: float) -> None:
@@ -89,27 +114,3 @@ def run_until_stopped(label: str, tick: Callable[[], None], interval: float) -> 
     finally:
         for number, handler in previous.items():
             signal.signal(number, handler)
-
-
-def monitor_until_dead(*handles: Watched, interval: float = 0.5) -> NoReturn:
-    """Wait until a service stops, and raise for it."""
-    if not handles:
-        raise ValueError("there is nothing to watch")
-    while True:
-        for handle in handles:
-            if not handle.is_alive():
-                cause = getattr(handle, "error", None)
-                raise ServiceDiedError(f"{handle.name} stopped unexpectedly") from cause
-        time.sleep(interval)
-
-
-def monitor_until_dead_or_confirm_exit(
-    label: str, *handles: Watched, interval: float = 0.5
-) -> None:
-    """Wait until a service stops, or until Ctrl+C and a yes to stopping."""
-    while True:
-        try:
-            monitor_until_dead(*handles, interval=interval)
-        except KeyboardInterrupt:
-            if confirm_exit(label):
-                return

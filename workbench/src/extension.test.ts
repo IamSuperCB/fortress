@@ -85,6 +85,32 @@ test('the sidebar shows, asks before it changes anything, and ignores the rest',
     made.tasks.length = 0
   })
 
+  /** The mark beside one check. */
+  const mark = () =>
+    /<span class="mark (\w+)"(?:(?!<li>).)*?Run lock file of python/.exec(shown)?.[1]
+
+  await t.test('a task that cannot start says why', async (t) => {
+    t.after(() => (answers.refuse = undefined))
+    const errors = made.errors.length
+    answers.refuse = 'there is no shell for it'
+    send({ type: 'check', id: 'python.lock' })
+    await until(() => made.errors.length > errors, 'said why')
+    assert.match(made.errors.at(-1) as string, /there is no shell for it/)
+    assert.equal(mark(), 'failed')
+  })
+
+  await t.test('a task that never gets a process is marked as failed', async (t) => {
+    t.after(() => {
+      answers.noProcess = false
+      made.tasks.length = 0
+    })
+    send({ type: 'check', id: 'python.lock' })
+    await until(() => mark() === 'passed', 'passed')
+    answers.noProcess = true
+    send({ type: 'check', id: 'python.lock' })
+    await until(() => mark() === 'failed', 'marked it')
+  })
+
   await t.test('a server is not started where nothing is installed', async () => {
     const before = shown
     send({ type: 'server', app: 'solitude', action: 'start' })

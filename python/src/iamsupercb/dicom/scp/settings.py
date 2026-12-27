@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from iamsupercb import config, documents, paths
 from iamsupercb.dicom.remote import AllowedCaller, Destination, null_is_unset, validate_ae_title
 from iamsupercb.dicom.repo.factory import RepoType
-from iamsupercb.dicom.transfer_syntaxes import normalize_transfer_syntaxes
+from iamsupercb.dicom.transfer_syntaxes import check_transfer_syntaxes
 from iamsupercb.errors import ConfigNotFoundError, StorageError
 from iamsupercb.locks import locked
 from iamsupercb.log import get_logger
@@ -39,7 +39,7 @@ class AeTitle(BaseModel):
     repo_type: RepoType | None = None
 
     _nulls = null_is_unset("transfer_syntaxes")
-    _check_syntaxes = field_validator("transfer_syntaxes")(normalize_transfer_syntaxes)
+    _check_syntaxes = field_validator("transfer_syntaxes")(check_transfer_syntaxes)
 
     @field_validator("profile")
     @classmethod
@@ -101,7 +101,7 @@ class ScpSettings(BaseModel):
     _nulls = null_is_unset(
         "transfer_syntaxes", "repo_type", "tls_certfile", "tls_keyfile", "tls_cafile"
     )
-    _check_syntaxes = field_validator("transfer_syntaxes")(normalize_transfer_syntaxes)
+    _check_syntaxes = field_validator("transfer_syntaxes")(check_transfer_syntaxes)
 
     @field_validator("ae_titles")
     @classmethod

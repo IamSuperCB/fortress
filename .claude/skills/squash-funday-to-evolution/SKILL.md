@@ -97,12 +97,14 @@ from the repository root.
      you don't have; update evolution first."
 1. **Back up first, and create `evolution` if needed.** Right after the guards pass, this
    is the first change:
-   `git branch -f funday-backup funday` — a local copy of `funday` at its current
-   tip. If `funday-backup` already existed it is **replaced** (its commits were
-   squashed into `evolution` by the previous run): say so and show the old tip's hash.
-   Never push it. If `evolution` does not exist, `git branch evolution main` and say so
-   ("created `evolution` at `main`; it carries the minor releases from now on"). If any
-   later step fails, `funday` is untouched and the backup is just a spare copy.
+   `.claude/scripts/release.sh backup funday` — a local copy of `funday` at its current
+   tip, named `funday-backup`. If that branch already existed it is **replaced**: pass on the
+   old tip the script prints. An older backup holding commits that would otherwise be lost
+   (after a release it is their only commit-by-commit copy) is first kept as
+   `funday-backup-<commit>`. Never push either. If `evolution` does not exist,
+   `git branch evolution main` and say so ("created `evolution` at `main`; it carries the
+   minor releases from now on"). If any later step fails, `funday` is untouched and the
+   backups are just spare copies.
 2. **Verify the tree about to be published** — the whole `$BASE..funday` diff, not
    only the last commit. Use the commit skill's step-3 checks with commands that
    cannot install or change dependencies (never `uv sync`, `npm install`, `npm ci`),
@@ -115,7 +117,7 @@ from the repository root.
    - docs or config only → say no test applies.
    Also scan the diff for secrets or credentials with
    `.claude/scripts/scan-secrets.sh $BASE funday` (exit 1 = hits; read each one, a hit is a
-   flag, not proof), and for debug scaffolding and commented-out code. Any failure: stop
+   flag, not proof; exit 2 = the scan did not run, so stop), and for debug scaffolding and commented-out code. Any failure: stop
    and report; `evolution` and `funday` are unchanged (only the spare `funday-backup`, and
    `evolution` if this run created it, exist). A suspected secret is never squashed on a
    re-run alone: wait for an explicit "yes, commit it".
@@ -159,7 +161,8 @@ from the repository root.
    were squashed, the tag `v$NEW` and the commit it points at, whether `evolution` was
    created, that the old history is in the local `funday-backup` branch and how to restore it
    (`git switch funday-backup`, or `git branch -f funday funday-backup` while on
-   `evolution`), that `main` was not touched, and that **nothing was pushed**. Print the
+   `evolution`), any older backup kept in step 1, that `main` was not touched, and that
+   **nothing was pushed**. Print the
    commands to run:
 
    ```bash
@@ -177,7 +180,8 @@ from the repository root.
 - Never touch `main`: no commit, no tag, no reset.
 - Never `--no-verify`, never amend, never delete a branch or a tag.
 - Create no tag other than the one release tag `v$NEW`, and no branch other than
-  `funday-backup` and, on the first run, `evolution`.
+  `funday-backup`, an older one kept as `funday-backup-<commit>`, and, on the first run,
+  `evolution`.
 - The only forced operations are replacing `funday-backup` in step 1 and the reset of `funday`
   to `evolution` in step 5 (`release.sh` also backs out a failed step 4 with
   `git reset --hard HEAD`). `evolution` is never reset or rewritten here.

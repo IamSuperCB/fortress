@@ -60,7 +60,8 @@ def _dicom_scp() -> dict[str, Any]:
 
 
 def overview() -> dict[str, Any]:
-    """The chosen app's folders and document names, creating nothing and opening no document."""
+    """The chosen app's folders and document names. No document is written, and the only ones read
+    are the web server's and the DICOM listener's settings."""
     return {
         "app": paths.app_name(),
         "server": _server(),

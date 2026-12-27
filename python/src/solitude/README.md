@@ -50,7 +50,8 @@ uv run solitude notes locations list                          # also: remove NAM
 
 A note is changed only by whoever has it checked out, so that two of you don't write over each other. The commands
 above take the check-out and let it go again. `notes checkout` holds it until `notes checkin`, or for 8 hours;
-`checkin --force` takes back someone else's. To change the time, set `checkout_hours`:
+`checkin --force` takes back someone else's. When `edit` ends without saving what you typed, as when the editor
+fails or you press Ctrl+C, it keeps the editor's copy and says where it is. To change the time, set `checkout_hours`:
 
 ```bash
 uv run solitude core config set notes --json '{"checkout_hours": 2}'   # replaces the registered folders too
@@ -146,7 +147,7 @@ Before the document exists, `IAMSUPERCB_FASTAPI_<SETTING>` chooses a value; afte
 `set` replaces the whole document, so give every setting that should differ from its default. To let other
 machines in, set `host` and both TLS files: without TLS, passwords and tokens travel in clear text.
 
-While the `Stop the solitude server?` question is open, requests wait for the answer. `SIGTERM` stops the server
+While the `Stop the solitude server?` question is open, requests are still answered. `SIGTERM` stops the server
 without asking. On loopback, the API is described at `/docs`.
 
 ## Web UI
@@ -163,7 +164,8 @@ page, and it can't be framed by another site.
 ## Reading over the web
 
 All of these need a signed-in user, and none of them changes anything. Secrets are replaced with `<redacted>`,
-recognised by their field's name, and by type in the documents the app knows.
+recognised by their field's name, and by type in the documents the app knows. In those, the names you chose for notes
+locations and AE titles are shown whatever they are.
 
 | `GET` | Answers with |
 | --- | --- |
@@ -219,5 +221,9 @@ iamsupercb-ed25519-challenge
 registration, add the web redirect URI `http://localhost:8000/api/core/auth/methods/msal/callback`, or set
 `msal_redirect_uri` to the one you registered.
 
-A sign-in gives an access token (30 minutes) and a refresh token (7 days, used once). Signing out ends the refresh
-token.
+A sign-in gives an access token (30 minutes) and a refresh token (7 days, used once). It can be renewed for 30 days
+(`session_expire_minutes`), and then you sign in again.
+
+Signing out ends the sign-in, and so does a refresh token that comes back after it was used, as someone else may hold
+what it was traded for. A duplicated browser tab shares its token, so using both tabs signs both out. An access token
+already given out works until it expires. Changing the password ends nothing.

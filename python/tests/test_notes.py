@@ -1,5 +1,6 @@
 """Notes as files: what a path may be, check-outs, conflicts, ownership and folders."""
 
+import errno
 import os
 import stat
 import threading
@@ -8,7 +9,7 @@ from pathlib import Path
 import pytest
 from conftest import APP
 
-from iamsupercb import config, paths, permissions, profiles
+from iamsupercb import config, documents, paths, permissions, profiles
 from iamsupercb.errors import (
     NoteConflictError,
     NoteError,
@@ -732,3 +733,97 @@ def test_the_command_line_user() -> None:
     """The account the process runs as."""
     paths.use_app(APP)
     assert local_user().subject == f"os:{local_user().name}"
+
+
+@pytest.mark.parametrize(
+    ("content", "refusal"),
+    [(b"\xff", NoteTypeError), (b"x" * (store.MAX_NOTE_BYTES + 1), NoteTooLargeError)],
+    ids=["not text", "too large"],
+)
+def test_a_note_that_cannot_be_read_is_not_held(
+    notes: Notes, content: bytes, refusal: type[Exception]
+) -> None:
+    """A check-out that fails keeps nothing."""
+    notes.create("a.md", "")
+    (notes.location.root / "a.md").write_bytes(content)
+    with pytest.raises(refusal):
+        notes.check_out("a.md")
+    assert notes.list_notes()[0][0].lock is None
+
+
+def test_no_shared_note_without_a_record_of_its_creator(two: tuple[Notes, Notes]) -> None:
+    """Without a record a note is anyone's to delete, so none is put there first."""
+    ann, _ = two
+    ann.create("mine.md", "text")
+    ann.check_out("mine.md")
+    ann.location.owners.write_text("{")
+    with pytest.raises(StorageError):
+        ann.create("ours.md", "text", SHARED)
+    with pytest.raises(StorageError):
+        ann.set_visibility("mine.md", SHARED)
+    assert list(ann.location.root.rglob("*.md")) == []
+    assert ann.read("mine.md").visibility == PRIVATE
+
+
+def failing_moves(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """Make every move onto a path of this name fail."""
+    real = Path.replace
+
+    def replace(self: Path, target: Path) -> Path:
+        if Path(target).name == name:
+            raise OSError(errno.EIO, os.strerror(errno.EIO))
+        return real(self, target)
+
+    monkeypatch.setattr(Path, "replace", replace)
+
+
+def test_a_record_is_taken_back_with_a_note_that_cannot_be_put_there(
+    two: tuple[Notes, Notes], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A note that is written or moved in vain leaves no creator behind."""
+    ann, _ = two
+    ann.create("kept.md", "text", SHARED)
+    ann.create("mine.md", "text")
+    ann.check_out("mine.md")
+    before = ann.location.owners.read_text()
+    for name, refused in (
+        ("ours.md", lambda: ann.create("ours.md", "text", SHARED)),
+        ("mine.md", lambda: ann.set_visibility("mine.md", SHARED)),
+    ):
+        with monkeypatch.context() as patch:
+            failing_moves(patch, name)
+            with pytest.raises(StorageError):
+                refused()
+        assert ann.location.owners.read_text() == before
+
+
+def test_a_note_whose_pictures_cannot_move_still_has_its_creator(
+    two: tuple[Notes, Notes], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The note is shared by then."""
+    ann, bob = two
+    ann.create("a.md", "text")
+    ann.check_out("a.md")
+    ann.add_image("a.md", "p.png", PNG)
+    failing_moves(monkeypatch, "a.md.assets")
+    with pytest.raises(StorageError):
+        ann.set_visibility("a.md", SHARED)
+    bob.check_out("a.md", SHARED)
+    with pytest.raises(NoteForbiddenError, match="creator"):
+        bob.delete("a.md", SHARED)
+
+
+def test_a_location_waits_while_the_document_is_replaced(app_root: Path, tmp_path: Path) -> None:
+    """Adding one reads the document and writes it back, which must not happen across a change."""
+    folder = tmp_path / "mine"
+    folder.mkdir()
+    adding = threading.Thread(target=locations.add_external, args=("docs", str(folder)))
+    with documents.changing("notes", paths.CORE):
+        adding.start()
+        adding.join(0.3)
+        waited = adding.is_alive()
+        config.save_config("notes", {"checkout_hours": 1}, paths.CORE)
+    adding.join(10)
+    assert waited
+    assert locations.external_names() == ["docs"]
+    assert locations.load_settings().checkout_hours == 1

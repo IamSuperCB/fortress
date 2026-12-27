@@ -13,3 +13,19 @@ for (const name of Object.getOwnPropertyNames(window)) {
     get: () => window[name as keyof typeof window],
   })
 }
+
+/** What the clipboard or a drag holds, as far as the tests make it. */
+class Carried extends window.Event {
+  readonly clipboardData: unknown
+  constructor(type: string, init: EventInit & { clipboardData?: unknown } = {}) {
+    super(type, init)
+    this.clipboardData = init.clipboardData ?? null
+  }
+}
+// The page has neither of these, and the Rich editor asks whether an event is one.
+for (const name of ['ClipboardEvent', 'DragEvent']) {
+  Object.defineProperty(globalThis, name, {
+    configurable: true,
+    value: name === 'DragEvent' ? class extends Carried {} : Carried,
+  })
+}

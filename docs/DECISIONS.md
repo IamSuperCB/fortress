@@ -125,6 +125,42 @@ Made on 2026-12-25.
 | 11 | **Run all** goes one check at a time and past one that can't run | Each has its own terminal to read |
 | 11 | In a remote window, such as WSL, a folder opens in a terminal | There is no file manager to show it in |
 
+## Fixes after `v0.1.0`
+
+| Finding | Decision | Why |
+| --- | --- | --- |
+| L21 | The installer's dependency check ignores the project's own version | After a version bump nothing has to be installed. The installed package keeps the number it had; the code reads `__version__` |
+| M12 | The Rich editor takes a pasted picture file over HTML only when that HTML is one picture and no text | Office apps put a picture of what they copy beside its HTML |
+| L17 | The browser asks before the tab is closed while it holds anyone's unsaved text | The text is in the tab whoever is signed in, also after a session has ended |
+| L18 | The elements the editor library makes from pasted Markdown are made in a document apart | A picture element of the page asks for its address as soon as it has one |
+| E1, E2 | `monitor_until_dead`, its variant and `save_fastapi_settings` are gone, though the inherited prompts ask for them | Only their tests used them |
+| L3 | A config document may nest 100 deep | Far deeper, showing or checking one fails |
+| L5 | Names of notes locations and AE titles are shown whatever they are; in your own documents every name is still tested | Only the app's documents tell which names you chose |
+| L6 | A user name with no password in an `http`, `https`, `ws` or `wss` address is hidden | It is how a token is written there, and can't be told from a name |
+| L7 | The data folders are made when first used, not when an app is chosen | Asking for help makes none |
+| L13 | `notes edit` keeps the editor's copy only when it differs from the note | A copy with nothing new in it is private text left in a temporary folder |
+| L15 | A study or series folder that is a link is not part of the archive: nothing in it is found or deleted, and a store into it is refused | Queries already passed it over, and moving an instance deleted files through it |
+| E4 | A note over 20,000 characters is written out after 1 s of quiet, not 0.2 s | Writing out takes about 0.1 s at 30 KiB and 0.35 s at 100 KiB |
+| M16 | A hard reset stops on stashes and other worktrees, and only names tags | A remote may hold the tags; it never holds the others |
+| L26 | An older backup is kept under a second name, and the new one takes its usual name | `release.sh reset` needs `<branch>-backup` to hold the branch |
+| L20 | As the window closes, what the Workbench started has 2 s to end and is then killed; Stop still gives 5 s | VS Code allows 5 s in all. A server's files are moved into place whole and its index is a database, so a kill leaves no half file. It can leave a hidden `.tmp` file, or a change of several files half done |
+| M4 | The listener keeps the association limit itself and counts only callers that asked. At most 32 connections that have not asked may wait from one address and 128 in all, or `maximum_associations` if that is more; one past either closes the one that has waited longest | The library counts every connection. Refusing the newest instead would keep callers out for as long as silent connections are held |
+| M4 | Connections that are held waiting still take processor time | The library looks at each every millisecond. Looking less often made every association slower to set up: 79 ms became 172 ms at the longest pause tried |
+| E3 | No record of where each instance is; the series folders are only searched more cheaply | The command line and the server both change an archive, so a record could go stale |
+| M8 | A used refresh token that comes back ends its sign-in, and so does signing out with any token of it. A sign-in can be renewed for 30 days (`session_expire_minutes`) | Whoever renewed first with a stolen token kept it for good. A duplicated browser tab shares its token, so both tabs are signed out: the cost of catching a stolen one |
+| M8 | Tokens made before this are refused, so everyone signs in once more | They name no sign-in |
+| M7 | While the Microsoft client is being built, other sign-ins are refused, not queued | Each waiting request holds one of the server's threads |
+| L8 | `email` no longer admits anyone to the allowed list; `preferred_username` still does, until a real tenant shows which claims arrive | Entra does not verify `email` |
+| L10 | The server reads the answer to "Stop?" through its event loop, not on a thread | A second signal could not interrupt a thread that waits at `input()` |
+| C1 | A decompressed colour JPEG that said `YBR_FULL_422` says `YBR_FULL` | Every pixel then has its own colour values, which the old label denies |
+| H3 | A connection is dropped after `timeout` without a byte in the middle of a message, read or written | Without a limit it was held for ever. A caller that is only slow is not dropped |
+| H3 | As the listener stops, an association has 2 s to end and then its socket is shut | One halfway through a message can't be told to go |
+| H4 | A save that ends after its view was left is taken in by the view of the note that is then open; with none open, only the tab's copy is tidied | The old view would delete what had been typed since |
+| M19 | In the Rich editor a picture goes after what was selected when it was asked for, and replaces nothing; with no cursor put yet, at the end of the note | The cursor first stands at the start, where front matter is |
+| M20 | Share and Make private are off while a picture is on its way; its link is not carried across | The upload itself can reach the server after the note has moved, and fail |
+| M21 | A paste that has its own text, as HTML and plain text, is pasted as text in both editors, whatever picture comes with it | Office apps send both |
+| M22 | The files are taken off a drag that starts in the Rich editor | The library uploads any file a drag carries. Dragging a picture out of the browser to save it may no longer work; not tried |
+
 ## Continuity
 
 A data folder from an earlier generation may exist. New code runs only against a throwaway `XDG_DATA_HOME` until it

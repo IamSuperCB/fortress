@@ -1,8 +1,10 @@
 """Owner-only files."""
 
+import errno
 import os
 import stat
 from pathlib import Path
+from typing import Self
 
 import pytest
 
@@ -162,6 +164,37 @@ def test_a_private_file_that_cannot_be_private_is_not_left(
     with pytest.raises(StorageError, match="can't be made private"):
         permissions.create_private_file(folder / "key.pem", b"secret")
     assert list(folder.iterdir()) == []
+
+
+class FullDisk:
+    """An open file on a disk with room for only its first bytes."""
+
+    def __init__(self, handle: int, mode: str) -> None:
+        self.handle = handle
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *error: object) -> None:
+        os.close(self.handle)
+
+    def write(self, data: bytes) -> None:
+        os.write(self.handle, data[:2])
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+
+def test_a_private_file_that_cannot_be_written_whole_is_not_left(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Half a key is of no use, and would stand in the way of another try."""
+    path = folder / "key.pem"
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fdopen", FullDisk)
+        with pytest.raises(StorageError, match="could not be written: No space left"):
+            permissions.create_private_file(path, b"secret")
+    assert list(folder.iterdir()) == []
+    permissions.create_private_file(path, b"secret")
+    assert path.read_bytes() == b"secret"
 
 
 def test_nothing_is_made_once_the_folder_to_stay_within_is_gone(tmp_path: Path) -> None:

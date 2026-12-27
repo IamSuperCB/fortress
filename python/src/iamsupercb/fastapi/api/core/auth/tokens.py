@@ -45,7 +45,7 @@ def refresh(body: RefreshRequest, idp: Idp) -> TokenPair:
 
 @router.post("/logout", status_code=204)
 def logout(body: RefreshRequest, idp: Idp) -> None:
-    """End a session. A token that is already dead needs nothing done."""
+    """End a session. A token this app can't read needs nothing done."""
     try:
         idp.sign_out(body.refresh_token.get_secret_value())
     except TokenError:

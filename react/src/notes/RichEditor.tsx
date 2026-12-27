@@ -6,12 +6,16 @@ import '@milkdown/crepe/theme/common/list-item.css'
 import '@milkdown/crepe/theme/common/table.css'
 import '@milkdown/crepe/theme/common/toolbar.css'
 
+import { LEAVING } from './drafts.ts'
 import { target } from './links.ts'
 import { createRich, type Picture, type Rich } from './rich.ts'
 
 export interface RichHandle {
-  /** The note as the editor holds it, ahead of what it has reported. */
-  markdown: () => string
+  /**
+   * The note as it now is, given the view's `current` text: what the editor holds, which it
+   * reports only after a pause, or `current` if that changed and the editor has yet to take it up.
+   */
+  markdown: (current: string) => string
   add: (file: File) => Promise<void>
 }
 
@@ -27,6 +31,7 @@ export default function RichEditor({
   readOnly,
   loadImage,
   upload,
+  onLate,
   onChange,
 }: {
   ref: Ref<RichHandle>
@@ -36,6 +41,8 @@ export default function RichEditor({
   readOnly: boolean
   loadImage: (path: string) => Promise<Blob>
   upload: (file: File) => Promise<Picture | null>
+  /** A picture uploaded for an editor that has since been taken down. */
+  onLate: (picture: Picture) => void
   onChange: (markdown: string) => void
 }) {
   const root = useRef<HTMLDivElement>(null)
@@ -45,8 +52,8 @@ export default function RichEditor({
   const replaced = useRef(false)
   const [generation, setGeneration] = useState(0)
   const [failed, setFailed] = useState<unknown>(null)
-  const latest = useRef({ loadImage, upload, onChange })
-  latest.current = { loadImage, upload, onChange }
+  const latest = useRef({ loadImage, upload, onLate, onChange })
+  latest.current = { loadImage, upload, onLate, onChange }
 
   // Text that changed from outside, as by discarding, starts the editor over.
   useEffect(() => {
@@ -85,6 +92,7 @@ export default function RichEditor({
         return found
       },
       upload: (file) => latest.current.upload(file),
+      late: (picture) => latest.current.onLate(picture),
       onChange: report,
     })
     made.ready.catch(setFailed)
@@ -100,10 +108,21 @@ export default function RichEditor({
 
   useEffect(() => editor.current?.setReadOnly(readOnly), [readOnly, generation])
 
+  // What was typed and not yet reported is written out as the page is left.
+  useEffect(() => {
+    const leaving = () => editor.current?.flush()
+    window.addEventListener(LEAVING, leaving)
+    return () => window.removeEventListener(LEAVING, leaving)
+  }, [])
+
   useImperativeHandle(
     ref,
     () => ({
-      markdown: () => editor.current?.markdown() ?? known.current,
+      markdown: (current) => {
+        if (!editor.current || current !== known.current) return current
+        // Recorded, so that the same text coming back does not start the editor over.
+        return (known.current = editor.current.markdown())
+      },
       add: async (file) => editor.current?.add(file),
     }),
     [],

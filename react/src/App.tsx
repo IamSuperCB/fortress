@@ -4,7 +4,7 @@ import { api } from './api.ts'
 import { session } from './auth.ts'
 import { ErrorBoundary } from './ErrorBoundary.tsx'
 import { Loadable } from './Loadable.tsx'
-import { clearDrafts, userDrafts } from './notes/drafts.ts'
+import { clearDrafts, hasDrafts, LEAVING, userDrafts } from './notes/drafts.ts'
 import { Login } from './pages/core/auth/Login.tsx'
 import { Config } from './pages/core/Config.tsx'
 import { Dicom } from './pages/core/Dicom.tsx'
@@ -44,6 +44,19 @@ const NAMES: Record<string, string> = {
 
 export function App() {
   const { tokens, ended } = useSyncExternalStore(session.subscribe, session.get)
+
+  // Closing the tab loses what was typed and not saved, so the browser asks first. Asked here and
+  // not only while signed in: the text is still in the tab after a session has ended.
+  useEffect(() => {
+    const ask = (event: BeforeUnloadEvent) => {
+      // Told from here: an editor's own `beforeunload` listener would be called after this one.
+      window.dispatchEvent(new window.Event(LEAVING))
+      if (hasDrafts(sessionStorage)) event.preventDefault()
+    }
+    window.addEventListener('beforeunload', ask)
+    return () => window.removeEventListener('beforeunload', ask)
+  }, [])
+
   return tokens ? <SignedIn /> : <Login ended={ended} />
 }
 
@@ -80,15 +93,6 @@ function SignedIn() {
   useEffect(() => {
     document.title = pageTitle(label)
   }, [label])
-
-  // Closing the tab loses what was typed and not saved, so the browser asks first.
-  useEffect(() => {
-    const ask = (event: BeforeUnloadEvent) => {
-      if (user && userDrafts(sessionStorage, user).length) event.preventDefault()
-    }
-    window.addEventListener('beforeunload', ask)
-    return () => window.removeEventListener('beforeunload', ask)
-  }, [user])
 
   function choose(name: string) {
     rememberProfile(name)
