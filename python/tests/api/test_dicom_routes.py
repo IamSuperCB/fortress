@@ -117,6 +117,17 @@ def test_settings_that_can_not_be(
     assert answered(owner.get(f"{DICOM}/settings"))["port"] == port
 
 
+@pytest.mark.parametrize("name", ["transfer_syntaxes", "repo_type", "enabled", "min_free_mb"])
+def test_a_null_does_not_reset_a_setting(owner: TestClient, name: str) -> None:
+    """`null` would read as unset: every transfer syntax accepted, for one."""
+    chosen = {"transfer_syntaxes": ["1.2.840.10008.1.2.1"], "min_free_mb": 5}
+    answered(owner.patch(f"{DICOM}/settings", json=chosen))
+    before = answered(owner.get(f"{DICOM}/settings"))
+    refused = owner.patch(f"{DICOM}/settings", json={name: None})
+    assert f"not valid: {name}" in detail(refused, 422)
+    assert answered(owner.get(f"{DICOM}/settings")) == before
+
+
 def test_ae_titles(owner: TestClient) -> None:
     """Listed, added, given another profile and removed."""
     profiles.create_profile("Work")

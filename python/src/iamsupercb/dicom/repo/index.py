@@ -7,12 +7,16 @@ import stat
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from iamsupercb.dicom.repo import files, matching
 from iamsupercb.log import get_logger
 
+if TYPE_CHECKING:
+    from pydicom.dataset import Dataset
+
 INDEX_NAME = ".iamsupercb-index.sqlite"
-#: The attributes the index can narrow a query by.
+#: The attributes the index can narrow a query by, and can list without opening a file.
 COLUMNS = (
     "PatientID",
     "PatientName",
@@ -21,12 +25,40 @@ COLUMNS = (
     "SOPInstanceUID",
     "Modality",
     "StudyDate",
+    "AccessionNumber",
+    "StudyDescription",
+    "SeriesDescription",
+    "SeriesNumber",
+    "InstanceNumber",
 )
-_VERSION = 1
+_VERSION = 3
+#: Only shown, so one that can't be read is left empty rather than losing the whole file.
+_SHOWN = frozenset(
+    {"AccessionNumber", "StudyDescription", "SeriesDescription", "SeriesNumber", "InstanceNumber"}
+)
 # Anything this young is looked at again: a change in the same instant would not show.
 _YOUNG_NS = 2_000_000_000
 
 logger = get_logger(__name__)
+
+#: A file and its indexed attributes, by keyword, or None where the file can't be read.
+Entry = tuple[Path, dict[str, str] | None]
+
+
+def values_of(header: "Dataset") -> dict[str, str]:
+    """A header's indexed attributes, each as one string."""
+    found = {}
+    for column in COLUMNS:
+        try:
+            text = "\\".join(matching.values(header.get(column))) if column in header else ""
+            # A value can decode to half a character, which is not text: that raises here.
+            text.encode()
+        except Exception:
+            if column not in _SHOWN:
+                raise
+            text = ""
+        found[column] = text
+    return found
 
 
 def is_instance(entry: os.DirEntry) -> bool:
@@ -45,6 +77,11 @@ class ArchiveIndex:
 
     def candidates(self, wanted: matching.Conditions) -> list[Path] | None:
         """The files that may match, brought up to date first, or None if every file may."""
+        found = self.entries(wanted)
+        return None if found is None else [path for path, _ in found]
+
+    def entries(self, wanted: matching.Conditions) -> list[Entry] | None:
+        """The same files with what the index holds of each, or None if it can't be used."""
         for attempt in (1, 2):
             try:
                 with contextlib.closing(self._connect()) as database:
@@ -166,13 +203,7 @@ class ArchiveIndex:
         if old and here.get(name) == (info.st_mtime_ns, info.st_size, info.st_ino):
             return True
         try:
-            header = files.read(path, headers_only=True, tags=COLUMNS)
-            row = [
-                "\\".join(matching.values(header.get(column))) if column in header else ""
-                for column in COLUMNS
-            ]
-            # A value can decode to half a character, which SQLite can't take.
-            "".join(row).encode()
+            row = list(values_of(files.read(path, headers_only=True, tags=COLUMNS)).values())
             readable = 1
         except FileNotFoundError:
             return False
@@ -193,7 +224,7 @@ class ArchiveIndex:
         )
         return True
 
-    def _select(self, database: sqlite3.Connection, wanted: matching.Conditions) -> list[Path]:
+    def _select(self, database: sqlite3.Connection, wanted: matching.Conditions) -> list[Entry]:
         """The files whose indexed attributes meet the conditions on them."""
         from pydicom.datadict import tag_for_keyword
 
@@ -204,9 +235,11 @@ class ArchiveIndex:
             f"SELECT folder, name, readable, {', '.join(COLUMNS)} FROM files ORDER BY folder, name"
         ):
             # An unreadable file is left in, so that find can warn of it.
-            if not readable or all(
+            if not readable:
+                found.append((self.root / folder / name, None))
+            elif all(
                 matching.any_match(patterns, row[column].split("\\") if row[column] else [])
                 for column, patterns in narrowing
             ):
-                found.append(self.root / folder / name)
+                found.append((self.root / folder / name, dict(zip(COLUMNS, row, strict=True))))
         return found

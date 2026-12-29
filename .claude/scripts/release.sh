@@ -12,6 +12,10 @@
 #   release.sh reset <new> <to> <branch>...
 #       Reset each branch to <to>. Refused unless <to> is the commit tagged v<new> and every
 #       branch is kept in its <branch>-backup. Ends on funday.
+#   release.sh check-remote <branch>...
+#       Run after a fetch, before a release. Refused when origin/<branch> holds a commit that
+#       neither <branch> nor a backup of it has: a force-push would delete it. Prints the push
+#       for each, which goes through only while origin still holds what was checked.
 set -euo pipefail
 
 die() {
@@ -107,10 +111,28 @@ reset_to() {
   done
 }
 
+check_remote() {
+  [ "$#" -ge 1 ] || die "check-remote takes <branch>..."
+  local branch seen held lost pushes=()
+  for branch in "$@"; do
+    git rev-parse -q --verify "refs/heads/$branch" >/dev/null || die "there is no branch $branch"
+    seen=$(git rev-parse -q --verify "refs/remotes/origin/$branch") || continue
+    held=$(git for-each-ref --format='%(refname)' \
+      "refs/heads/$branch" "refs/heads/$branch-backup" "refs/heads/$branch-backup-*")
+    # shellcheck disable=SC2086  # one word for each name, and a name holds no space
+    lost=$(git log --format='  %h %s' "$seen" --not $held)
+    [ -z "$lost" ] || die "origin/$branch has commits that neither $branch nor a backup of it holds:
+$lost"
+    pushes+=("git push --force-with-lease=$branch:$seen origin $branch")
+  done
+  [ "${#pushes[@]}" -eq 0 ] || printf '%s\n' "${pushes[@]}"
+}
+
 cd "$(git rev-parse --show-toplevel)"
 case "${1:-}" in
   squash) shift; squash "$@" ;;
   backup) shift; backup "$@" ;;
   reset) shift; reset_to "$@" ;;
-  *) die "usage: release.sh squash ... | backup ... | reset ..." ;;
+  check-remote) shift; check_remote "$@" ;;
+  *) die "usage: release.sh squash ... | backup ... | reset ... | check-remote ..." ;;
 esac

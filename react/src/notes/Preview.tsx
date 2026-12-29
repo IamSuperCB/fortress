@@ -6,7 +6,32 @@ import { target } from './links.ts'
 import { Mermaid } from './Mermaid.tsx'
 import { NoteImage } from './NoteImage.tsx'
 
-const PLUGINS = [remarkGfm]
+interface Part {
+  type: string
+  value?: string
+  children?: Part[]
+}
+
+/** What holds blocks, so HTML in it stands on lines of its own. */
+const BLOCKS = new Set(['root', 'blockquote', 'listItem', 'footnoteDefinition'])
+
+/**
+ * The Rich editor writes an empty line as a `<br />` with nothing beside it, shown here as the
+ * line it stands for. Any other HTML stays text.
+ */
+function emptyLines() {
+  return function show(node: Part) {
+    node.children?.forEach((child, index, all) => {
+      const lone = child.type === 'html' && /^<br\s*\/?>$/i.test(child.value!.trim())
+      if (!lone) show(child)
+      else if (BLOCKS.has(node.type))
+        all[index] = { type: 'paragraph', children: [{ type: 'break' }] }
+      else if (all.length === 1) all[index] = { type: 'break' }
+    })
+  }
+}
+
+const PLUGINS = [remarkGfm, emptyLines]
 
 /** A note as it reads. HTML written in it is not turned into elements. */
 export const Preview = memo(function Preview({

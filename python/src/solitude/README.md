@@ -13,6 +13,7 @@ uv run solitude config list       # the profile's documents; also: show NAME, se
 uv run solitude core config list  # the documents shared by every profile
 uv run solitude notes list        # see Notes below
 uv run solitude dicom syntaxes    # see DICOM below
+uv run solitude vendors sectra status   # see the vendors README
 ```
 
 `--profile NAME` (`-p`) goes before the command and picks the profile; `IAMSUPERCB_PROFILE` does the same.
@@ -128,6 +129,12 @@ reaches it until you change the host. A running server takes a change within 3 s
 while `solitude serve` runs with the listener on: they want the same port. The
 [dicom README](../iamsupercb/dicom/README.md#the-listener) says what the listener does.
 
+## Vendors
+
+`vendors sectra` checks the connection to a Sectra system, makes its Uniview launch URLs, and finds its studies and
+retrieves them, from the profile's settings. The web server offers these, with study lists and teaching files, to a
+profile that switches Sectra on. See the [vendors README](../iamsupercb/vendors/README.md).
+
 ## Web server
 
 ```bash
@@ -148,7 +155,7 @@ Before the document exists, `IAMSUPERCB_FASTAPI_<SETTING>` chooses a value; afte
 machines in, set `host` and both TLS files: without TLS, passwords and tokens travel in clear text.
 
 While the `Stop the solitude server?` question is open, requests are still answered. `SIGTERM` stops the server
-without asking. On loopback, the API is described at `/docs`.
+without asking, and so does `kill -INT` on a server in the background. On loopback, the API is described at `/docs`.
 
 ## Web UI
 
@@ -182,6 +189,12 @@ locations and AE titles are shown whatever they are.
 A signed-in user can read and change the core's notes and registered folders under
 `/api/core/notes/{location}`, and a profile's under `/api/profiles/{profile}/notes`. The routes are listed in the
 [notes README](../iamsupercb/notes/README.md#routes).
+
+## DICOM over the web
+
+A signed-in user can run the listener under `/api/core/dicom`, and look through, download, copy, move and delete a
+profile's archive under `/api/profiles/{profile}/dicom/archive`. The routes are listed in the
+[dicom README](../iamsupercb/dicom/README.md#over-the-web).
 
 ## Signing in
 
@@ -217,13 +230,15 @@ iamsupercb-ed25519-challenge
 ```
 
 **Microsoft.** Set `msal_enabled`, `msal_client_id`, `msal_tenant_id` (the directory's ID, not its domain name),
-`msal_client_secret` and `msal_allowed_users` (user names or object ids; an empty list lets nobody in). In the app
-registration, add the web redirect URI `http://localhost:8000/api/core/auth/methods/msal/callback`, or set
-`msal_redirect_uri` to the one you registered.
+`msal_client_secret` and `msal_allowed_users` (object IDs, or user principal names where the app registration sends
+the `upn` claim; an empty list lets nobody in). A refused sign-in logs the object ID to add. In the app registration,
+add the web redirect URI `http://localhost:8000/api/core/auth/methods/msal/callback`, or set `msal_redirect_uri` to
+the one you registered.
 
 A sign-in gives an access token (30 minutes) and a refresh token (7 days, used once). It can be renewed for 30 days
 (`session_expire_minutes`), and then you sign in again.
 
 Signing out ends the sign-in, and so does a refresh token that comes back after it was used, as someone else may hold
-what it was traded for. A duplicated browser tab shares its token, so using both tabs signs both out. An access token
+what it was traded for. A duplicated browser tab shares its token, so using both tabs signs both out. A tab that was
+reloaded while renewing, or never got the answer, sends the used token again and is signed out too. An access token
 already given out works until it expires. Changing the password ends nothing.

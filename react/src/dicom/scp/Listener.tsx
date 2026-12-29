@@ -1,7 +1,7 @@
-import { api } from '../api.ts'
-import { Notice } from '../Notice.tsx'
+import { api } from '../../api.ts'
+import { Notice } from '../../Notice.tsx'
 import { describeState, type ScpStatus } from './state.ts'
-import { useAction } from './useAction.ts'
+import { useAction } from '../../useAction.ts'
 
 export function Listener({ status, onChanged }: { status: ScpStatus; onChanged: () => void }) {
   const { busy, problem, run } = useAction(onChanged)

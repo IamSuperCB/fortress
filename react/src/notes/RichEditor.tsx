@@ -60,6 +60,8 @@ export default function RichEditor({
     if (content === known.current) return
     known.current = content
     replaced.current = true
+    // The next editor is made a moment from now.
+    editor.current?.retire()
     setGeneration((was) => was + 1)
   }, [content])
 
@@ -119,7 +121,8 @@ export default function RichEditor({
     ref,
     () => ({
       markdown: (current) => {
-        if (!editor.current || current !== known.current) return current
+        // One that is about to be replaced does not hold the current text.
+        if (!editor.current || replaced.current || current !== known.current) return current
         // Recorded, so that the same text coming back does not start the editor over.
         return (known.current = editor.current.markdown())
       },

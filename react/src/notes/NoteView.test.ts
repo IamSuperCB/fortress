@@ -6,9 +6,11 @@ import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 
 import { window } from '../dom.ts'
-import { LEAVING } from './drafts.ts'
+import { hasDrafts, LEAVING, writeDraft } from './drafts.ts'
+import type { RichHandle } from './RichEditor.tsx'
 
-const { createElement } = await import('react')
+const { createElement, createRef, useEffect } = await import('react')
+const { flushSync } = await import('react-dom')
 const { createRoot } = await import('react-dom/client')
 
 // Node reads no JSX, so Vite loads the component.
@@ -314,13 +316,62 @@ test('two pasted together are both kept, in order', async () => {
   await until(() => uploads.length)
   first.close()
   const again = await openRich('pair.md')
-  // The two links arrive at once, with nothing drawn between them.
+  // The links arrive one after the other, the second perhaps as the editor is being replaced.
   await upload()
   await upload()
-  await again.pictured()
+  await until(() => {
+    const editors = again.host.querySelectorAll('.ProseMirror')
+    const shown = editors[0]?.querySelectorAll('img[src]:not(.ProseMirror-separator)')
+    return editors.length === 1 && shown?.length === 2
+  })
   const wanted = 'Hello\n![](pair.md.assets/a.png)![](pair.md.assets/b.png)'
   assert.equal(await again.save(), wanted)
   again.close()
+})
+
+test('an editor that is about to be replaced is neither heard nor read', async () => {
+  const { default: RichEditor } = await vite.ssrLoadModule('/src/notes/RichEditor.tsx')
+  const ref = createRef<RichHandle>()
+  const heard: string[] = []
+  let during = () => {}
+  // A parent's effect runs after the editor's own, and before the next editor is made.
+  function Beside({ content }: { content: string }) {
+    useEffect(() => during(), [content])
+    return createElement(RichEditor, {
+      ref,
+      content,
+      from: 'a.md',
+      readOnly: false,
+      loadImage: async () => new Blob(),
+      upload: async () => null,
+      onLate: () => {},
+      onChange: (markdown: string) => heard.push(markdown),
+    })
+  }
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const draw = (content: string) => flushSync(() => root.render(createElement(Beside, { content })))
+  const editor = () => host.querySelector('.ProseMirror')
+  draw('Hello\n')
+  await until(editor)
+  await pause(30)
+
+  // Typed, and not yet reported as other text arrives. Leaving the page asks for it then.
+  const clipboardData = { files: [], getData: (type: string) => (type === 'text/plain' ? 'x' : '') }
+  const init = { bubbles: true, cancelable: true, clipboardData }
+  editor()?.dispatchEvent(new ClipboardEvent('paste', init as unknown as ClipboardEventInit))
+  during = () => void window.dispatchEvent(new window.Event(LEAVING))
+  draw('Bye\n')
+  assert.deepEqual(heard, [], 'the text that was replaced came back')
+
+  await until(() => editor()?.textContent === 'Bye')
+  await pause(30)
+  const read: string[] = []
+  during = () => void read.push(ref.current!.markdown('Again\n'))
+  draw('Again\n')
+  assert.deepEqual(read, ['Again\n'])
+  root.unmount()
+  host.remove()
 })
 
 test('and one still on its way when the plain editor is chosen', async () => {
@@ -530,6 +581,29 @@ test('and it can be again after an upload that failed', async () => {
   await upload()
   await until(() => share(view.host)?.disabled === false)
   assert.match(view.host.textContent ?? '', /no room/)
+  view.close()
+})
+
+test('a kept copy that is what the note now holds is forgotten', async () => {
+  // As after a save whose answer was lost: nothing would offer to discard it.
+  notes['lost.md'] = 'Saved.\n'
+  const place = { user: 'os:me', scope: 'core', visibility: null, path: 'lost.md' }
+  writeDraft(sessionStorage, place, { content: 'Saved.\n', revision: 'r-before' })
+  const view = await open('lost.md')
+  await until(() => !hasDrafts(sessionStorage))
+  assert.equal(view.box.value, 'Saved.\n')
+  view.close()
+})
+
+test('an empty line the Rich editor wrote shows as one, not as a tag', async () => {
+  notes['gap.md'] = 'one\n\n<br />\n\ntwo\n\n|a|\n|-|\n|<br>|\n\nthen<br />this\n'
+  const view = await open('gap.md')
+  const preview = () => view.host.querySelector('.preview') as HTMLElement
+  await until(() => preview()?.textContent?.includes('two'))
+  // The one amid text is something the writer put there, and stays as written.
+  assert.equal(preview().textContent?.match(/<br/g)?.length, 1)
+  assert.equal(preview().querySelectorAll('br').length, 2)
+  assert.equal(view.box.value, notes['gap.md'])
   view.close()
 })
 

@@ -4,7 +4,7 @@ DICOM: one archive per profile, lossless conversion, drawing, and asking and bei
 
 | Module | What it does |
 | --- | --- |
-| `repo` | The archive: two layouts, a query index, copying and moving between profiles |
+| `repo` | The archive: two layouts, a query index, copying and moving between profiles, and browsing |
 | `scu` | Asking other systems: echo, store, find, get and move |
 | `scp` | The listener: its settings, AE titles, the requests it answers and a service that follows them |
 | `receive` | Keeping an instance a peer sends, for both of the above |
@@ -48,7 +48,7 @@ Under a profile's `ephemeral/dicom/archive/`, readable by its owner only:
 <study>/<series>/<instance>.dcm   layout `hierarchical`, the default
 <instance>.dcm                    layout `filesystem`
 .iamsupercb-repo.json             which of the two this archive is
-.iamsupercb-index.sqlite          a cache for queries; holds patient names and IDs
+.iamsupercb-index.sqlite          a cache for queries and listing; holds patient names, IDs, accession numbers and descriptions
 .lock
 ```
 
@@ -143,8 +143,11 @@ it whole. `scp/ae_titles.py` changes one thing at a time, safely while others do
 
 Each AE title has `profile`, `allowed_callers` (a calling AE title, from any host or from an address or subnet),
 `allow_any_caller`, `move_destinations` (`ae_title`, `host`, `port`, optionally `tls` and `transfer_syntaxes`), and
-optionally its own `transfer_syntaxes` and `repo_type`. A profile that an AE title serves can't be deleted. A field
-that may be left out may also be `null`.
+optionally its own `transfer_syntaxes` and `repo_type`. A profile that an AE title serves can't be deleted.
+
+In an AE title, its callers and its destinations, a field that may be left out may also be `null`. Of the listener's
+own fields, `enabled`, `transfer_syntaxes`, `repo_type`, `min_free_mb` and the three TLS files may be; the others
+refuse it. A change over the web refuses `null` for every field, so that none is reset by mistake.
 
 ### Who gets in
 
@@ -176,7 +179,8 @@ that may be left out may also be `null`.
 
 A change to AE titles applies to the next association; an open one keeps its terms. A change of host, port,
 timeout or TLS, including a renewed certificate file, opens a new socket and leaves open associations to finish.
-Disabling the listener, or a document that can't be read, ends them. A start that fails, such as on a port in use,
+Disabling the listener, or a document that can't be read, ends them and every connection still waiting to ask. A
+start that fails, such as on a port in use,
 is tried again only when the settings or the TLS files change.
 
 ### Running it
@@ -184,7 +188,8 @@ is tried again only when the settings or the TLS files change.
 - The web server (`solitude serve`, `multitude serve`) starts it, looks at the document every 3 seconds, and stops
   it when it stops. A listener that fails is logged, and the web server carries on.
 - `dicom scp serve` runs it alone, and does the same. It won't start while the listener is off or has no AE title.
-  Ctrl+C asks before stopping; `SIGTERM` stops at once.
+  Ctrl+C asks before stopping, and settings are followed while it asks; `SIGTERM` stops at once, and so does
+  `kill -INT` on one in the background.
 
 The commands are in the [app's README](../../solitude/README.md#being-called).
 
@@ -206,6 +211,40 @@ may use these: anyone else gets `403`.
 A change is the same one the command line makes, applies at once and is logged with who made it. A refusal is
 `404` (not there), `409` (there already, or callers are listed) or `422` (not a valid value). No answer holds a
 server path: the settings only say whether each TLS file is set, and the files are set from the command line.
+
+A profile's archive is under `/api/profiles/{profile}/dicom/archive`, for the same accounts:
+
+| Route | What it does |
+| --- | --- |
+| `POST /studies/search` | `{studies, total, all, page, left_out}`: a page of the studies found, newest first |
+| `GET /studies/{study}`, `.../series/{series}` | A study with a page of its series; a series with a page of its instances |
+| `GET /instances/{instance}` | `{frames}`, 0 where there is no image |
+| `GET /instances/{instance}/tags` | `{lines, total, page}`: a page of its elements, a sequence's items set in |
+| `GET /instances/{instance}/image?frame=0` | The frame as a PNG (needs the `imaging` extra) |
+| `GET /instances/{instance}/file` | The file as it is kept |
+| `GET /studies/{study}/zip`, `.../series/{series}/zip` | Its files, as `<series>/<instance>.dcm` |
+| `DELETE` on a study, series or instance | `{removed, failed}` |
+| `POST /transfer` | `{destination, study_uid}`, with `series_uid`, `move` and `overwrite` if wanted |
+
+The lists take `sort`, `descending`, `page` (from 1) and `size` (25, up to 200), in the query, or for the studies in
+the body, beside `patient_name`, `patient_id`, `accession_number`, `modality` and `date`: what is typed about a
+patient then stays out of addresses, which logs keep. A search matches part of a value in any case. A page past the
+end is the last one. Each list is sorted by:
+
+| List | `sort` |
+| --- | --- |
+| Studies | `study_date` (newest first), `patient_name`, `patient_id`, `accession_number`, `description`, `modalities`, `series`, `instances` |
+| Series | `number`, `modality`, `description`, `instances` |
+| Instances | `number`, `instance_uid` |
+| Tags | `tag`, `name`, `vr`, `value` |
+
+Rows with no value come last either way. `total` counts the rows of the list, `all` every study whatever is searched
+for, and `left_out` the files that can't be listed. A page costs what the whole list does: the index is read and checked against
+the files each time.
+
+A study, series or instance is named by its UID and nothing else: anything but digits and dots is refused, so no
+address is a wildcard. Deleting can't be undone. Deletes, copies and moves are logged with who, the profile and how
+many, and nothing about a patient.
 
 ## Logging
 

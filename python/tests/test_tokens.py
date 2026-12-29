@@ -114,6 +114,19 @@ def test_a_used_refresh_token_that_comes_back_ends_the_sign_in(
     assert "a used refresh token came back: ended that sign-in of os:ann" in caplog.text
 
 
+def test_a_used_token_is_no_good_at_the_moment_it_expires(tmp_path: Path, clock: Clock) -> None:
+    """The record of its use is dropped then, just after it passed the check of its time."""
+    later = Clock()
+    spent = SpentTokens(tmp_path / "spent" / "tokens.json", later)
+    tokens = service(tmp_path, clock, spent=spent)
+    token = tokens.issue_pair(ANN).refresh_token
+    assert tokens.refresh(token, still_in)
+    clock.now += 99.9
+    later.now = clock.now + 0.1
+    with pytest.raises(TokenError):
+        tokens.refresh(token, still_in)
+
+
 def test_signing_out_with_an_earlier_token_ends_the_sign_in(tmp_path: Path, clock: Clock) -> None:
     """Even one that has expired: a later one may not have."""
     tokens = service(tmp_path, clock)

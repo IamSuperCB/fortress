@@ -26,7 +26,8 @@ class Repository:
     def __init__(self, root: Path, tools: Path) -> None:
         self.root = root
         self.environment = {
-            **os.environ,
+            # Not the caller's `GIT_DIR` and the like, which would aim these at its repository.
+            **{name: value for name, value in os.environ.items() if not name.startswith("GIT_")},
             "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
             "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_CONFIG_NOSYSTEM": "1",
@@ -264,6 +265,54 @@ def test_a_release_skill_backs_up_through_the_script(skill: str) -> None:
     assert not re.search(r"git branch -f \S*backup", text)
 
 
+def check_remote(repo: Repository) -> subprocess.CompletedProcess[str]:
+    return repo.script("release.sh", "check-remote", "evolution", "funday")
+
+
+def test_a_force_push_is_pinned_to_what_was_checked(released: Repository) -> None:
+    """A lease on the tracking ref alone passes once anything has fetched again."""
+    pushed = released.git("rev-parse", "funday~1")
+    released.git("update-ref", "refs/remotes/origin/funday", pushed)
+    done = check_remote(released)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == f"git push --force-with-lease=funday:{pushed} origin funday\n"
+
+
+def test_a_force_push_that_would_delete_a_commit_is_refused(released: Repository) -> None:
+    """One pushed from elsewhere, which no branch here holds."""
+    released.git("switch", "-q", "-c", "elsewhere")
+    foreign = released.commit("from another machine", **{"python/other.py": "1\n"})
+    released.git("switch", "-q", "funday")
+    released.git("update-ref", "refs/remotes/origin/funday", foreign)
+    released.git("branch", "-q", "-D", "elsewhere")
+    before = state(released)
+    done = check_remote(released)
+    assert done.returncode != 0
+    assert "origin/funday has commits" in done.stderr
+    assert "from another machine" in done.stderr
+    assert "git push" not in done.stdout
+    assert state(released) == before
+
+
+def test_a_force_push_may_drop_what_a_backup_holds(released: Repository) -> None:
+    """Not yet force-pushed after the last release: those commits are in an older backup."""
+    released.git("update-ref", "refs/remotes/origin/funday", "funday")
+    assert squash(released).returncode == 0
+    assert reset(released).returncode == 0
+    for _ in range(2):
+        assert released.script("release.sh", "backup", "funday").returncode == 0
+    done = check_remote(released)
+    assert done.returncode == 0, done.stderr
+    assert "origin funday" in done.stdout
+
+
+@pytest.mark.parametrize("skill", ["squash-funday-to-evolution", "squash-evolution-to-main"])
+def test_a_release_skill_checks_what_it_would_push_over(skill: str) -> None:
+    text = (ROOT / ".claude" / "skills" / skill / "SKILL.md").read_text()
+    assert "release.sh check-remote " in text
+    assert not re.search(r"--force-with-lease origin", text)
+
+
 def test_a_backup_of_a_missing_branch_changes_nothing(released: Repository) -> None:
     """Not even for the branches named before it."""
     released.commit("more", **{"python/three.py": "3\n"})
@@ -312,6 +361,38 @@ def test_a_scan_lists_a_file_renamed_to_a_key_name(scanned: Repository) -> None:
     scanned.git("mv", "notes.txt", "server.pem")
     done = scanned.script("scan-secrets.sh", "--cached")
     assert (done.returncode, done.stdout) == (1, "file-name: server.pem\n")
+
+
+@pytest.mark.parametrize("name", ["cl\u00e9.pem", "SERVER.PEM", "ID_RSA", ".Env"])
+def test_a_scan_lists_a_key_file_however_its_name_is_written(
+    scanned: Repository, name: str
+) -> None:
+    """git quotes a name that isn't ASCII, and a suffix may be in capitals."""
+    scanned.write(name, "x\n")
+    scanned.git("add", "-A")
+    done = scanned.script("scan-secrets.sh", "--cached")
+    assert (done.returncode, done.stdout) == (1, f"file-name: {name}\n")
+
+
+def test_a_scan_reads_a_binary_file(scanned: Repository) -> None:
+    """git's diff only says that it differs."""
+    (scanned.root / "blob.bin").write_bytes(b"\x00\x01\n" + TOKEN.encode() + b"\x00\n")
+    scanned.git("add", "-A")
+    done = scanned.script("scan-secrets.sh", "--cached")
+    assert done.returncode == 1
+    assert "diff line:" in done.stdout
+    assert done.stderr == ""
+
+
+def test_the_scripts_tests_ignore_the_callers_git_variables(
+    tmp_path: Path, tools: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """git sets `GIT_DIR` for a hook, and they would then commit to the real repository."""
+    theirs = Repository(tmp_path / "theirs", tools)
+    head = theirs.commit("theirs", **{"a.txt": "1\n"})
+    monkeypatch.setenv("GIT_DIR", str(theirs.root / ".git"))
+    Repository(tmp_path / "made-up", tools).commit("made up", **{"b.txt": "2\n"})
+    assert theirs.git("rev-parse", "HEAD") == head
 
 
 def test_a_scan_that_cannot_run_does_not_pass(scanned: Repository) -> None:

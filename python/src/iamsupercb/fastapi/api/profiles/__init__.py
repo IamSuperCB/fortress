@@ -1,8 +1,8 @@
-"""`/api/profiles`: the profiles and what each holds. Everything here needs a session."""
+"""`/api/profiles`: the profiles and what each holds. Everything on `router` needs a session."""
 
 from fastapi import APIRouter, Depends
 
-from iamsupercb.fastapi.api.profiles import config, notes, paths
+from iamsupercb.fastapi.api.profiles import config, dicom, notes, paths, vendors
 from iamsupercb.fastapi.auth.dependencies import no_store, require_auth, require_owner
 from iamsupercb.profiles import profile_names
 
@@ -19,3 +19,7 @@ _owner_only = [Depends(require_owner)]
 router.include_router(paths.router, prefix="/{profile}", dependencies=_owner_only)
 router.include_router(config.router, prefix="/{profile}/config", dependencies=_owner_only)
 router.include_router(notes.router, prefix="/{profile}/notes")
+# Everyone signed in may use a vendor the profile has on, as themselves.
+router.include_router(vendors.router, prefix="/{profile}/vendors")
+# DICOM has no users, so where the app has several only the server's account may come.
+router.include_router(dicom.router, prefix="/{profile}/dicom/archive", dependencies=_owner_only)

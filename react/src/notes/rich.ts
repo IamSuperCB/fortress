@@ -14,6 +14,7 @@ import { uploadConfig } from '@milkdown/kit/plugin/upload'
 import { imageSchema } from '@milkdown/kit/preset/commonmark'
 import { DOMSerializer, type Schema } from '@milkdown/kit/prose/model'
 import { Plugin, PluginKey } from '@milkdown/kit/prose/state'
+import { Decoration, DecorationSet } from '@milkdown/kit/prose/view'
 import { $prose, $view } from '@milkdown/kit/utils'
 
 import { isPicture, lonePicture } from './clipboard.ts'
@@ -49,6 +50,11 @@ export interface Rich {
    */
   add: (file: File) => Promise<void>
   setReadOnly: (readOnly: boolean) => void
+  /**
+   * Other text has taken this editor's place: take nothing more from it, though it is up until
+   * `destroy`. A picture still on its way goes to `late`.
+   */
+  retire: () => void
   destroy: () => Promise<void>
 }
 
@@ -108,6 +114,13 @@ type Places = Map<symbol, number | null>
 
 const PLACES = new PluginKey<Places>('places')
 
+/** What stands where a picture will be. */
+function onItsWay(): HTMLElement {
+  const mark = document.createElement('span')
+  mark.textContent = 'Upload in progress...'
+  return mark
+}
+
 /** Keeps each place after the text it was after, while the note changes around it. */
 const keepPlaces = $prose(
   () =>
@@ -123,6 +136,16 @@ const keepPlaces = $prose(
           return now
         },
       },
+      props: {
+        decorations(state) {
+          const places = [...(PLACES.getState(state)?.values() ?? [])]
+          const end = state.doc.content.size
+          return DecorationSet.create(
+            state.doc,
+            places.map((at) => Decoration.widget(at ?? end, onItsWay)),
+          )
+        },
+      },
     }),
 )
 
@@ -136,12 +159,12 @@ export function createRich(root: HTMLElement, options: RichOptions): Rich {
   let pointed = false
   const crepe = new CrepeBuilder({ root, defaultValue: options.content, preserveSource: true })
 
-  /** Remember, for each picture about to be uploaded, where it was asked for. */
-  function mark(asked: symbol[]) {
+  /** Remember, for each picture about to be uploaded, where it is to go. */
+  function mark(asked: symbol[], where?: number) {
     if (!made || gone) return
     crepe.editor.action((ctx) => {
       const view = ctx.get(editorViewCtx)
-      const at = pointed ? view.state.selection.to : null
+      const at = where ?? (pointed ? view.state.selection.to : null)
       view.dispatch(
         view.state.tr.setMeta(PLACES, (places: Places) => {
           for (const id of asked) places.set(id, at)
@@ -193,11 +216,14 @@ export function createRich(root: HTMLElement, options: RichOptions): Rich {
     flush()
   }
 
-  /** Attach pictures, one after the other, where the cursor is now. */
-  async function attach(files: File[]): Promise<void> {
+  /** Attach pictures, one after the other, at `where` or else where the cursor is now. */
+  async function attach(files: File[], where?: number): Promise<void> {
     // Asked now, as the cursor may be anywhere once an upload ends.
     const asked = files.map((file) => ({ file, id: Symbol() }))
-    mark(asked.map(({ id }) => id))
+    mark(
+      asked.map(({ id }) => id),
+      where,
+    )
     for (const { file, id } of asked) {
       const picture = await options.upload(file)
       // An editor that is still being made takes it once it is there.
@@ -212,32 +238,13 @@ export function createRich(root: HTMLElement, options: RichOptions): Rich {
     .config((ctx) => {
       const debounce = options.content.length > LARGE ? 1000 : 200
       ctx.update(listenerConfigCtx, (was) => ({ ...was, debounce }))
-      // Pasted and dropped pictures: the default would write an address of this tab's memory.
-      ctx.update(uploadConfig.key, (was) => ({
-        ...was,
-        uploader: async (files, schema) => {
-          const pictures: Picture[] = []
-          for (const file of Array.from(files)) {
-            if (!isPicture(file)) continue
-            const picture = await options.upload(file)
-            if (picture) pictures.push(picture)
-          }
-          if (gone) {
-            pictures.forEach(options.late)
-            // The library would write them into the editor that is gone: it is never told.
-            return new Promise<never>(() => {})
-          }
-          // The library puts them in next: told at once, as with `put`.
-          setTimeout(() => flush())
-          return pictures.flatMap(
-            ({ src, alt }) => schema.nodes.image?.createAndFill({ src, alt }) ?? [],
-          )
-        },
-      }))
-      // The library pastes HTML rather than a file beside it, and "Copy image" puts both there:
-      // the HTML points at the other site. Office apps put a picture of what they copy beside
-      // its HTML, so the file is taken only when the HTML is nothing but a picture. Asked here,
-      // as this comes before the library's own handling of a paste.
+      // Pictures are taken below, before the library's own upload, which forgets one if the
+      // text around its place is replaced meanwhile. What reaches it is no picture, and its
+      // default would write an address of this tab's memory for one.
+      ctx.update(uploadConfig.key, (was) => ({ ...was, uploader: async () => [] }))
+      // "Copy image" puts a file and HTML there, and the HTML points at the other site. Office
+      // apps put a picture of what they copy beside its HTML, so a pasted file is taken only
+      // when the HTML is nothing but a picture, or is not there.
       ctx.update(editorViewOptionsCtx, (was) => ({
         ...was,
         handleDOMEvents: {
@@ -256,8 +263,16 @@ export function createRich(root: HTMLElement, options: RichOptions): Rich {
         handlePaste: (_, { clipboardData }) => {
           pointed = true
           const files = Array.from(clipboardData?.files ?? []).filter(isPicture)
-          if (!files.length || !lonePicture(clipboardData?.getData('text/html') ?? '')) return false
+          const html = clipboardData?.getData('text/html') ?? ''
+          if (!files.length || (html && !lonePicture(html))) return false
           void attach(files)
+          return true
+        },
+        handleDrop: (view, event, _, moved) => {
+          const files = Array.from(event.dataTransfer?.files ?? []).filter(isPicture)
+          if (moved || !files.length) return false
+          pointed = true
+          void attach(files, view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos)
           return true
         },
       }))
@@ -269,7 +284,10 @@ export function createRich(root: HTMLElement, options: RichOptions): Rich {
     if (made && !gone) crepe.editor.action((ctx) => ctx.get(listenerCtx).flush())
   }
   crepe.on((listener) => {
-    listener.markdownUpdated((_, markdown) => options.onChange(markdown))
+    // The pause that one which was retired is waiting out can still end.
+    listener.markdownUpdated((_, markdown) => {
+      if (!gone) options.onChange(markdown)
+    })
     // A button beside the editor, as "Done" is, then knows of what was typed before it.
     listener.blur(flush)
   })
@@ -297,6 +315,9 @@ export function createRich(root: HTMLElement, options: RichOptions): Rich {
         crepe.setReadonly(next)
         if (!next && was && cursor && document.activeElement === document.body) view.focus()
       })
+    },
+    retire() {
+      gone = true
     },
     async destroy() {
       gone = true

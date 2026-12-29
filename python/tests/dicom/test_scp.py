@@ -662,6 +662,18 @@ def test_stopping_ends_open_associations(listener: ScpListener, port: int) -> No
     idle.close()
 
 
+def test_stopping_ends_a_caller_yet_to_shake_hands(
+    secured: ScpListener, port: int, certificates: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """It could otherwise do so, and store, after the listener is disabled."""
+    with silent(port) as connection:
+        assert soon(lambda: bool(secured._waiting._open))
+        secured.stop()
+        with pytest.raises(OSError):
+            client_context(certificates).wrap_socket(connection, server_hostname="127.0.0.1")
+    assert "handshake" not in caplog.text
+
+
 @pytest.fixture(scope="module")
 def certificates(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """An authority with a server and a client certificate."""

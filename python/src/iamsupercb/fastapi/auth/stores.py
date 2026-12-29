@@ -90,7 +90,9 @@ class SpentTokens:
         """Record a refresh token as used, and say whether it may be traded for another. One
         that comes back ends its sign-in: someone else may hold what it was first traded for."""
         with self._record() as found:
-            if _ENDED + sign_in in found:
+            # Asked again now that the record is held: once a token expires, so does the record
+            # that it was used.
+            if _ENDED + sign_in in found or expires <= self._clock():
                 return False
             if token_id in found:
                 found[_ENDED + sign_in] = ends

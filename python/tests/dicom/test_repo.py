@@ -3,6 +3,7 @@
 import logging
 import os
 import stat
+import struct
 import threading
 from io import BytesIO
 from pathlib import Path
@@ -442,3 +443,26 @@ def test_a_folder_that_can_not_be_entered_says_so(tmp_path: Path) -> None:
             repo.delete("1.1.1.1")
     finally:
         (repo.root / "1.1" / "1.1.1").chmod(0o700)
+
+
+def test_a_sequence_that_can_not_be_parsed_leaves_the_file_readable(tmp_path: Path) -> None:
+    """Looked into for the sake of signed values, and passed over."""
+    data = files.encode(instance(syntax=ImplicitVRLittleEndian, PixelRepresentation=1))
+    broken = struct.pack("<HHI", 0x0008, 0x1140, 3) + b"abc"  # too short to hold an item
+    at = data.index(struct.pack("<HH", 0x0010, 0x0010))  # before the patient's name
+    path = tmp_path / "image.dcm"
+    path.write_bytes(data[:at] + broken + data[at:])
+    read = files.read(path)
+    assert read.PatientID == "TEST-1"
+    with pytest.raises(OSError):  # it is broken still, and says so where it is used
+        read["ReferencedImageSequence"]
+
+
+def test_a_broken_pixel_representation_leaves_the_file_readable(tmp_path: Path) -> None:
+    """Whether the pixels are signed is then not known."""
+    data = files.encode(instance(syntax=ImplicitVRLittleEndian, PixelRepresentation=1))
+    signed = struct.pack("<HHIH", 0x0028, 0x0103, 2, 1)
+    assert data.count(signed) == 1
+    path = tmp_path / "image.dcm"
+    path.write_bytes(data.replace(signed, struct.pack("<HHI", 0x0028, 0x0103, 3) + b"abc"))
+    assert files.read(path).PatientID == "TEST-1"

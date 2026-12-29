@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-import { messageOf } from '../api.ts'
+import { messageOf } from './api.ts'
 
 /** A change to the server, with whether it is under way and what went wrong. */
 export function useAction(done: () => void) {
@@ -22,5 +22,8 @@ export function useAction(done: () => void) {
     }
   }
 
-  return { busy, problem, run }
+  /** Take back what went wrong, once it no longer says anything about what is shown. */
+  const clear = () => setProblem('')
+
+  return { busy, problem, run, clear }
 }

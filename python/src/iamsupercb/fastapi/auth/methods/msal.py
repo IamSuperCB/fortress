@@ -18,11 +18,13 @@ from iamsupercb.log import get_logger
 FLOW_SECONDS = 600
 #: How long Microsoft has to answer a request.
 TIMEOUT_SECONDS = 10
-#: An OAuth error code, such as `access_denied`. The callback's `?error=` gets this far, so anyone
-#: can choose what is there: nothing of another shape is logged.
-_ERROR_CODE = re.compile(r"[A-Za-z0-9_.-]{1,64}")
-#: The claims that can name a user on the allowed list. Not `email`, which Entra does not verify.
-_USER_CLAIMS = ("preferred_username", "upn", "oid")
+#: What may be logged of a value from outside: an OAuth error code, such as `access_denied`, or
+#: an object ID. The callback's `?error=` gets this far, so anyone can choose what is there.
+_LOGGABLE = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+#: The claims that can name a user on the allowed list. Not `preferred_username`, which can be
+#: renamed or passed to someone else, nor `email`, which Entra does not verify. `upn` is sent only
+#: if the app registration asks for it.
+_USER_CLAIMS = ("oid", "upn")
 
 logger = get_logger(__name__)
 
@@ -64,7 +66,7 @@ def _reason(error: object) -> str:
     """What to log of the `error` in Microsoft's answer."""
     if error is None:
         return "no identity"
-    if isinstance(error, str) and _ERROR_CODE.fullmatch(error):
+    if isinstance(error, str) and _LOGGABLE.fullmatch(error):
         return error
     return "an error that is not a code"
 
@@ -98,7 +100,7 @@ class MicrosoftSignIn:
         return self._client
 
     def is_allowed(self, entry: str) -> bool:
-        """Whether a user name or object id is on the allowed list."""
+        """Whether an object ID or user principal name is on the allowed list."""
         return entry.casefold() in {user.casefold() for user in self._settings.msal_allowed_users}
 
     def start(self, redirect_uri: str) -> tuple[str, str]:
@@ -154,5 +156,9 @@ class MicrosoftSignIn:
                     display=claims.get("name") or claims.get("preferred_username") or value,
                     admitted_as=value,
                 )
-        logger.warning("refused: the account is not on msal_allowed_users")
+        oid = str(claims["oid"])
+        logger.warning(
+            "refused: the account with object ID %s is not on msal_allowed_users",
+            oid if _LOGGABLE.fullmatch(oid) else "unknown",
+        )
         raise MsalForbidden("that account is not on the allowed list")

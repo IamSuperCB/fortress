@@ -3,6 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- A diagram can ask for a picture from anywhere. The servers send this rule too; here it
+         also holds where something else serves the page, as `npm run dev` does. -->
+    <meta http-equiv="Content-Security-Policy" content="img-src 'self' blob: data:" />
     <title>iamsupercb</title>
   </head>
   <body>

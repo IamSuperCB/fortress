@@ -153,7 +153,27 @@ def test_every_null_an_earlier_generation_may_have_written(app_root: Path) -> No
     assert title.move_destinations[0].transfer_syntaxes == []
 
 
-@pytest.mark.parametrize("field", ["port", "enabled", "host"])
+@pytest.mark.parametrize(
+    "where",
+    ["enabled", "min_free_mb", "allowed_callers", "move_destinations", "allow_any_caller", "tls"],
+)
+def test_a_null_for_what_may_be_left_out_is_left_out(app_root: Path, where: str) -> None:
+    """As the README says. A `tls` of `null` used to stop the listener."""
+
+    def document(null: bool) -> dict:
+        peer = {"ae_title": "W", "host": "10.0.0.7", "port": 104}
+        entry: dict = {"profile": "default"}
+        value: dict = {"ae_titles": {"A": entry}}
+        if where == "tls":
+            entry["move_destinations"] = [peer | ({"tls": None} if null else {})]
+        elif null:
+            (value if where in ("enabled", "min_free_mb") else entry)[where] = None
+        return value
+
+    assert validate_document(document(null=True)) == validate_document(document(null=False))
+
+
+@pytest.mark.parametrize("field", ["port", "timeout", "host"])
 def test_other_nulls_are_still_refused(app_root: Path, field: str) -> None:
     """A field that was never optional is not guessed at."""
     with pytest.raises(ConfigInvalidError, match=field):

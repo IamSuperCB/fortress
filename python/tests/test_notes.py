@@ -827,3 +827,85 @@ def test_a_location_waits_while_the_document_is_replaced(app_root: Path, tmp_pat
     assert waited
     assert locations.external_names() == ["docs"]
     assert locations.load_settings().checkout_hours == 1
+
+
+def test_a_link_in_the_shared_folder_gives_no_second_name(two: tuple[Notes, Notes]) -> None:
+    """A note reached through it is still its creator's, and so is one made through it."""
+    ann, bob = two
+    ann.create("sub/plan.md", "text", SHARED)
+    (ann.location.root / "alias").symlink_to(ann.location.root / "sub")
+    ann.create("alias/made.md", "text", SHARED)
+    for path in ("alias/plan.md", "sub/made.md"):
+        bob.check_out(path, SHARED)
+        for take in (bob.delete, lambda found, _: bob.set_visibility(found, PRIVATE)):
+            with pytest.raises(NoteForbiddenError, match="creator"):
+                take(path, SHARED)
+        bob.check_in(path, SHARED)
+
+
+def test_removing_a_link_keeps_the_notes_creator(two: tuple[Notes, Notes]) -> None:
+    """The note is still there."""
+    ann, bob = two
+    ann.create("real.md", "", SHARED)
+    (ann.location.root / "alias.md").symlink_to(ann.location.root / "real.md")
+    ann.check_out("alias.md")
+    ann.delete("alias.md")
+    bob.check_out("real.md")
+    with pytest.raises(NoteForbiddenError, match="creator"):
+        bob.delete("real.md")
+
+
+@pytest.mark.parametrize("what", ["delete", "share"])
+def test_a_note_whose_name_leaves_no_room_for_pictures(two: tuple[Notes, Notes], what: str) -> None:
+    """It has none, and can be shared and deleted."""
+    ann, _ = two
+    name = "n" * 247 + ".md"
+    ann.create(name, "text")
+    ann.check_out(name)
+    if what == "delete":
+        ann.delete(name)
+        assert ann.list_notes() == ([], False)
+    else:
+        assert ann.set_visibility(name, SHARED).lock.mine
+        assert ann.read(name).visibility == SHARED
+
+
+def test_a_full_disk_is_not_a_privacy_problem(
+    notes: Notes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reason is said, and the file is not named."""
+
+    def full(*args: object) -> None:
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    monkeypatch.setattr(os, "fsync", full)
+    with pytest.raises(StorageError, match="No space left") as raised:
+        notes.create("patient.md", "text")
+    assert "private" not in str(raised.value) and "patient" not in str(raised.value)
+
+
+@pytest.mark.parametrize("what", ["save", "create"])
+def test_a_view_of_a_deleted_profile_brings_nothing_back(app_root: Path, what: str) -> None:
+    """One opened before the deletion, as `notes edit` is while its editor runs."""
+    profiles.create_profile("Work")
+    mine = Notes(locations.profile_location("Work"), ANN)
+    mine.create("a.md", "")
+    note = mine.check_out("a.md")
+    profiles.delete_profile("Work")
+    with pytest.raises(NoteNotFoundError):
+        if what == "save":
+            mine.save("a.md", "x", note.revision)
+        else:
+            mine.create("b.md", "")
+    assert not (app_root / "profiles" / "Work").exists()
+
+
+def test_a_folder_whose_name_is_not_utf8_is_refused_in_words(
+    app_root: Path, tmp_path: Path
+) -> None:
+    """It can't be written into the settings."""
+    folder = tmp_path / os.fsdecode(b"caf\xe9")
+    folder.mkdir()
+    with pytest.raises(NoteError, match="UTF-8"):
+        locations.add_external("docs", str(folder))
+    assert locations.external_names() == []

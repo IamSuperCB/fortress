@@ -216,12 +216,23 @@ class _Waiting:
         with self._lock:
             self._open.pop(connection, None)
 
-    def _close(self, connection: socket.socket) -> None:
-        """End one, for the thread that has it to close. Said once a minute at most."""
-        address = self._open.pop(connection)
+    def end_all(self) -> None:
+        """End every one, as the listener stops: none has been let in."""
+        with self._lock:
+            while self._open:
+                self._end(self._open.popitem()[0])
+
+    @staticmethod
+    def _end(connection: socket.socket) -> None:
+        """Shut one down, for the thread that has it to close."""
         # Not a TLS socket's own `shutdown`, which pulls the session from under that thread.
         with contextlib.suppress(OSError):
             socket.socket.shutdown(connection, socket.SHUT_RDWR)
+
+    def _close(self, connection: socket.socket) -> None:
+        """End one to make room. Said once a minute at most."""
+        address = self._open.pop(connection)
+        self._end(connection)
         if time.monotonic() - self._said >= 60:
             self._said = time.monotonic()
             logger.warning(
@@ -395,8 +406,10 @@ class ScpListener:
                 self._thread.join()
 
     def stop(self) -> None:
-        """Stop accepting and end every open association."""
+        """Stop accepting and end every open association, and every connection that has none."""
         self.close()
+        # Also one still shaking hands, which could go on to ask and store.
+        self._waiting.end_all()
         found = self._associations()
 
         def cut_off() -> None:

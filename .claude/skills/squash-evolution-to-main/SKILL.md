@@ -74,7 +74,11 @@ Every guard stops with a one-line reason and changes nothing (until step 1).
    - If a remote named `origin` exists: `git fetch origin --tags`, then neither `main` nor
      `evolution` may be behind its `origin/` branch (`git rev-list --count
      main..origin/main` and `evolution..origin/evolution` are 0). Otherwise stop:
-     "origin/<branch> has commits you don't have; update it first."
+     "origin/<branch> has commits you don't have; update it first." Then
+     `.claude/scripts/release.sh check-remote evolution funday` (it needs the fetch just made):
+     closing ends in a force-push of both, and it exits 1 when one of their `origin/` branches
+     holds a commit that neither the branch nor a backup of it has. Stop then, and show what it
+     listed. Otherwise keep the `git push` lines it prints for step 9.
 1. **Back up first.** Right after the guards pass, this is the first change:
    `.claude/scripts/release.sh backup evolution funday` — local copies `evolution-backup` and
    `funday-backup` at their current tips (the same commit). If either already existed it is
@@ -242,9 +246,13 @@ Every guard stops with a one-line reason and changes nothing (until step 1).
    ```bash
    git push origin main                                  # fast-forward
    git push origin v<NEW>                                # the tag
-   git push --force-with-lease origin evolution          # evolution was reset to main
-   git push --force-with-lease origin funday             # funday was rewritten and starts generation <next>
+   <the evolution line check-remote printed in step 0>   # evolution was reset to main
+   <the funday line check-remote printed in step 0>      # funday was rewritten and starts generation <next>
    ```
+
+   Print those two lines as they are, `--force-with-lease=<branch>:<commit>` included: each push
+   then goes through only while origin holds what was checked, even if something fetched since.
+   For a branch with no line from step 0, print `git push -u origin <branch>`.
 
    Say what the skill did not run, because it never installs: `uv sync` and `npm ci`, then each
    project's checks. If the projects were reset, the next step is `/plan-generation`, which plans

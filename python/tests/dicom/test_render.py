@@ -1,15 +1,17 @@
 """Drawing a frame: the modality LUT, a window, and colour."""
 
+import logging
 import struct
 import sys
 from importlib.util import find_spec
 from io import BytesIO
+from pathlib import Path
 
 import pytest
 from pydicom import dcmread, uid
 from pydicom.dataset import Dataset
 
-from dicom.datasets import instance
+from dicom.datasets import instance, lookup_table, undefined_length
 from iamsupercb.dicom.errors import DicomError
 from iamsupercb.dicom.render import render_frame, render_png
 from iamsupercb.dicom.repo import files
@@ -25,6 +27,20 @@ def gray(*values: int, **attributes: object) -> Dataset:
     dataset = instance(rows=1, columns=len(values), **attributes)
     dataset.PixelData = struct.pack(f"<{len(values)}H", *values)
     return dataset
+
+
+def signed(*values: int, syntax: str = uid.ImplicitVRLittleEndian) -> Dataset:
+    """A one-row, 16-bit image of signed values."""
+    dataset = instance(rows=1, columns=len(values), syntax=syntax, PixelRepresentation=1)
+    dataset.PixelData = struct.pack(f"<{len(values)}h", *values)
+    return dataset
+
+
+def from_file(folder: Path, dataset: Dataset) -> Dataset:
+    """As it is read back from a file."""
+    path = folder / "image.dcm"
+    path.write_bytes(files.encode(dataset))
+    return files.read(path)
 
 
 def shades(dataset: Dataset, **options: object) -> list:
@@ -76,6 +92,86 @@ def test_lookup_tables() -> None:
     modality.LUTDescriptor = [3, 0, 16]
     modality.add_new(0x00283006, "OW", struct.pack("<3H", 500, 0, 1000))
     assert shades(gray(0, 1, 2, ModalityLUTSequence=[modality])) == [128, 0, 255]
+
+
+@needs_imaging
+@pytest.mark.parametrize("syntax", [uid.ImplicitVRLittleEndian, uid.ExplicitVRLittleEndian])
+def test_a_signed_table_in_a_sequence_without_a_length(tmp_path: Path, syntax: str) -> None:
+    """Its first value is below zero, as the pixels are signed, and is read so."""
+    dataset = signed(-2048, -1, 0, 2047, syntax=syntax)
+    undefined_length(dataset, "ModalityLUTSequence", lookup_table(-2048))
+    read = from_file(tmp_path, dataset)
+    assert shades(read) == [0, 127, 128, 255]
+    assert read.ModalityLUTSequence[0].LUTDescriptor == [4096, -2048, 16]
+
+
+@pytest.mark.parametrize("outer", [True, False], ids=["without a length", "with a length"])
+def test_a_signed_table_a_sequence_deeper(tmp_path: Path, outer: bool) -> None:
+    """Whether or not the sequence around it is written with its length."""
+    inner = Dataset()
+    undefined_length(inner, "ModalityLUTSequence", lookup_table(-2048))
+    dataset = signed(-1, 1)
+    undefined_length(dataset, "ReferencedImageSequence", inner)
+    dataset["ReferencedImageSequence"].is_undefined_length = outer
+    read = from_file(tmp_path, dataset)
+    table = read.ReferencedImageSequence[0].ModalityLUTSequence[0]
+    assert table.LUTDescriptor == [4096, -2048, 16]
+
+
+@needs_imaging
+def test_a_table_over_the_whole_16_bit_range(tmp_path: Path) -> None:
+    """Finding a value's entry takes more than 16 bits."""
+    dataset = signed(-32768, -1, 0, 32767, syntax=uid.ExplicitVRLittleEndian)
+    dataset.ModalityLUTSequence = [lookup_table(-32768, range(65536))]
+    assert shades(from_file(tmp_path, dataset)) == [0, 127, 128, 255]
+
+
+@needs_imaging
+def test_a_voi_table_after_a_rescale_below_zero(tmp_path: Path) -> None:
+    """Its first value is below zero though the stored pixels have no sign."""
+    dataset = gray(
+        0,
+        1024,
+        2048,
+        4095,
+        syntax=uid.ImplicitVRLittleEndian,
+        RescaleSlope=1,
+        RescaleIntercept=-1024,
+    )
+    dataset.VOILUTSequence = [lookup_table(-1024, range(0, 65536, 16))]
+    read = from_file(tmp_path, dataset)
+    assert shades(read) == [0, 64, 128, 255]
+    assert read.VOILUTSequence[0].LUTDescriptor[1] == 64512  # the instance is as it was
+
+
+@needs_imaging
+def test_a_voi_table_that_starts_below_pixels_without_a_sign() -> None:
+    """The sum that finds a value's entry is not done in the pixels' own type."""
+    table = lookup_table(-2048, range(0, 65536, 16))
+    assert shades(gray(0, 2047, VOILUTSequence=[table])) == [128, 255]
+
+
+@needs_imaging
+def test_a_voi_table_that_starts_high() -> None:
+    """With no value below zero, a large first value means what it says."""
+    table = lookup_table(40000, [0, 65535], signed=False)
+    assert shades(gray(39999, 40000, 40001, VOILUTSequence=[table])) == [0, 0, 255]
+
+
+@needs_imaging
+def test_a_voi_table_of_more_than_256_entries_of_8_bits() -> None:
+    """Its entries are counted to the end, though each of them is a byte."""
+    table = lookup_table(0, [value // 16 for value in range(4096)], signed=False)
+    table.LUTDescriptor = [4096, 0, 8]
+    assert shades(gray(0, 1024, 2048, 4095, VOILUTSequence=[table])) == [0, 64, 128, 255]
+
+
+@needs_imaging
+def test_large_32_bit_values_keep_their_sign() -> None:
+    """As a dose grid's are."""
+    dataset = instance(rows=1, columns=3, bits=32)
+    dataset.PixelData = struct.pack("<3I", 0, 2_000_000_000, 4_000_000_000)
+    assert shades(dataset) == [0, 128, 255]
 
 
 @needs_imaging
@@ -143,6 +239,7 @@ def test_a_png() -> None:
         (lambda: instance(syntax=uid.MPEG2MPML), {}, "can't be decoded here"),
         (lambda: gray(1, 2, PhotometricInterpretation="HSV"), {}, "can't be drawn"),
         (lambda: gray(1, 2, Rows=100), {}, "does not fit its description"),
+        (lambda: gray(1, 2, ModalityLUTSequence=[Dataset()]), {}, "tags can't be applied"),
     ],
 )
 def test_what_cannot_be_drawn(made, options: dict, reason: str) -> None:
@@ -150,6 +247,15 @@ def test_what_cannot_be_drawn(made, options: dict, reason: str) -> None:
     with pytest.raises(DicomError, match=reason) as raised:
         render_frame(made(), **options)
     assert "TEST" not in str(raised.value)
+
+
+@needs_imaging
+def test_the_log_says_what_kind_of_failure(caplog: pytest.LogCaptureFixture) -> None:
+    """Its type, and never its message, which may quote the instance."""
+    with caplog.at_level(logging.WARNING), pytest.raises(DicomError):
+        render_frame(gray(1, 2, ModalityLUTSequence=[Dataset()]))
+    assert "an image can't be drawn (AttributeError)" in caplog.text
+    assert "LUTDescriptor" not in caplog.text
 
 
 def test_without_the_imaging_extra(monkeypatch: pytest.MonkeyPatch) -> None:

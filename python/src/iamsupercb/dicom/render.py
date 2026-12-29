@@ -6,12 +6,14 @@ from typing import TYPE_CHECKING, Any
 from iamsupercb.dicom.errors import DicomError
 from iamsupercb.dicom.netlog import quiet
 from iamsupercb.dicom.transcode import can_decode, syntax_name
+from iamsupercb.log import get_logger
 
 if TYPE_CHECKING:
     from PIL.Image import Image
     from pydicom.dataset import Dataset
 
 _GRAY = ("MONOCHROME1", "MONOCHROME2")
+logger = get_logger(__name__)
 
 
 def _libraries() -> tuple[Any, Any]:
@@ -46,19 +48,41 @@ def _first(value: Any) -> float:
     return float(value[0] if isinstance(value, MultiValue) else value)
 
 
+def _voi_table(dataset: "Dataset", values: Any) -> Any:
+    """Values as 0 to 1 through the first VOI LUT."""
+    import numpy
+    from pydicom.dataset import Dataset
+    from pydicom.pixels import apply_voi
+
+    item = dataset.VOILUTSequence[0]
+    entries, first, bits = item.LUTDescriptor
+    entries = entries or 65536
+    if first >= 32768 and values.min() < 0:
+        first -= 65536  # written without a sign, for values that have one
+    table = Dataset()
+    # pydicom counts the entries in their own type, which wraps those of 8 bits after 256
+    table.add_new(0x00283002, "SS", [entries, first, 16 if bits == 8 else bits])
+    table["LUTData"] = item["LUTData"]
+    holder = Dataset()
+    holder.file_meta = dataset.file_meta
+    holder.VOILUTSequence = [table]
+    # kept within the table's reach, so that finding an entry can't overflow
+    within = numpy.clip(numpy.floor(values), first, first + entries - 1).astype("int64")
+    return numpy.clip(apply_voi(within, holder) / (2**bits - 1), 0, 1)
+
+
 def _gray(dataset: "Dataset", array: Any, window: tuple[float, float] | None) -> Any:
     """A grayscale frame as 0 to 1: the modality LUT, then a window."""
-    from pydicom.pixels import apply_modality_lut, apply_voi
+    from pydicom.pixels import apply_modality_lut
 
     numpy, _ = _libraries()
-    values = apply_modality_lut(array, dataset).astype("float64")
+    # wide whole numbers: in the pixels' own type, finding a table's entry overflows or wraps
+    values = apply_modality_lut(array.astype("int64"), dataset).astype("float64")
     function = str(dataset.get("VOILUTFunction", "") or "LINEAR").upper()
     if window is not None:
         return _window(values, window[0], window[1], function)
     if dataset.get("VOILUTSequence"):
-        bits = dataset.VOILUTSequence[0].LUTDescriptor[2]
-        looked_up = apply_voi(apply_modality_lut(array, dataset), dataset)
-        return numpy.clip(looked_up.astype("float64") / (2**bits - 1), 0, 1)
+        return _voi_table(dataset, values)
     if dataset.get("WindowCenter") not in (None, "") and dataset.get("WindowWidth") not in (
         None,
         "",
@@ -66,6 +90,13 @@ def _gray(dataset: "Dataset", array: Any, window: tuple[float, float] | None) ->
         return _window(values, _first(dataset.WindowCenter), _first(dataset.WindowWidth), function)
     low, high = values.min(), values.max()
     return (values - low) / (high - low) if high > low else numpy.zeros_like(values)
+
+
+def _refused(why: str, error: Exception) -> DicomError:
+    """The reason an image can't be drawn. Only the failure's type is logged: its message may
+    quote the instance."""
+    logger.warning("an image can't be drawn (%s)", type(error).__name__)
+    return DicomError(f"the image can't be drawn: {why}")
 
 
 def render_frame(
@@ -91,6 +122,9 @@ def render_frame(
         from pydicom.pixels import apply_color_lut, pixel_array
 
         array = pixel_array(dataset, index=frame)
+    except Exception as error:  # noqa: BLE001 - broken pixel data fails in any way
+        raise _refused("its pixel data does not fit its description", error) from None
+    try:
         photometric = dataset.PhotometricInterpretation
         if photometric == "PALETTE COLOR":
             colors = apply_color_lut(array, dataset)
@@ -107,10 +141,8 @@ def render_frame(
         return images.fromarray(numpy.round(shade * 255).astype("uint8"))
     except DicomError:
         raise
-    except Exception:  # noqa: BLE001 - broken pixel data fails in any way, and may quote values
-        raise DicomError(
-            "the image can't be drawn: its pixel data does not fit its description"
-        ) from None
+    except Exception as error:  # noqa: BLE001 - a broken table or tag can fail in any way
+        raise _refused("its lookup tables, window or colour tags can't be applied", error) from None
 
 
 def render_png(

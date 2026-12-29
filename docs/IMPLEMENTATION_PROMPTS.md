@@ -1,229 +1,283 @@
-# Implementation prompts
+# fortress implementation prompts
 
-Generated from commit cf1bd80 on 2026-12-27.
+Generated from commit b771e10 on 2026-12-29.
 
-Twenty build steps that, followed in order from an empty repository, lead to what is here. Each
-step relies only on earlier ones. "Section N" means that section of `ARCHITECTURE.md`, which holds
-the exact shapes, defaults and status codes; take them from there.
+Each prompt is one build step, in dependency order. Run them one at a time from an empty repository and check a
+step before starting the next. Exact field names, shapes and status codes are in `docs/ARCHITECTURE.md`; a
+prompt names the section where they matter.
 
-Rules for every step: write tests with the code; a test or a trial run uses a throwaway
-`XDG_DATA_HOME`; errors and logs never carry secrets or patient data.
+## 1. Repository skeleton
 
-## 1. Repository and projects
-
-Set up a monorepo licensed GPL-3.0-only with `python/` (one uv project, Python 3.12+, ruff at 100
-columns, pytest with branch coverage), `react/` and `chromium/` (React 19, Vite, TypeScript,
-`node --test`), `workbench/` (a VS Code extension in TypeScript), `docs/`, `docker/` and `.claude/`.
-Keep one version in every place that names it, with a script that writes them all and a test that
-they agree. Add a secret scan of a diff, a skill that checks and commits staged work on `funday`
-with a patch bump, and an installer for Ubuntu and Debian with a `--check` that changes nothing.
-
-Deliverables:
-- Root `README.md`, `LICENSE`, `.gitignore`, `fortress.code-workspace`
-- The four project skeletons, each with a README
-- `.claude/CLAUDE.md`, `bump-version.sh`, `scan-secrets.sh`, the commit skill
-- `.dotfiles/install-ubuntu.sh`
-
-## 2. Library ground: errors, folders and private files
-
-Start the `iamsupercb` package. Define the error hierarchy, logging that configures only the
-package's logger, operating-system facts, the data folder layout for a chosen app and profile
-(section 3), owner-only files and folders that refuse a filesystem which ignores permissions, atomic
-replacement through a staged temporary file, and an exclusive file lock. Make nothing on disk until
-something is written.
+Create a monorepo called `fortress`, licensed `GPL-3.0-only`, with `python/`, `react/`, `chromium/`,
+`workbench/`, `docker/` (a README only for now), `docs/`, `media/`, `.claude/` and `.dotfiles/`. `python/` is
+one uv project, `iamsupercb` (Python 3.12 or later, hatchling), with three packages under `src/`:
+`iamsupercb`, `solitude` and `multitude`; pytest with branch coverage (an unhandled thread exception is an
+error) and ruff at 100 columns. The other three projects are TypeScript and Vite on Node 22.18 or later, tested
+with `node --test`. `chromium/` is a Manifest V3 extension whose popup shows its name, built with React, asking
+for no permissions. Every project carries the same version and a copy of the licence. One script holds the only
+list of places the version lives and writes all of them; it never stages or commits. An installer for Ubuntu
+and Debian installs what is missing, with a mode that only checks.
 
 Deliverables:
-- `errors.py`, `log.py`, `osinfo.py`, `paths.py`, `permissions.py`, `locks.py`
 
-## 3. Settings documents and profiles
+- the folder layout, `README.md`, `LICENSE`, `.gitignore` (virtual environments, caches, builds, `.vsix`,
+  `*.pem`, `.env*`, `docker/secrets`, `docker/certs`) and a multi-root `fortress.code-workspace`
+- the uv project and the three Node projects, each building and testing when empty
+- `.claude/scripts/bump-version.sh <patch|minor|major|x.y.z> [--dry-run] | --files`
+- `.dotfiles/install-ubuntu.sh [--check] [--no-project]`
+- tests that every copy of the version agrees, every project carries the licence and the packages import
 
-Store settings as JSON documents (section 4): replace whole, seed once with first writer winning,
-refuse names that aren't plain, bound the nesting. Map documents to pydantic models that refuse
-unknown fields and name the bad field, never its value; let environment variables seed them.
-Redact secrets by type, by name and inside URLs (section 4.8). Add profiles: list, create, clone
-settings only, delete and reset, with the refusals of section 7, safe against two processes.
+## 2. Core library
 
-Deliverables:
-- `config.py`, `documents.py`, `profiles.py`
-
-## 4. The two command lines
-
-Make `solitude` and `multitude` as thin Typer apps that register one shared command set under their
-own name: `status`, `paths`, `core config`, `config` and `profile`, with `--profile/-p` and
-`IAMSUPERCB_PROFILE`. A failure is one line on stderr. Add the port check and the "stop?" question
-that `SIGTERM` skips.
+Build the part both apps share. Errors the user may see are `CoreError` subclasses. Data lives under
+`$XDG_DATA_HOME` (when absolute) or `~/.local/share`, in `iamsupercb/<app>/core` and `.../profiles/<name>`,
+each with `config/` and `ephemeral/`; nothing is created by importing or asking for help. Files are owner-only
+and replaced whole through a synced temporary file; say so when a filesystem can't keep them private and write
+no settings there. Settings are JSON documents seeded once, with secrets redacted wherever shown, recognised by
+field name and, for documents with a model, by type. Profiles ignore case; `default` always exists.
+`docs/ARCHITECTURE.md` §3.5, §4 and §13.
 
 Deliverables:
-- `clikit.py`, `lifecycle.py`, `commands.py`
-- `solitude/` and `multitude/`, with scripts and `python -m` entry points
 
-## 5. Web server
+- `errors`, `log`, `osinfo`, `permissions`, `locks` (`fcntl.flock`), `paths`, `config`, `documents`, `profiles`
+- create, clone (settings only), delete, reset and resolve a profile, under a lock
+- tests that redirect `HOME` and `XDG_DATA_HOME` so the real data folder is never touched
 
-Add the FastAPI server: the `fastapi` document, TLS as a pair, loopback by default with a trusted
-host list and API docs only there, a body limit, no telemetry, an access log without query strings,
-422 answers that never echo input and 500 answers without detail. Serve a built single-page app
-with the headers of section 6. Ctrl+C asks through the event loop so requests go on. Add
-`serve`, `fastapi settings` and `GET /api/core/health`.
+## 3. Command line
 
-Deliverables:
-- `fastapi/{app,server,settings,cli,limits}.py`, `fastapi/spa/`, `fastapi/api/core/health.py`
-- `serve` on both command lines
-
-## 6. Sign-in
-
-Add the identity provider of section 6: password sign-in as the server's account through PAM with a
-lockout; Ed25519 challenge and signature with registered public keys; Microsoft Entra
-authorization-code sign-in restricted to one directory and an allowed list, with a time limit, never
-keeping Microsoft's tokens, returning through a one-time code tied to the browser. Issue access and
-refresh tokens per app: single-use refresh, reuse ends the sign-in, a maximum age, sign-out. Keep
-used token ids on disk and refuse rather than forget when the file is unreadable. Gate routes by
-signed-in and by owner (section 2).
+Give `solitude` and `multitude` the same Typer command line through one `register(app, name)`. `-p/--profile`
+(or `IAMSUPERCB_PROFILE`) picks the profile. A command that fails prints one line and exits 1. `profile delete`
+and `reset` ask first and never act on the profile in use. `overview` prints the folders, document names and
+listening addresses as one JSON object without writing any document (§14.2). Add port checks and a loop that
+runs a service until `SIGTERM`, asking before stopping on Ctrl+C.
 
 Deliverables:
-- `fastapi/auth/` with its three methods
-- `fastapi/api/core/auth/`, `GET /api/core/auth/principal`
-- `fastapi auth settings` and `fastapi auth keys generate|add|list|remove`
 
-## 7. Read routes
+- `commands`, `clikit`, `lifecycle`, `overview`; `python -m solitude` and `python -m multitude`
+- `status`, `paths`, `overview`, `profile ...`, `config list|show|set`, `core config list|show|set` (refusing
+  the reserved sign-in documents)
 
-Expose what the command line shows: system facts, the loaded server and sign-in settings, paths,
-documents and profiles, read-only and with secrets hidden, owner-only where section 8.1 says.
+## 4. Web server
 
-Deliverables:
-- `fastapi/api/core/{osinfo,settings,paths,config}.py`, `fastapi/api/profiles/`
-
-## 8. Web app shell
-
-Build the interface in `react/`: a session kept in the tab's storage, one API client that renews
-the token once and only one renewal at a time, every endpoint listed in one contract file that a
-server test checks, hash routing, a profile picker, themes, sign-in with password and Microsoft, a
-banner when the server has moved on, and the Health, Settings, OS, Paths and Config pages. Add a
-dev proxy for each app and write the third-party licenses into the build.
+Add FastAPI and uvicorn. `serve` reads the core document `fastapi` (ports 8000 and 8001), checks TLS files and
+the port, and runs. Cut query strings from the access log, switch telemetry off, never echo a malformed
+request's content in a `422`, answer the server's own data faults with a fixed `500`, limit bodies to 11 MiB,
+allow only local host names and serve `/docs` only when bound to loopback. Serve a single-page build at `/`
+with the security headers and Content Security Policy of §3.4.
 
 Deliverables:
-- `react/src/` shell, pages, `contract.json`
-- `python/tests/api/test_contract.py`
 
-## 9. Notes library and commands
+- `fastapi/{app,server,settings,limits,cli}.py` and the `spa` package
+- `serve`, `fastapi settings`, `GET /api/core/health`
+- tests with a test client and with a live server
 
-Add notes (section 9): the core's, each profile's and registered folders. Validate paths so nothing
-leaves a location, even through links; check the opened file again. A revision per content, check-outs
-with a lifetime, conflicts refused, private and shared notes with a recorded creator in
-`multitude`, pictures checked by their first bytes, limits on size and count. Keep a registered
-folder's own permissions. `notes edit` never loses typed text. Export Mermaid diagrams with
-mermaid-cli, all or none.
+## 5. Sign-in and the first routes
 
-Deliverables:
-- `notes/{safepath,locations,locks,store,export,cli}.py`
-- The `notes` commands
-
-## 10. Notes over the web
-
-One set of note routes used for core, registered and profile locations (section 8.2), with the
-status codes of section 8, no forced check-in, pictures sent and served as bytes, and registered
-folders only for the owner.
+Implement one identity provider per app with three methods: the password of the account the server runs as
+(PAM, with lockout), Ed25519 keys (challenge and signature, with a domain line), and Microsoft Entra ID
+(authorization code, bound to the browser by cookies and finished with a one-time code). Issue JWT access and
+single-use refresh tokens; a reused refresh token ends its sign-in; record used ids on disk and fail closed.
+Then expose what the app holds, read-only. In `multitude` only the server's own account is the owner; there,
+settings, folders and documents are for the owner. §3 and §13.1.
 
 Deliverables:
-- `fastapi/api/notes.py`, `fastapi/api/core/notes.py`, `fastapi/api/profiles/notes.py`
 
-## 11. Notes in the web app: plain editor
+- `fastapi/auth/` with `fastapi_auth` and `fastapi_keys`, and `fastapi auth settings|keys ...`
+- `/api/core/auth/...`, `core/{osinfo,settings,paths,config}`, `/api/profiles` and a profile's paths and config
+- tests for each method, token reuse, lockout, and that every route is closed unless meant to be open
 
-A list by folder, check-out and save with Ctrl+S, typed text kept in the tab until saved and asked
-about before it is lost, a choice when the note changed meanwhile, share and make private, delete,
-pictures by button and paste, and a preview that renders no HTML, fetches no outside picture,
-follows links inside the location and draws Mermaid as a picture. A text box must not change the
-note's line endings.
+## 6. Notes library and commands
 
-Deliverables:
-- `react/src/notes/`, the two Notes pages
-
-## 12. Rich editor
-
-Add Milkdown for `.md`, loaded only when chosen, keeping unedited text exactly. Report after a
-pause, longer for large notes, and at once on blur, save and page leave. A pasted or dropped picture
-is uploaded and lands where it was asked for, even if the upload ends after the editor or the view
-is gone; a paste with real text stays text; a dragged picture moves; no picture from elsewhere is
-ever requested. Fall back to the plain editor if it fails. Try it in a real browser, not only jsdom.
+Keep Markdown and text notes as files in the core, in a profile, or in a folder the user registers (read-only
+unless asked; never inside the data folder or around it). Refuse unsafe paths and links that leave the
+location. A change needs a check-out that expires, and a save names the revision it started from. In a
+multi-user app notes are private or shared, and only a shared note's creator may delete or hide it. Pictures
+live beside their note and are checked by content. Export Mermaid diagrams with `mmdc`. §5.
 
 Deliverables:
-- `rich.ts`, `RichEditor.tsx`, `clipboard.ts`, `arrivals.ts`
 
-## 13. DICOM archive
+- `notes/{safepath,locations,locks,store,export,cli}.py` and the core document `notes`
+- the `notes` commands of §9
 
-Start `dicom/` with lazy library imports and silenced library logging. An archive per profile in two
-layouts, recorded once (section 10.1), safe across processes, never following a UID or a link out;
-one set of matching rules; a SQLite cache that only narrows what is read; copy and move between
-profiles that never lose an instance.
+## 7. Notes over the web
 
-Deliverables:
-- `dicom/{errors,netlog,filter_options,archive_cli,cli}.py`, `dicom/repo/`
-- `dicom archive copy|move`
-
-## 14. Conversion and drawing
-
-Transfer syntax lookup by UID, name or keyword; lossless conversion only, verified, leaving an
-instance unchanged on failure (section 10.4); PNG rendering with windowing. Codecs go in an
-`imaging` extra.
+Expose one set of note routes for every location, with `403`, `404`, `409`, `413`, `415`, `422` and `423` as
+in §8.2. Registered folders are the owner's. Only the command line can force a check-in.
 
 Deliverables:
-- `dicom/{transfer_syntaxes,transcode,render}.py`
-- `dicom syntaxes`, `dicom render`
 
-## 15. DICOM caller
+- the note routes under `/api/core/notes/{location}` and `/api/profiles/{profile}/notes`, pictures served with
+  `nosniff` and `no-store`
 
-The `dicom_scu` settings and echo, store, find, get and move (section 10.2), with TLS, one-line
-`[PASS]`/`[FAIL]` output, exact requests required for get and move, and received instances written
-byte for byte with a free-space check.
+## 8. DICOM archive
 
-Deliverables:
-- `dicom/{remote,tls,contexts,receive,status,sop_classes}.py`, `dicom/scp/retrieval.py`
-- `dicom/scu/`
-
-## 16. DICOM listener
-
-One port for all AE titles (section 10.3): nobody admitted until enabled and allowed, per-title
-profile, callers and move destinations; bounded waiting connections; TLS handshake off the accept
-thread; stalled callers dropped. A service that follows the `dicom_scp` document while running,
-restarting the socket only when it must. Refuse to delete a profile an AE title serves.
+Give each profile an archive in one of two layouts, recorded in a marker file, with a SQLite index that is only
+a cache of the files. Name files by validated UIDs, never write through a linked study folder, match queries as
+the standard does without date ranges, and copy or move between profiles without losing what changed
+meanwhile. Silence `pydicom` and `pynetdicom` logging. §6.1.
 
 Deliverables:
-- `dicom/scp/`, the `dicom scp` commands
 
-## 17. DICOM over the web
+- `dicom/{errors,status,sop_classes,transfer_syntaxes,netlog}.py` and `dicom/repo/`
+- `dicom archive copy|move` with filters, `--dry-run`, `--overwrite` and `--yes`
 
-Run the listener inside the web server, and add the owner-only routes of section 8.3, which make
-the same changes as the command line, log who made them and never return a server path. Add the
-DICOM page: status, settings and AE titles.
+## 9. Conversion and drawing
 
-Deliverables:
-- `fastapi/scp_host.py`, `fastapi/api/core/dicom.py`
-- `react/src/dicom/`, the DICOM page
-
-## 18. Browser extension
-
-A Manifest V3 popup that shows the name and asks for no permissions.
+Convert between transfer syntaxes without losing a pixel value: uncompressed little endian and RLE always,
+JPEG-LS and JPEG 2000 Lossless with an `imaging` extra (`numpy`, `pillow`, `pyjpegls`, `pylibjpeg` and its
+plugins). Verify what was compressed; refuse rather than approximate. Draw a frame as a PNG, applying the
+modality and VOI steps, palettes and colour. §6.2.
 
 Deliverables:
-- `chromium/` with its manifest test
 
-## 19. Workbench
+- `dicom/{transcode,render}.py`, `dicom syntaxes` and `dicom render`
 
-Add `<app> overview` (section 13), then a sidebar for this repository only: start and stop the web
-servers it starts and nothing else, show what runs and answers, open documents and folders, run the
-checks, dev servers and watchers, set up on request after a dialog, and copy the colour theme. Keep
-the logic free of `vscode` so it can be tested, and the page under a strict content policy.
+## 10. Asking other DICOM systems
 
-Deliverables:
-- `overview.py`
-- `workbench/src/extension.ts`, `workbench/src/{core,vscode,testing}/`, a `.vsix` package
-
-## 20. Releases and the generation's documents
-
-Complete the branch flow (section 14): release `funday` to `evolution` with a minor bump and tag,
-close a generation onto `main`, check generated docs aren't older than the code, plan a generation
-from the docs, regenerate these two documents from the source, review the repository, save session
-notes, and reset history when asked. No skill pushes.
+Add C-ECHO, C-STORE, C-FIND, C-GET and C-MOVE as a client using the profile's `dicom_scu` document, with TLS.
+`get` stores into the profile's archive byte for byte. `get` and `move` must name what they want exactly.
+§6.3 and §6.5.
 
 Deliverables:
-- `release.sh`, `docs-stale.sh`, `reset-check.sh` and tests for them
-- The remaining skills and `.claude/README.md`
+
+- `dicom/{remote,tls,receive,contexts}.py`, `dicom/scu/`, and `dicom scu echo|store|find|get|move`
+
+## 11. The DICOM listener
+
+One port answers several called AE titles, each serving one profile's archive, configured in the core document
+`dicom_scp`. It is off until enabled and refuses everyone until a caller is listed. Bound the waiting
+connections, honour free disk space, and answer C-ECHO, C-STORE, C-FIND, C-GET and C-MOVE. A service follows
+the document every 3 seconds, reopening the port only when it must; the web server hosts it, and a command runs
+it alone. Changes are single locked operations shared by the command line and the web. §6.4.
+
+Deliverables:
+
+- `dicom/scp/` with settings, AE titles, handlers, server and service; `dicom scp ...`
+- the listener hosted in the web server, and `/api/core/dicom/scp...` for the owner, answering no server path
+- tests over real loopback associations, including TLS
+
+## 12. Web UI: shell, sign-in and core pages
+
+Build a single page with no router or state library. Every endpoint is named in `contract.json`, and a Python
+test checks the server offers each. Keep the session in the tab's storage, renew it once on a `401`, and keep
+the page in the address after `#`. Add the pages for health, settings, OS, paths, config and profiles, a
+profile picker, a theme switch (dark by default), and a banner when the tab has fallen behind the server. §10.
+
+Deliverables:
+
+- `react/src/{contract.json,contract.ts,auth.ts,api.ts,route.ts,App.tsx}`, the sign-in page (password and
+  Microsoft) and the core and profile pages, with `node --test` tests of the `.ts` logic
+- `dev` and `dev:multitude` servers that proxy to ports 8000 and 8001
+
+## 13. Web UI: notes
+
+Add the notes pages: a folder tree, check-out and check-in, a plain editor with preview, and a Milkdown editor
+for `.md` that does not rewrite what was not edited. Keep unsaved text in the tab's storage and line endings as
+they were. Paste, drop and choose pictures, and let an upload finish into the note after its view has gone.
+Show Mermaid diagrams as pictures under strict settings, render no raw HTML and fetch no remote pictures.
+
+Deliverables:
+
+- `react/src/notes/` and the two notes pages, with tests (including the editor, in `jsdom`)
+- a check in a real browser: focus and event order differ from `jsdom`
+
+## 14. Web UI: DICOM and the listener
+
+Add a DICOM overview that leads to its sub-pages, and the SCP page: state, settings, and AE titles with their
+callers and destinations, changing one thing at a time.
+
+Deliverables:
+
+- the `dicom` and `dicom/scp` pages and their tests
+
+## 15. Browsing an archive
+
+Let the owner look through a profile's archive: studies, series, instances, images and tags, each sorted and
+paged by the server, with a search that keeps patient names out of addresses. Download files and zips, delete,
+and copy or move to another profile, logging who and how many. §6.1, §8.1 and §14.1.
+
+Deliverables:
+
+- `dicom/repo/browse.py`, `/api/profiles/{profile}/dicom/archive/...`, and the Archives pages
+
+## 16. Vendors and Sectra: library and commands
+
+A vendor is a named integration with one DICOM system, switched on per profile in the document `vendors`. Each
+vendor has a settings document and a C-ECHO check. Sectra adds Uniview launch URLs sealed exactly as §7.1
+describes (compatible with the Sectra .NET shared-secret reference), private study lists, and teaching files
+shared by the profile and changed by their authors, written whole and owner-only. §7 and §13.1.
+
+Deliverables:
+
+- `vendors/{base,registry,common_cli,cli}.py` and `vendors/sectra/` with `launcher/`, `worklists`, `teaching`
+- `vendors sectra settings|status|launch|unseal`
+- tests of the wire format with fixed nonces and times, and of every store limit
+
+## 17. Vendors over the web
+
+Serve the vendor routes only to a profile that has the vendor on. Every signed-in user may launch, but anyone
+who is not the owner only as their own PACS user, taken from their sign-in and never from an editable name.
+Add one anonymous route that opens a sealed query, reads only, and answers the same `404` for a missing profile
+and a vendor that is off. §3, §7 and §8.
+
+Deliverables:
+
+- `/api/profiles/{profile}/vendors/...` including `sectra/{settings,status,launch,worklists,teaching,unseal}`
+
+## 18. Web UI: vendors
+
+Show a Vendors section when the chosen profile has one. For Sectra: status, Launch, Study list and Teaching
+files. Never store or put in the address what is typed there. Open launches in a tab created in the click, with
+an option to reuse it. Export a case as Markdown, PDF (loaded only when asked) or JSON, never with its
+identifiers. §10 and §14.3.
+
+Deliverables:
+
+- `react/src/vendors/` and `pages/vendors/sectra/`, `pdfmake`, their contract entries and tests
+
+## 19. Finding and retrieving Sectra studies
+
+Search Sectra with C-FIND and retrieve one study with C-MOVE to an AE title of this server that serves the
+profile. Refuse what Sectra can't be asked before calling it, explain its status codes, cap the results, and
+refuse a retrieval up front when the listener is off. Over the web this is the owner's only. §7.2.
+
+Deliverables:
+
+- `vendors/sectra/query.py`, `vendors sectra find|retrieve`, `POST .../sectra/studies/{search,retrieve}`
+- the Find studies page, with results kept in memory until sign-out
+- tests in which this app's own listener stands in for Sectra
+
+## 20. Workbench
+
+Build a VS Code extension that shows a sidebar in a trusted window with `fortress.code-workspace` open: start
+and stop each app's server, open its UI and log, show its documents and folders, run each project's checks and
+dev servers, and set up or package. Keep the logic in plain TypeScript tested with Node, and the editor layer
+thin. Never sign in, never install without a dialog, and stop only what it started. §12.
+
+Deliverables:
+
+- `workbench/src/{core,vscode,testing}`, `npm run package` making a `.vsix`
+
+## 21. Release workflow
+
+Set up three branches: `funday` for work (each commit bumps the patch), `evolution` for minor releases
+(tagged) and `main` for closed generations. Write Claude Code skills for planning, committing, releasing,
+reverse-engineering the docs, reviewing, saving memories and resetting history, with the branch-changing steps
+in scripts that stop at the first failure, a secret scan, and a check that the two generated documents are not
+older than the code. Nothing commits unasked and nothing pushes. §17.
+
+Deliverables:
+
+- `.claude/CLAUDE.md`, `.claude/skills/*`, `.claude/scripts/{release,docs-stale,scan-secrets,reset-check}.sh`
+- tests that run the scripts on made-up repositories
+
+## 22. Documentation
+
+Give every project and Python package a short README for its reader: what it is, how to run it, its settings
+and its limits. Keep `docs/` for the documents that guide the next generation, with a README that says which is
+which.
+
+Deliverables:
+
+- the READMEs, `docs/README.md`, and `docs/ARCHITECTURE.md` and `docs/IMPLEMENTATION_PROMPTS.md` regenerated
+  from the finished source

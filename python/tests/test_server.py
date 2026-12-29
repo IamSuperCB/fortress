@@ -133,6 +133,20 @@ def test_the_answer_is_read_by_the_event_loop(
     assert capsys.readouterr().out == "Stop the test server? [Y/n] "
 
 
+def test_a_server_in_the_background_is_not_asked(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """Reading the terminal then would stop it when someone next types in that shell."""
+    monkeypatch.setattr(os, "tcgetpgrp", lambda number: os.getpgrp() + 1)
+    read, write = os.pipe()
+    try:
+        assert asked_of(monkeypatch, lambda: read) == [True]
+    finally:
+        os.close(read)
+        os.close(write)
+    assert capsys.readouterr().out == ""
+
+
 @pytest.mark.parametrize("name", [os.devnull, "answers.txt"])
 def test_an_input_nobody_can_answer_through(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str

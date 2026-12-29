@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 
-import { api } from '../api.ts'
-import { Notice } from '../Notice.tsx'
+import { api } from '../../api.ts'
+import { Notice } from '../../Notice.tsx'
 import {
   REPO_TYPES,
   settingsChanges,
@@ -9,7 +9,7 @@ import {
   type ScpSettings,
   type SettingsForm,
 } from './state.ts'
-import { useAction } from './useAction.ts'
+import { useAction } from '../../useAction.ts'
 
 const FIELDS = [
   ['host', 'Address to listen on'],

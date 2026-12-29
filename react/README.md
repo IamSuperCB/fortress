@@ -16,11 +16,25 @@ The development server needs its app running (`uv run solitude serve` in `python
 
 ## What it shows
 
-- **Core:** Health, Settings, OS, Paths, Config, Notes and DICOM.
+- **Core:** Health, Settings, OS, Paths, Config, Notes and DICOM. DICOM leads to its own pages: **SCP**, the listener
+  with its settings and AE titles, and **Archives**.
+- **DICOM Archives**, of the profile picked in the sidebar: its studies, their series and instances, an instance's
+  image and tags. A study, series or instance can be downloaded or deleted, and a study or series copied or moved to
+  another profile. The boxes above the studies (patient name and ID, accession number, modality and date) match part
+  of a value in any case, unlike `dicom archive`'s filters, and what is typed in them stays out of the address. A
+  download is held in the browser before it is saved, so a study of many gigabytes is too much for it.
+- Every table there is sorted by the heading clicked and shown a page at a time, of 25, 50 or 100 rows. The server
+  does both, so only one page reaches the browser, though it reads the whole index to find it. Sorted tags keep what a
+  sequence holds under it. How each list was left is kept until the page is reloaded or the profile changed.
 - **Profile**, for the one chosen: Paths, Config and Notes.
+- **Vendors**, shown when the chosen profile has one switched on. **Sectra** shows what it is set to and whether it
+  answers, and has **Launch** (a sealed URL to copy, open or unseal), **Study list** (your own worklists) and
+  **Teaching files** (cases shared by everyone using the profile, exported as Markdown, PDF or JSON without their
+  identifiers), and **Find studies** (search Sectra and retrieve a study into the profile's DICOM archive). See
+  [In the web UI](../python/src/iamsupercb/vendors/README.md#in-the-web-ui).
 
-In `multitude`, only the server's own account sees Settings, Paths, Config and DICOM, and the folders registered
-for notes.
+In `multitude`, only the server's own account sees Settings, Paths, Config, DICOM and Find studies, and the folders
+registered for notes.
 
 ## Notes
 
@@ -50,9 +64,14 @@ for notes.
 | `auth.ts`, `api.ts` | The session, and calls with its token, renewed when it runs out |
 | `sync.ts` and `Sync*.tsx` | Telling a tab that it has fallen behind the server |
 | `route.ts` | The page shown, named after `#` in the address |
-| `pages/`, `notes/`, `dicom/` | The pages and their parts |
+| `pages/`, `notes/`, `dicom/`, `vendors/` | The pages and their parts. A page under DICOM has its own folder in `dicom/`, a vendor in `vendors/` |
+| `useApiResource.ts`, `useAction.ts`, `download.ts` | Reading from the server, changing it, and saving a file |
 | `dom.ts` | A stand-in page for the tests that need a browser's |
 
 `node --test` runs `.ts` files as they are, but not `.tsx`. So logic that is tested lives in `.ts` files.
+
+The PDF library and its font (`pdfmake`, with Roboto under the SIL Open Font License) are large, so they are fetched
+only when a PDF is asked for. The build's list of licences names `pdfmake`, but not the libraries already packed into
+the file it ships, such as PDFKit.
 
 `public/LICENSE.txt` is a copy of the repository's `LICENSE`, so that each build includes it.

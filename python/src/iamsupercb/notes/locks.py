@@ -23,8 +23,10 @@ class Checkout:
 
 @contextlib.contextmanager
 def held(folder: Path) -> Iterator[None]:
-    """Take turns with every other process and thread that changes these notes."""
-    make_private_dirs(folder)
+    """Take turns with every other process and thread that changes these notes. The folder is
+    `<core or profile>/ephemeral/<name>`."""
+    # The core's or the profile's own folder is not made: a deleted profile stays deleted.
+    make_private_dirs(folder, within=folder.parent.parent)
     with locked(folder / ".lock"):
         yield
 

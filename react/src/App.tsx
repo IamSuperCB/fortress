@@ -4,9 +4,12 @@ import { api } from './api.ts'
 import { session } from './auth.ts'
 import { ErrorBoundary } from './ErrorBoundary.tsx'
 import { Loadable } from './Loadable.tsx'
+import { Notice } from './Notice.tsx'
 import { clearDrafts, hasDrafts, LEAVING, userDrafts } from './notes/drafts.ts'
 import { Login } from './pages/core/auth/Login.tsx'
 import { Config } from './pages/core/Config.tsx'
+import { Archives } from './pages/core/dicom/Archives.tsx'
+import { Scp } from './pages/core/dicom/Scp.tsx'
 import { Dicom } from './pages/core/Dicom.tsx'
 import { Health } from './pages/core/Health.tsx'
 import { Notes } from './pages/core/Notes.tsx'
@@ -16,15 +19,21 @@ import { Settings } from './pages/core/Settings.tsx'
 import { Config as ProfileConfig } from './pages/profiles/Config.tsx'
 import { Notes as ProfileNotes } from './pages/profiles/Notes.tsx'
 import { Paths as ProfilePaths } from './pages/profiles/Paths.tsx'
+import { FindStudies } from './pages/vendors/sectra/FindStudies.tsx'
+import { Launch } from './pages/vendors/sectra/Launch.tsx'
+import { Status } from './pages/vendors/sectra/Status.tsx'
+import { StudyList } from './pages/vendors/sectra/StudyList.tsx'
+import { Teaching } from './pages/vendors/sectra/Teaching.tsx'
 import { pickProfile, rememberedProfile, rememberProfile } from './profile.ts'
 import { ProfilePicker } from './ProfilePicker.tsx'
-import { formatRoute, PAGES, type Route } from './route.ts'
+import { formatRoute, PAGES, SUBPAGES, type Route } from './route.ts'
 import { SyncBanner } from './SyncBanner.tsx'
 import { SyncStatusLine } from './SyncStatusLine.tsx'
 import { ThemeSwitch } from './ThemeSwitch.tsx'
 import { pageTitle } from './title.ts'
-import { useApiResource } from './useApiResource.ts'
+import { useApiResource, type Resource } from './useApiResource.ts'
 import { goTo, useRoute } from './useRoute.ts'
+import type { Vendors } from './vendors/types.ts'
 
 interface Principal {
   subject: string
@@ -40,6 +49,21 @@ const NAMES: Record<string, string> = {
   config: 'Config',
   notes: 'Notes',
   dicom: 'DICOM',
+  scp: 'SCP',
+  archives: 'Archives',
+  sectra: 'Sectra',
+  launch: 'Launch',
+  studies: 'Study list',
+  teaching: 'Teaching files',
+  find: 'Find studies',
+}
+
+/** The pages under a page that are offered to the server's own account only. */
+const OWNER_ONLY = ['find']
+
+/** Whether a page is of one profile: the one in its address, else the one picked. */
+function ofProfile({ section, sub }: { section: Route['section']; sub?: string }): boolean {
+  return section === 'profile' || section === 'vendors' || sub === 'archives'
 }
 
 export function App() {
@@ -85,10 +109,18 @@ function SignedIn() {
   const [remembered, setRemembered] = useState(rememberedProfile)
   const names = profiles.data?.names ?? []
   // The address wins, so that a reload shows the profile it showed.
-  const asked = route.section === 'profile' ? route.params.profile : undefined
+  const asked = ofProfile(route) ? route.params.profile : undefined
   const profile = asked && names.includes(asked) ? asked : pickProfile(remembered, names)
   const user = who.data?.subject
-  const label = NAMES[route.page] ?? route.page
+  // What the chosen profile has switched on, which decides what the sidebar offers.
+  const vendors = useApiResource(`vendors:${profile ?? ''}`, () =>
+    profile
+      ? api<Vendors>('vendors', { params: { profile } })
+      : Promise.resolve({ enabled: [], owner: false }),
+  )
+  const offered = PAGES.vendors.filter((name) => vendors.data?.enabled.includes(name))
+  const shown = route.sub ? [route.page, route.sub] : [route.page]
+  const label = shown.map((each) => NAMES[each] ?? each).join(' ')
 
   useEffect(() => {
     document.title = pageTitle(label)
@@ -97,23 +129,40 @@ function SignedIn() {
   function choose(name: string) {
     rememberProfile(name)
     setRemembered(name)
-    if (route.section === 'profile') goTo({ ...route, params: { profile: name } })
+    // What was shown of the other profile is left behind: its study, say, or its note.
+    if (ofProfile(route)) goTo({ ...route, params: { profile: name } })
   }
 
-  const links = (section: Route['section']) => (
+  const link = (section: Route['section'], page: string, sub?: string) => (
+    <a
+      href={formatRoute({
+        section,
+        page,
+        sub,
+        params: ofProfile({ section, sub }) && profile ? { profile } : {},
+      })}
+      aria-current={
+        route.section === section && route.page === page && route.sub === sub ? 'page' : undefined
+      }
+    >
+      {NAMES[sub ?? page]}
+    </a>
+  )
+
+  const links = (section: Route['section'], pages: readonly string[] = PAGES[section]) => (
     <ul>
-      {PAGES[section].map((page) => (
+      {pages.map((page) => (
         <li key={page}>
-          <a
-            href={formatRoute({
-              section,
-              page,
-              params: section === 'profile' && profile ? { profile } : {},
-            })}
-            aria-current={route.section === section && route.page === page ? 'page' : undefined}
-          >
-            {NAMES[page]}
-          </a>
+          {link(section, page)}
+          {SUBPAGES[page] && (
+            <ul>
+              {SUBPAGES[page]
+                .filter((sub) => vendors.data?.owner || !OWNER_ONLY.includes(sub))
+                .map((sub) => (
+                  <li key={sub}>{link(section, page, sub)}</li>
+                ))}
+            </ul>
+          )}
         </li>
       ))}
     </ul>
@@ -141,12 +190,25 @@ function SignedIn() {
           <h2>Profile</h2>
           {profile && <ProfilePicker names={names} chosen={profile} onChoose={choose} />}
           {links('profile')}
+          {offered.length > 0 && (
+            <>
+              <h2>Vendors</h2>
+              {links('vendors', offered)}
+            </>
+          )}
+          {vendors.error && <p className="problem">Vendors: {vendors.error}</p>}
         </nav>
         <main>
-          <ErrorBoundary key={`${route.section}/${route.page}`}>
+          <ErrorBoundary key={`${route.section}/${route.page}/${route.sub ?? ''}`}>
             <Loadable resource={who}>
               {(principal) => (
-                <Page route={route} user={principal.subject} profile={profile} />
+                <Page
+                  app={health.data?.app ?? 'solitude'}
+                  route={route}
+                  user={principal.subject}
+                  profile={profile}
+                  vendors={vendors}
+                />
               )}
             </Loadable>
           </ErrorBoundary>
@@ -160,14 +222,28 @@ function SignedIn() {
 }
 
 function Page({
+  app,
   route,
   user,
   profile,
+  vendors,
 }: {
+  app: string
   route: Route
   user: string
   profile: string | null
+  vendors: Resource<Vendors>
 }) {
+  if (route.section === 'vendors') {
+    if (!profile) return <p className="muted">Loading the profiles…</p>
+    return (
+      <Loadable resource={vendors}>
+        {(found) => (
+          <Sectra key={profile} app={app} profile={profile} sub={route.sub} vendors={found} />
+        )}
+      </Loadable>
+    )
+  }
   if (route.section === 'profile') {
     if (!profile) return <p className="muted">Loading the profiles…</p>
     if (route.page === 'paths') return <ProfilePaths profile={profile} />
@@ -186,8 +262,43 @@ function Page({
     case 'notes':
       return <Notes user={user} route={route} />
     case 'dicom':
-      return <Dicom />
+      if (route.sub === 'scp') return <Scp />
+      if (route.sub !== 'archives') return <Dicom />
+      if (!profile) return <p className="muted">Loading the profiles…</p>
+      return <Archives key={profile} profile={profile} params={route.params} />
     default:
       return <Health />
   }
+}
+
+/** A Sectra page, made anew for another profile, so nothing typed or said carries over. */
+function Sectra({
+  app,
+  profile,
+  sub,
+  vendors: { enabled, owner },
+}: {
+  /** The command that switches it on. */
+  app: string
+  profile: string
+  sub: string | undefined
+  vendors: Vendors
+}) {
+  if (!enabled.includes('sectra')) {
+    return (
+      <Notice>
+        The profile {profile} has not switched Sectra on. Switch it on, then reload:{' '}
+        <code>{`${app} -p ${profile} config set vendors --json '{"enabled": ["sectra"]}'`}</code>
+      </Notice>
+    )
+  }
+  if (sub === 'launch') return <Launch profile={profile} owner={owner} />
+  if (sub === 'studies') return <StudyList profile={profile} owner={owner} />
+  if (sub === 'teaching') return <Teaching profile={profile} />
+  if (sub === 'find') {
+    // The server refuses anyone else; this says so before a form is filled in.
+    if (!owner) return <Notice>Only the server’s own account can search Sectra.</Notice>
+    return <FindStudies profile={profile} />
+  }
+  return <Status profile={profile} owner={owner} />
 }

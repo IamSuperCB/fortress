@@ -26,7 +26,8 @@ def repo(tmp_path: Path) -> HierarchicalRepo:
     repo.index = ArchiveIndex(repo.root, repo.depth, clock=lambda: time.time_ns() + LATER)
     repo.store(instance())
     repo.store(instance("1.2.3.1.2"))
-    repo.store(instance("2.2.2.2.2", "2.2", "2.2.2", PatientID="TEST-2", Modality="CT"))
+    other = {"PatientID": "TEST-2", "Modality": "CT", "AccessionNumber": "ACC-2"}
+    repo.store(instance("2.2.2.2.2", "2.2", "2.2.2", **other))
     return repo
 
 
@@ -60,8 +61,11 @@ def test_only_candidates_are_read(repo: HierarchicalRepo, reads: list[str]) -> N
     assert reads == ["2.2.2.2.2.dcm"]
     reads.clear()
     # An attribute the index doesn't hold narrows nothing.
-    assert uids(repo.find(query(AccessionNumber="*"))) == uids(repo.find(Dataset()))
+    assert uids(repo.find(query(InstitutionName="*"))) == uids(repo.find(Dataset()))
     assert len(reads) == 6
+    reads.clear()
+    assert uids(repo.find(query(AccessionNumber="ACC-*"))) == ["2.2.2.2.2"]
+    assert reads == ["2.2.2.2.2.dcm"]
 
 
 def test_the_index_is_private(repo: HierarchicalRepo) -> None:

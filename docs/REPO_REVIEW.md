@@ -1,6 +1,7 @@
 # Repository review
 
-Findings from `/review-repo`. A fixed finding keeps its entry and is marked `[FIXED <date>]`.
+Findings from `/review-repo`. A fixed finding keeps its entry and is marked `[FIXED <date>]`; one
+left as it is by decision, `[ACCEPTED <date>]`.
 
 **How each was checked.** *Reproduced*: run again during this review, with synthetic data in a throwaway data
 folder. *Read*: confirmed in the source, not run (where a review agent did run it, the entry says so).
@@ -31,6 +32,10 @@ folder. *Read*: confirmed in the source, not run (where a review agent did run i
 - **2026-12-27, fixes on top of `1bd7747`.** Fixed: M19, M20, M21 and M22, each with tests that fail on the old code.
   Baseline: `react` 101 tests, types and build clean; nothing outside `react/` and the documents changed. New: L44,
   seen while trying them. No new sweep was made. Open: 1 partial (L8), 2 Medium, 18 Low, 3 test gaps.
+- **2026-12-27, fixes on top of `6413a01` (`v0.2.0`).** Fixed: M17, M24, L8, L27 to L34, L36 to L44, T8, T9 and T10;
+  L35 is left as it is, by decision. Each code fix has tests that fail on the old code. Baseline: Python 1397 tests at
+  99%, `react` 108; ruff, format, lock and the web build clean. `chromium` and `workbench` are unchanged. No new sweep
+  was made. Open: none.
 
 ## Critical
 
@@ -168,10 +173,11 @@ folder. *Read*: confirmed in the source, not run (where a review agent did run i
 - **M16 [FIXED 2026-12-26] `hard-reset-git-repo` can destroy stashes.** `.claude/skills/hard-reset-git-repo/SKILL.md:22-24`.
   It checks branches, remotes and status, not `git stash list` or tags, and deleting `.git` loses them. *Read.*
   *Fixed:* `reset-check.sh` makes stashes and other worktrees a reason to stop, and names the tags that would be lost.
-- **M17 [OPEN] Disabling the listener does not end a TLS connection that has not shaken hands.**
+- **M17 [FIXED 2026-12-27] Disabling the listener does not end a TLS connection that has not shaken hands.**
   `python/src/iamsupercb/dicom/scp/server.py:388`. `stop()` ends only what already has an association. A caller that had
   connected can still shake hands and store, with status 0, after `disable` or (read) after every AE title is removed.
   Fix: also shut down the waiting sockets. *Reproduced.*
+  *Fixed:* `disable`, and removing every AE title, also end each connection still waiting to ask.
 - **M18 [FIXED 2026-12-27] A password in a URL that begins with `#` or `?` is shown.** `python/src/iamsupercb/config.py:44`.
   `config show` and `GET /api/core/config/{name}` print it. `v0.1.0` hid it: broken by the fix for L6. Also shown, as
   before: the password after a user name that holds `@`, and a token given as `https://<token>:@host`. Fix: apply the
@@ -207,11 +213,13 @@ folder. *Read*: confirmed in the source, not run (where a review agent did run i
   only. Fix before the release: `release.sh backup funday`. *Read; the reviewer reproduced it on a copy.*
   *Fixed:* The skill backs up through that script. On a copy of this repository it kept the older branch as
   `funday-backup-2198ec5`.
-- **M24 [OPEN] The printed force-push can delete commits on `origin/funday`.**
+- **M24 [FIXED 2026-12-27] The printed force-push can delete commits on `origin/funday`.**
   `.claude/skills/squash-funday-to-evolution/SKILL.md:94`, `:168`; the same in `squash-evolution-to-main`. The skill
   fetches, compares only `evolution`, and prints `--force-with-lease`, which a fetch just before satisfies, so a commit
   pushed from elsewhere is dropped. There is none now. Fix: stop if `origin/funday` holds a commit that `funday` and its
   backup lack. *Read.*
+  *Fixed:* `release.sh check-remote` stops when `origin` holds a commit that neither the branch nor a backup of it
+  holds. Both squash skills run it, and the force-push it prints names the commit it expects to replace.
 
 ## Low/Informational
 
@@ -237,10 +245,11 @@ folder. *Read*: confirmed in the source, not run (where a review agent did run i
 - **L7 [FIXED 2026-12-27]** `<app> <group> --help` creates the data folders. `python/src/iamsupercb/commands.py:146-165`. Known
   since step 3. *Read.*
   *Fixed:* The data folders are made when first used, not when an app is chosen.
-- **L8 [OPEN]** The Microsoft allowed list also matches `preferred_username` and `email`, which can change.
+- **L8 [FIXED 2026-12-27]** The Microsoft allowed list also matches `preferred_username` and `email`, which can change.
   `python/src/iamsupercb/fastapi/auth/methods/msal.py:25`. Inherited; needs a real tenant to judge. *Read.*
-  *Partly fixed 2026-12-27:* `email` is no longer matched. `preferred_username` still is, until a real tenant shows
-  which claims arrive.
+  *Fixed:* Only `oid` and `upn` are matched, and a refusal logs the object ID. A list of names that are not `upn`
+  admits nobody now. A sign-in admitted by such a name before can still renew while the name stays listed. Not tried
+  against a real tenant.
 - **L9 [FIXED 2026-12-27]** A `422` for a bad transfer syntax repeats what was sent, against the promise at
   `python/src/iamsupercb/fastapi/app.py:37`. From `python/src/iamsupercb/dicom/transfer_syntaxes.py:29`. *Read.*
   *Fixed:* A model's refusal of a transfer syntax quotes nothing. The command line's `--transfer-syntax` still does.
@@ -308,62 +317,86 @@ folder. *Read*: confirmed in the source, not run (where a review agent did run i
   `.claude/skills/squash-evolution-to-main/SKILL.md:79`. It says so and shows the old tip. *Read.*
   *Fixed:* Both backups are made by `release.sh backup`, which first keeps an older one that would lose commits as
   `<branch>-backup-<commit>`.
-- **L27 [OPEN]** A hand-made link in a shared notes folder lets another user take over a note.
+- **L27 [FIXED 2026-12-27]** A hand-made link in a shared notes folder lets another user take over a note.
   `python/src/iamsupercb/notes/store.py:244`, `:256`. The creator is recorded by the path asked for, so `alias/plan.md`
   has none: whoever checks it out may make it private or delete it. Fix: refuse when the resolved path differs.
   *Reproduced.*
-- **L28 [OPEN]** A note whose name is 249 bytes or more reports failure when shared or deleted, though it was.
+  *Fixed:* The creator of a shared note is recorded and checked under the note's real path, so a linked folder stays
+  usable.
+- **L28 [FIXED 2026-12-27]** A note whose name is 249 bytes or more reports failure when shared or deleted, though it was.
   `python/src/iamsupercb/notes/store.py:397`, `:482`. `<name>.assets` is too long a name. Sharing also leaves the
   check-out recorded under the old place. *Reproduced.*
-- **L29 [OPEN]** Adding a notes location whose folder name is not UTF-8 ends in a traceback.
+  *Fixed:* A note whose assets folder can't be named has none, so sharing and deleting it succeed.
+- **L29 [FIXED 2026-12-27]** Adding a notes location whose folder name is not UTF-8 ends in a traceback.
   `python/src/iamsupercb/notes/locations.py:107`. *Reproduced.*
-- **L30 [OPEN]** Any failed write in the data folder, a full disk included, says it "can't keep that file private".
+  *Fixed:* Such a folder is refused in one line.
+- **L30 [FIXED 2026-12-27]** Any failed write in the data folder, a full disk included, says it "can't keep that file private".
   `python/src/iamsupercb/notes/store.py:277`. *Reproduced.*
-- **L31 [OPEN]** A deleted profile comes back, empty, when a view opened before the deletion saves.
+  *Fixed:* A failed write gives the system's own reason.
+- **L31 [FIXED 2026-12-27]** A deleted profile comes back, empty, when a view opened before the deletion saves.
   `python/src/iamsupercb/notes/locks.py:27`. The save fails, but the folder is made again. Fix: pass `within=` to
   `make_private_dirs`, as for M1. *Reproduced.*
-- **L32 [OPEN]** A used refresh token can be traded again at the moment it expires.
+  *Fixed:* A view of a deleted profile makes none of its folders again.
+- **L32 [FIXED 2026-12-27]** A used refresh token can be traded again at the moment it expires.
   `python/src/iamsupercb/fastapi/auth/stores.py:78`. Expiry is checked before the lock, and the record of its use is
   dropped after it. Needs a stolen, used token and timing to the millisecond. Fix: refuse an expired one under the
   lock. *Reproduced with a stand-in clock.*
-- **L33 [OPEN]** A background server sent `kill -INT` stops when someone next types in that shell.
+  *Fixed:* An expired token is refused under the lock that records its use.
+- **L33 [FIXED 2026-12-27]** A background server sent `kill -INT` stops when someone next types in that shell.
   `python/src/iamsupercb/lifecycle.py:76`. It reads a terminal it does not own, and job control stops it. `input()`
   would have been stopped too. Fix: take it as yes when not in the foreground. *Reproduced.*
-- **L34 [OPEN]** `dicom scp serve` ignores setting changes while "Stop?" is open.
+  *Fixed:* A server in the background is not asked and stops. Tried on a real terminal.
+- **L34 [FIXED 2026-12-27]** `dicom scp serve` ignores setting changes while "Stop?" is open.
   `python/src/iamsupercb/lifecycle.py:104`. After `disable` the port stays open until the question is answered. Fix:
   wait with a timeout and keep calling `tick`. *Reproduced.*
-- **L35 [OPEN]** A renewal whose answer is lost, or a reload during it, ends the sign-in. `react/src/api.ts:76`. The tab
+  *Fixed:* The question is read without blocking, and changes are followed while it is open.
+- **L35 [ACCEPTED 2026-12-27]** A renewal whose answer is lost, or a reload during it, ends the sign-in. `react/src/api.ts:76`. The tab
   still holds the used token and sends it again (M8). Drafts stay. Fix: allow an immediate repeat on the server, or
   record it in `DECISIONS.md`. *Read; the reviewer reproduced it.*
-- **L36 [OPEN]** Drawing a diagram fetches outside pictures where there is no content policy.
+  *Kept as it is:* a short time in which a used token still works would serve a stolen one too. Recorded in
+  `DECISIONS.md` and the README.
+- **L36 [FIXED 2026-12-27]** Drawing a diagram fetches outside pictures where there is no content policy.
   `react/src/notes/Mermaid.tsx:20`. The served build blocks it; the development server does not, and
   `docs/DECISIONS.md:108` says a diagram loads nothing. Fix: put the image policy in `index.html` too. *Read; the
   reviewer reproduced it.*
-- **L37 [OPEN]** A pasted or dropped picture is lost, without a word, if the text around it is replaced during the
+  *Fixed:* `react/index.html` carries the served rule for pictures. Tried against `npm run dev` in headless Chrome,
+  with and without it. A diagram that names an outside picture is shown as one that can't be drawn.
+- **L37 [FIXED 2026-12-27]** A pasted or dropped picture is lost, without a word, if the text around it is replaced during the
   upload. `react/src/notes/rich.ts:135`. The library's placeholder goes with the text. Fix: insert it as for M19.
   *Reproduced.*
-- **L38 [OPEN]** A link appended to a note without a final newline can vanish from view.
+  *Fixed:* The Rich editor takes picture files itself, so their places last through any change. Tried in headless
+  Chrome, with a dropped file and with a paste on a slowed connection.
+- **L38 [FIXED 2026-12-27]** A link appended to a note without a final newline can vanish from view.
   `react/src/notes/arrivals.ts:44`. After a table it is an extra cell; after a code fence it is code. Fix: add a
   newline first. *Reproduced.*
-- **L39 [OPEN]** A draft equal to the saved note can't be discarded. `react/src/notes/NoteView.tsx:105`. If a save's
+  *Fixed:* An empty line goes before a link appended after what could take it in: a table, code or HTML.
+- **L39 [FIXED 2026-12-27]** A draft equal to the saved note can't be discarded. `react/src/notes/NoteView.tsx:105`. If a save's
   answer is lost and saving again meets a `409`, no "Discard changes" is offered, yet the tab counts it as unsaved.
   Fix: forget a draft equal to the note just read. *Reproduced.*
-- **L40 [OPEN]** `"tls": null` on a move destination stops the listener. `python/src/iamsupercb/dicom/remote.py:96`.
+  *Fixed:* A kept copy that matches the note just read is dropped.
+- **L40 [FIXED 2026-12-27]** `"tls": null` on a move destination stops the listener. `python/src/iamsupercb/dicom/remote.py:96`.
   `allowed_callers`, `move_destinations`, `allow_any_caller`, `enabled` and `min_free_mb` refuse `null` too, though
   `dicom/README.md:147` says any field that may be left out may be `null`. *Reproduced.*
-- **L41 [OPEN]** `null` in a settings `PATCH` resets the setting. `python/src/iamsupercb/fastapi/api/core/dicom.py:126`.
+  *Fixed:* `null` is accepted wherever a field may be left out, apart from the listener's own fields that the README
+  now says refuse it.
+- **L41 [FIXED 2026-12-27]** `null` in a settings `PATCH` resets the setting. `python/src/iamsupercb/fastapi/api/core/dicom.py:126`.
   `{"transfer_syntaxes": null}` turns a list of accepted syntaxes into all of them. The command line can't send it.
   Fix: refuse `null` there. *Reproduced at `change_settings`; the route is read.*
-- **L42 [OPEN]** The secret scan passes some secrets. `.claude/scripts/scan-secrets.sh:27-31`. It misses key files with
+  *Fixed:* A change over the web refuses `null`.
+- **L42 [FIXED 2026-12-27]** The secret scan passes some secrets. `.claude/scripts/scan-secrets.sh:27-31`. It misses key files with
   non-ASCII names (git quotes them) or upper-case suffixes, and a token in a binary file. Fix: `core.quotePath=false`,
   `grep -i` on names, `--text` on the diff. *Reproduced.*
-- **L43 [OPEN]** The release script tests can commit to the real repository.
+  *Fixed:* Names are read unquoted and in either case, and a binary file is read as text.
+- **L43 [FIXED 2026-12-27]** The release script tests can commit to the real repository.
   `python/tests/test_release_scripts.py:29`. They pass on `GIT_DIR`, which git sets for hooks and `rebase -x`; this
   repository has no hook now. Fix: drop every `GIT_*` variable. *Read; the reviewer reproduced it on a copy.*
-- **L44 [OPEN]** The Rich editor writes `<br />` for an empty line, and the preview shows it as text.
+  *Fixed:* The tests drop every `GIT_*` variable.
+- **L44 [FIXED 2026-12-27]** The Rich editor writes `<br />` for an empty line, and the preview shows it as text.
   `react/src/notes/rich.ts` (the library's commonmark preset, `remarkPreserveEmptyLinePlugin`). It comes of pressing
   Enter twice, or of deleting or moving a picture that had a paragraph to itself. Fix: leave that plugin out, or hide
   the tag in the preview; neither was tried. *Reproduced in headless Chrome.*
+  *Fixed:* The preview shows a `<br />` that stands alone as an empty line; other HTML stays text. The Rich editor
+  still writes it. Tried in headless Chrome.
 
 ## Architecture/Doc Consistency
 
@@ -439,11 +472,12 @@ folder. *Read*: confirmed in the source, not run (where a review agent did run i
   `--check` leaves the machine unchanged (L21).
   *Fixed:* The stash check and the backups are scripts with tests, and `--check` is tested with stand-ins. The rest of
   the skills' text is instructions a model reads, and stays untested.
-- **T8 [OPEN]** No DICOM test sends part of a message and goes quiet, decompresses a `YBR_FULL_422` JPEG, or disables
+- **T8 [FIXED 2026-12-27]** No DICOM test sends part of a message and goes quiet, decompresses a `YBR_FULL_422` JPEG, or disables
   with a handshake pending. This hid C1, H2, H3 and M17. *Read.*
-  *Partly fixed 2026-12-27:* The first two are tested. Disabling with a handshake pending (M17) is not.
-- **T9 [OPEN]** No test lets a save end after its note was left and opened again, or has a selection, Share or a drag
+  *Fixed:* Disabling with a handshake pending is tested too.
+- **T9 [FIXED 2026-12-27]** No test lets a save end after its note was left and opened again, or has a selection, Share or a drag
   during a Rich upload. This hid H4, M19, M20 and M22. *Read.*
-  *Partly fixed 2026-12-27:* Late saves are tested. A Rich upload with a selection, Share or a drag is not.
-- **T10 [OPEN]** No test signs in again after building the Microsoft client failed, so nothing would catch a lock left
+  *Fixed:* A drop during a Rich upload is tested, and tests from the earlier fixes cover a selection, Share and a drag.
+- **T10 [FIXED 2026-12-27]** No test signs in again after building the Microsoft client failed, so nothing would catch a lock left
   held (`python/src/iamsupercb/fastapi/auth/methods/msal.py:97`). *Read.*
+  *Fixed:* A test signs in again after a failed connection; it fails when the lock is left held.

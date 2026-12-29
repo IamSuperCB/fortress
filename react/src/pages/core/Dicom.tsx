@@ -1,56 +1,29 @@
-import { useEffect } from 'react'
+import { formatRoute } from '../../route.ts'
 
-import { api } from '../../api.ts'
-import { AeTitles } from '../../dicom/AeTitles.tsx'
-import { Listener } from '../../dicom/Listener.tsx'
-import { SettingsSection } from '../../dicom/SettingsSection.tsx'
-import type { AeTitle, ScpSettings, ScpStatus } from '../../dicom/state.ts'
-import { Loadable } from '../../Loadable.tsx'
-import { useApiResource } from '../../useApiResource.ts'
-
+/** What there is under DICOM. */
 export function Dicom() {
-  const status = useApiResource('scpStatus', () => api<ScpStatus>('scpStatus'))
-  const settings = useApiResource('scpSettings', () => api<ScpSettings>('scpSettings'))
-  const titles = useApiResource('aeTitles', () => api<{ ae_titles: AeTitle[] }>('aeTitles'))
-  const profiles = useApiResource('profiles', () => api<{ names: string[] }>('profiles'))
-  const reload = () => {
-    status.reload()
-    settings.reload()
-    titles.reload()
-  }
-
-  // Associations come and go, and the command line changes the same settings.
-  const again = status.reload
-  useEffect(() => {
-    const timer = setInterval(() => {
-      if (document.visibilityState === 'visible') again()
-    }, 5000)
-    return () => clearInterval(timer)
-  }, [again])
-
-  // In `multitude` anyone but the server's own account is refused, and this says so once.
+  const to = (sub: string) => formatRoute({ section: 'core', page: 'dicom', sub, params: {} })
   return (
     <section>
       <h2>DICOM</h2>
-      <Loadable resource={status}>
-        {(found) => (
-          <>
-            <Listener status={found} onChanged={reload} />
-            <Loadable resource={settings}>
-              {(values) => <SettingsSection settings={values} onChanged={reload} />}
-            </Loadable>
-            <Loadable resource={titles}>
-              {({ ae_titles }) => (
-                <AeTitles
-                  titles={ae_titles}
-                  profiles={profiles.data?.names ?? []}
-                  onChanged={reload}
-                />
-              )}
-            </Loadable>
-          </>
-        )}
-      </Loadable>
+      <div className="card">
+        <h3>
+          <a href={to('scp')}>SCP</a>
+        </h3>
+        <p>
+          The listener that other DICOM systems send to and query: whether it is on, its settings
+          and its AE titles.
+        </p>
+      </div>
+      <div className="card">
+        <h3>
+          <a href={to('archives')}>Archives</a>
+        </h3>
+        <p>
+          What the chosen profile’s archive holds: look at its studies and images, download, copy,
+          move and delete.
+        </p>
+      </div>
     </section>
   )
 }

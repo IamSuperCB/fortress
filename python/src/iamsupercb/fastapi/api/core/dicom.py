@@ -1,20 +1,18 @@
 """`/api/core/dicom`: the listener's status, settings and AE titles. A change is the same one the
 command line makes, and no answer holds a server path."""
 
-import contextlib
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict
 
-from iamsupercb.dicom.errors import DicomConflictError, DicomNotFoundError, InvalidValueError
 from iamsupercb.dicom.remote import AllowedCaller, Destination
 from iamsupercb.dicom.repo.factory import RepoType
 from iamsupercb.dicom.scp import ae_titles
 from iamsupercb.dicom.scp.service import ScpStatus, restarts_listener
 from iamsupercb.dicom.scp.settings import AeTitle, ScpSettings, load_scp_settings
-from iamsupercb.errors import ProfileError
+from iamsupercb.fastapi.api.dicom import answered
 from iamsupercb.fastapi.auth.dependencies import require_auth
 from iamsupercb.fastapi.auth.principal import Principal
 from iamsupercb.log import get_logger
@@ -67,26 +65,11 @@ class AnyCaller(_Body):
     allow: bool
 
 
-@contextlib.contextmanager
-def _answered() -> Iterator[None]:
-    """Answer a refused change with its status."""
-    try:
-        yield
-    except DicomNotFoundError as error:
-        raise HTTPException(404, str(error)) from None
-    except DicomConflictError as error:
-        raise HTTPException(409, str(error)) from None
-    except InvalidValueError as error:
-        raise HTTPException(422, str(error)) from None
-    except ProfileError:
-        raise HTTPException(404, "No such profile.") from None
-
-
 def _change(
     request: Request, who: Principal, what: str, change: Callable[[], ae_titles.Change]
 ) -> ae_titles.Change:
     """Make a change, say who made it, and have the listener follow at once."""
-    with _answered():
+    with answered():
         before, after = change()
     if after != before:
         logger.info("DICOM SCP %s by %r (%s)", what, who.display, who.method)
@@ -126,6 +109,9 @@ def change_settings(request: Request, who: Who, body: SettingsChange) -> dict[st
     changes = body.model_dump(mode="json", exclude_unset=True)
     if not changes:
         raise HTTPException(422, "Nothing to change.")
+    # In the document `null` is a setting left unset, which here would put back its default.
+    if nulls := sorted(name for name, value in changes.items() if value is None):
+        raise HTTPException(422, f"not valid: {', '.join(nulls)}")
     said = ", ".join(f"{name}={value!r}" for name, value in changes.items())
     before, after = _change(
         request,

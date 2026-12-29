@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import select
 import signal
 import socket
 import sys
@@ -46,20 +47,32 @@ def _means_yes(answer: str) -> bool:
     return answer.strip().lower() not in {"n", "no"}
 
 
-def confirm_exit(label: str) -> bool:
-    """Ask whether to stop, taking anything but no, or no way to answer, as yes."""
+def _in_background() -> bool:
+    """Whether standard input is a terminal that another job has: reading it would stop this
+    process until that job ends."""
     try:
-        answer = input(_question(label))
-    except (EOFError, KeyboardInterrupt, OSError, RuntimeError, ValueError):
-        return True
-    return _means_yes(answer)
+        return os.tcgetpgrp(sys.stdin.fileno()) != os.getpgrp()
+    except (AttributeError, OSError, ValueError):
+        return False  # not a terminal
+
+
+def _typed() -> str | None:
+    """The line typed in answer, or `None` while there is none. It is empty when the input has
+    ended, or there is none to read."""
+    try:
+        number = sys.stdin.fileno()
+        if not select.select([number], [], [], 0)[0]:
+            return None
+        return os.read(number, 1024).decode(errors="replace").partition("\n")[0]
+    except (AttributeError, OSError, ValueError):
+        return ""
 
 
 def ask_to_exit(
     loop: asyncio.AbstractEventLoop, label: str, decided: Callable[[bool], None]
 ) -> None:
-    """`confirm_exit` for a program that runs on an event loop, which goes on while the question
-    is open. `decided` is told the answer."""
+    """Ask whether to stop, on an event loop that goes on while the question is open. `decided`
+    is told the answer: anything but no, or no way to answer, is yes."""
 
     def read() -> None:
         loop.remove_reader(number)
@@ -69,6 +82,9 @@ def ask_to_exit(
             answer = ""  # as for the end of the input
         decided(_means_yes(answer.partition("\n")[0]))
 
+    if _in_background():
+        decided(True)
+        return
     try:
         print(_question(label), end="", flush=True)
         number = sys.stdin.fileno()
@@ -79,8 +95,8 @@ def ask_to_exit(
 
 
 def run_until_stopped(label: str, tick: Callable[[], None], interval: float) -> None:
-    """Call `tick` every `interval` seconds until `SIGTERM`, or Ctrl+C and a yes to stopping.
-    For the main thread."""
+    """Call `tick` every `interval` seconds until `SIGTERM`, or Ctrl+C and a yes to stopping,
+    also while that question is open. For the main thread."""
     interrupted = terminated = asking = False
 
     # The signal only leaves a note, so that it can't cut `tick` off halfway.
@@ -90,8 +106,6 @@ def run_until_stopped(label: str, tick: Callable[[], None], interval: float) -> 
             interrupted = True
         else:  # a service manager can't answer a question
             terminated = True
-        if asking:
-            raise KeyboardInterrupt  # ends the open question
 
     previous = {number: signal.signal(number, note) for number in (signal.SIGINT, signal.SIGTERM)}
     try:
@@ -99,16 +113,16 @@ def run_until_stopped(label: str, tick: Callable[[], None], interval: float) -> 
         while not terminated:
             time.sleep(min(0.2, interval))
             if interrupted:
-                interrupted, asking = False, True
-                try:
-                    stop = confirm_exit(label)
-                except KeyboardInterrupt:
-                    stop = True
-                finally:
-                    asking = False
-                if stop:
+                interrupted = False
+                if asking or _in_background():  # a second Ctrl+C means yes
                     return
-            elif not terminated and time.monotonic() >= due:
+                print(_question(label), end="", flush=True)
+                asking = True
+            if asking and (answer := _typed()) is not None:
+                if _means_yes(answer):
+                    return
+                asking = False
+            if not terminated and time.monotonic() >= due:
                 tick()
                 due = time.monotonic() + interval
     finally:

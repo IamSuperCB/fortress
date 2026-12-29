@@ -114,6 +114,10 @@ def _usable_folder(path: str) -> Path:
         overlaps = _holds(folder, data) or _holds(data, folder)
     except (OSError, RuntimeError):
         raise NoteNotFoundError("that folder is not there") from None
+    try:
+        str(folder).encode()
+    except UnicodeEncodeError:
+        raise NoteError("that folder's name is not UTF-8, so it can't be recorded") from None
     if overlaps:
         # The data folder holds secrets and private notes.
         raise NoteForbiddenError(

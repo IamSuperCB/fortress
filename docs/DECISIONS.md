@@ -150,7 +150,14 @@ Made on 2026-12-25.
 | M8 | A used refresh token that comes back ends its sign-in, and so does signing out with any token of it. A sign-in can be renewed for 30 days (`session_expire_minutes`) | Whoever renewed first with a stolen token kept it for good. A duplicated browser tab shares its token, so both tabs are signed out: the cost of catching a stolen one |
 | M8 | Tokens made before this are refused, so everyone signs in once more | They name no sign-in |
 | M7 | While the Microsoft client is being built, other sign-ins are refused, not queued | Each waiting request holds one of the server's threads |
-| L8 | `email` no longer admits anyone to the allowed list; `preferred_username` still does, until a real tenant shows which claims arrive | Entra does not verify `email` |
+| L8 | Only the object ID (`oid`) or `upn` of a sign-in puts someone on the allowed list, not `email` or `preferred_username`. A refusal logs the object ID | Entra does not verify those two, and they can change. Not tried against a real tenant |
+| L27 | Who created a shared note is recorded under the note's real path, so a folder that is a link stays usable | A link gave a note a second name, under which it had no creator |
+| L33 | A server in the background is not asked: `kill -INT` stops it | It can't read the answer, and trying to stops the process |
+| L35 | A renewal whose answer is lost, or a reload during it, ends the sign-in. No short time in which a used token still works | A stolen token could be used in that time. Signing in again costs less, and unsaved text stays |
+| L36 | `index.html` carries the rule for pictures that the servers send | Mermaid loads a picture a diagram names while it draws, and `npm run dev` sends no rule |
+| L37 | The Rich editor takes pasted and dropped picture files itself, not through the library's upload | The library's place for a picture goes with the text around it |
+| L41 | A settings change over the web refuses `null` | It would put a list of accepted transfer syntaxes back to all of them |
+| L44 | The preview shows a `<br />` that stands alone as an empty line; the Rich editor still writes it | The library says empty lines are lost on reload without it |
 | L10 | The server reads the answer to "Stop?" through its event loop, not on a thread | A second signal could not interrupt a thread that waits at `input()` |
 | C1 | A decompressed colour JPEG that said `YBR_FULL_422` says `YBR_FULL` | Every pixel then has its own colour values, which the old label denies |
 | H3 | A connection is dropped after `timeout` without a byte in the middle of a message, read or written | Without a limit it was held for ever. A caller that is only slow is not dropped |

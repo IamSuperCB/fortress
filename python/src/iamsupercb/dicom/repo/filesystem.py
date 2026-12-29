@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from iamsupercb.dicom.errors import DicomNotFoundError, DicomStoreError
 from iamsupercb.dicom.repo import files, matching
-from iamsupercb.dicom.repo.index import ArchiveIndex, is_instance
+from iamsupercb.dicom.repo.index import ArchiveIndex, is_instance, values_of
 from iamsupercb.errors import StorageError
 from iamsupercb.locks import locked
 from iamsupercb.log import get_logger
@@ -120,7 +120,7 @@ class FilesystemRepo:
                 if path != target:
                     self._remove(path)
 
-    def _locate(self, uid: str) -> Path:
+    def path_of(self, uid: str) -> Path:
         """The file of an instance, the newest if a failure ever left two."""
         with reading():
             copies = self._copies(uid) if files.is_uid(uid) else []
@@ -131,7 +131,7 @@ class FilesystemRepo:
     def retrieve(self, uid: str) -> "Dataset":
         """A whole instance."""
         try:
-            return files.read(self._locate(uid))
+            return files.read(self.path_of(uid))
         except FileNotFoundError:
             raise DicomNotFoundError("there is no such instance in the archive") from None
 
@@ -155,6 +155,33 @@ class FilesystemRepo:
                     yield header
         if unreadable:
             logger.warning("%d file(s) in the archive can't be read", unreadable)
+
+    def rows(self, **wanted: str) -> tuple[list[tuple[Path, dict[str, str]]], int]:
+        """Each instance's file and indexed attributes, where those named in `wanted` are exactly
+        as given, and how many files can't be read. Unlike `find`, nothing is a wildcard."""
+        with reading():
+            if not self.root.is_dir():
+                return [], 0
+            entries = self.index.entries([])
+            if entries is None:  # the index can't be used
+                entries = list(self._every_entry())
+        found, unreadable = [], 0
+        for path, values in entries:
+            if values is None:
+                unreadable += 1
+            elif all(values[name] == value for name, value in wanted.items()):
+                found.append((path, values))
+        return found, unreadable
+
+    def _every_entry(self) -> Iterator[tuple[Path, dict[str, str] | None]]:
+        """What the index would hold of each file, read from the file itself."""
+        for path in self._every_file():
+            try:
+                yield path, values_of(files.read(path, headers_only=True))
+            except FileNotFoundError:
+                continue
+            except Exception:  # noqa: BLE001 - a broken file or element can fail in any way
+                yield path, None
 
     def exists(self, uid: str) -> bool:
         """Whether an instance is kept."""

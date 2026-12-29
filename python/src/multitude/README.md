@@ -36,6 +36,12 @@ password, can list, read or change them; others get `403`. They have no private 
 11113. DICOM has no users, so over the web only the server's own account, signed in with its password, can see or
 change the listener.
 
+## Vendors
+
+[As in `solitude`](../solitude/README.md#vendors). Over the web everyone signed in may use a vendor the profile has
+on, but only the server's own account may launch as another PACS user than themselves, or search Sectra and
+retrieve from it. [The rule](../iamsupercb/vendors/README.md#who-you-may-launch-as).
+
 ## Over the web
 
 Settings, folders and documents can be read over the web only by the server's own account, signed in with its

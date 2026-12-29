@@ -1,10 +1,10 @@
 import { useState, type FormEvent } from 'react'
 
-import { api } from '../api.ts'
-import { Notice } from '../Notice.tsx'
+import { api } from '../../api.ts'
+import { Notice } from '../../Notice.tsx'
 import { AeTitleCard } from './AeTitleCard.tsx'
 import type { AeTitle } from './state.ts'
-import { useAction } from './useAction.ts'
+import { useAction } from '../../useAction.ts'
 
 export function AeTitles({
   titles,

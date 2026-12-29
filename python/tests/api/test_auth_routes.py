@@ -266,7 +266,7 @@ MSAL = {
     "msal_client_id": "client",
     "msal_tenant_id": "tenant",
     "msal_client_secret": "secret",
-    "msal_allowed_users": ["ann@example.com"],
+    "msal_allowed_users": ["1234"],
 }
 CALLBACK = f"{AUTH}/methods/msal/callback?state=abc&code=granted"
 
@@ -312,6 +312,38 @@ def test_microsoft_sign_in() -> None:
     assert response.status_code == 200
 
 
+@pytest.mark.parametrize(
+    ("claim", "admitted"),
+    [
+        ("oid", True),
+        ("upn", True),
+        ("preferred_username", False),
+        ("email", False),
+        ("name", False),
+    ],
+)
+def test_which_claims_can_name_someone_on_the_list(claim: str, admitted: bool) -> None:
+    """A `preferred_username` can be renamed or passed to someone else, and an `email` is not
+    checked by Microsoft."""
+    app = microsoft_app(**{claim: "ann.listed"})
+    app.state.idp.settings.msal_allowed_users[:] = ["Ann.Listed"]
+    client = client_of(app)
+    client.get(f"{AUTH}/methods/msal/login")
+    location = client.get(CALLBACK).headers["location"]
+    assert location.startswith("/?code=") if admitted else location == "/?auth_error=forbidden"
+
+
+@pytest.mark.parametrize(("oid", "logged"), [("9999", "9999"), ("x\nFORGED", "unknown")])
+def test_a_refusal_says_which_object_id_to_list(
+    oid: str, logged: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Whoever runs the app can't know it otherwise."""
+    client = client_of(microsoft_app(oid=oid))
+    client.get(f"{AUTH}/methods/msal/login")
+    client.get(CALLBACK)
+    assert f"the account with object ID {logged} is not on msal_allowed_users" in caplog.text
+
+
 def test_leaving_the_allowed_list_ends_a_microsoft_session() -> None:
     """At the next renewal."""
     app = microsoft_app()
@@ -352,9 +384,7 @@ def test_another_browser_cannot_finish_a_sign_in() -> None:
     ("claims", "error"),
     [
         ({"tid": "another"}, "forbidden"),
-        ({"preferred_username": "bob@example.com"}, "forbidden"),
-        # Microsoft does not check an `email`, so it admits nobody.
-        ({"preferred_username": "bob@example.com", "email": "ann@example.com"}, "forbidden"),
+        ({"oid": "9999"}, "forbidden"),
         ({"oid": ""}, "failed"),
     ],
 )

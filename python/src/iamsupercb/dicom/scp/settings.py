@@ -38,7 +38,9 @@ class AeTitle(BaseModel):
     transfer_syntaxes: list[str] = []
     repo_type: RepoType | None = None
 
-    _nulls = null_is_unset("transfer_syntaxes")
+    _nulls = null_is_unset(
+        "allowed_callers", "allow_any_caller", "move_destinations", "transfer_syntaxes"
+    )
     _check_syntaxes = field_validator("transfer_syntaxes")(check_transfer_syntaxes)
 
     @field_validator("profile")
@@ -99,7 +101,13 @@ class ScpSettings(BaseModel):
     ae_titles: dict[str, AeTitle] = Field(default_factory=_default_titles)
 
     _nulls = null_is_unset(
-        "transfer_syntaxes", "repo_type", "tls_certfile", "tls_keyfile", "tls_cafile"
+        "enabled",
+        "transfer_syntaxes",
+        "repo_type",
+        "tls_certfile",
+        "tls_keyfile",
+        "tls_cafile",
+        "min_free_mb",
     )
     _check_syntaxes = field_validator("transfer_syntaxes")(check_transfer_syntaxes)
 

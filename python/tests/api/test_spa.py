@@ -14,6 +14,7 @@ from iamsupercb.fastapi.settings import FastapiSettings
 from iamsupercb.fastapi.spa import CONTENT_SECURITY_POLICY, default_dist_dir, resolve_dist_dir
 
 PAGE = "<!doctype html><title>the UI</title>"
+UI = Path(__file__).resolve().parents[3] / "react"
 
 
 @pytest.fixture
@@ -57,6 +58,13 @@ def test_only_the_apps_own_scripts_run() -> None:
     assert policy["img-src"] == "'self' blob: data:"
     assert policy["frame-ancestors"] == "'none'"
     assert "unsafe-eval" not in CONTENT_SECURITY_POLICY
+
+
+def test_the_page_carries_the_rule_for_pictures_itself() -> None:
+    """Served by something else, as by `npm run dev`, it loads no picture from elsewhere either."""
+    policy = dict(part.split(" ", 1) for part in CONTENT_SECURITY_POLICY.split("; "))
+    rule = f'<meta http-equiv="Content-Security-Policy" content="img-src {policy["img-src"]}" />'
+    assert rule in (UI / "index.html").read_text(encoding="utf-8")
 
 
 def test_files(dist: Path) -> None:

@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from vendors.launcher_helpers import KEY_B64
 
 from api.webapp import AUTH, make_app, signed_in
 from iamsupercb import config, osinfo, paths, profiles
@@ -13,7 +14,10 @@ from iamsupercb.fastapi.auth.methods import os_user
 from iamsupercb.fastapi.auth.principal import Principal
 
 #: The only routes that need no session.
-OPEN = re.compile(r"^/api/core/(health|auth/methods(/.*)?|auth/tokens/(exchange|refresh|logout))$")
+OPEN = re.compile(
+    r"^/api/(core/(health|auth/methods(/.*)?|auth/tokens/(exchange|refresh|logout))"
+    r"|profiles/\{profile\}/vendors/sectra/unseal)$"
+)
 OWNER_ONLY = [
     "/api/core/settings",
     "/api/core/paths",
@@ -22,10 +26,12 @@ OWNER_ONLY = [
     "/api/profiles/default/paths",
     "/api/profiles/default/config",
     "/api/profiles/default/config/mine",
+    "/api/profiles/default/dicom/archive/instances/1.2/tags",
     "/api/profiles/nobody/paths",
 ]
 #: Written into documents and settings, and never to be read back.
 SECRETS = ["pw-in-a-field", "pw-in-a-url", "pw-as-a-key", "pw-nested", "microsoft-secret", "s" * 64]
+SECRETS.append(KEY_B64)
 
 
 KEY_HOLDER = Principal("ed25519:abc", "ed25519", "laptop")
@@ -43,14 +49,20 @@ def fill_documents() -> None:
     }
     config.save_config("mine", secrets, paths.CORE)
     config.save_config("mine", secrets)
+    # So that the vendor's routes answer, with nothing listening where they look.
+    config.save_config("vendors", {"enabled": ["sectra"]})
+    config.save_config("vendor_sectra", {"port": 1, "timeout": 2, "launch_shared_secret": KEY_B64})
 
 
 def readable(app: FastAPI) -> list[str]:
     """Every address that can be read, with a real name in each gap."""
     found = []
     for path, methods in app.openapi()["paths"].items():
-        # A note or picture needs a name: `test_note_routes` covers those.
-        if "get" in methods and "/msal/" not in path and not path.endswith(("/note", "/image")):
+        # A note or picture needs a name, a part of an archive its UID, and a sealed query must
+        # be given: `test_note_routes`, `test_dicom_archive_routes` and `test_sectra_launch_routes`
+        # cover those.
+        named = path.endswith(("/note", "/image", "/unseal")) or "_uid}" in path
+        if "get" in methods and "/msal/" not in path and not named:
             path = path.replace("{profile}", "default").replace("{location}", "core")
             path = path.replace("{ae_title}", app.title.upper())
             if "{name}" in path:
@@ -74,7 +86,7 @@ def test_only_health_and_sign_in_need_no_session(app: FastAPI, client: TestClien
             assert response.status_code == 401, address
             assert response.headers["www-authenticate"] == "Bearer"
             closed.append(path)
-    assert len(closed) == 44
+    assert len(closed) == 75
 
 
 def test_no_response_holds_a_secret(data_home: Path) -> None:
@@ -218,6 +230,12 @@ def test_another_user_of_a_shared_app_sees_no_path_or_secret(data_home: Path) ->
         "/api/core/osinfo",
         "/api/profiles",
         "/api/profiles/default/notes/files",
+        "/api/profiles/default/vendors",
+        "/api/profiles/default/vendors/sectra/settings",
+        "/api/profiles/default/vendors/sectra/status",
+        "/api/profiles/default/vendors/sectra/teaching",
+        "/api/profiles/default/vendors/sectra/teaching/options",
+        "/api/profiles/default/vendors/sectra/worklists",
     ]
 
 

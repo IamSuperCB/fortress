@@ -264,6 +264,75 @@ test('a picture asked for inside a code block goes after it, and the code stays 
   await rich.destroy()
 })
 
+/** Paste picture files, or drop them on the editor. */
+function give(how: 'paste' | 'drop', files: File[]) {
+  const carried = { files, getData: () => '', types: ['Files'] }
+  if (how === 'paste') {
+    const init = { bubbles: true, cancelable: true, clipboardData: carried }
+    editorOf().dispatchEvent(new ClipboardEvent('paste', init as unknown as ClipboardEventInit))
+    return
+  }
+  const event = new DragEvent('drop', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'dataTransfer', { value: carried })
+  // The test page lays nothing out, so it is told what is under the pointer: the end of the
+  // first paragraph.
+  const first = editorOf().querySelector('p') as HTMLElement
+  const under = {
+    elementFromPoint: () => first,
+    caretPositionFromPoint: () => ({ offsetNode: first, offset: 1 }),
+  }
+  for (const [name, value] of Object.entries(under))
+    Object.defineProperty(document, name, { configurable: true, value })
+  const range = window.Range.prototype as unknown as Record<string, unknown>
+  range.getClientRects = () => []
+  range.getBoundingClientRect = () => new window.DOMRect()
+  editorOf().dispatchEvent(event)
+  delete range.getClientRects
+  delete range.getBoundingClientRect
+  for (const name of Object.keys(under)) delete (document as unknown as Record<string, unknown>)[name]
+}
+
+for (const how of ['paste', 'drop'] as const) {
+  test(`${how}: a picture is kept though the text around it is replaced meanwhile`, async () => {
+    const { rich, end } = await uploading('One.\n\nTwo.\n')
+    give(how, [named('p.png')])
+    await pause(20)
+    const range = document.createRange()
+    range.selectNodeContents(editorOf())
+    window.getSelection()?.removeAllRanges()
+    window.getSelection()?.addRange(range)
+    document.dispatchEvent(new window.Event('selectionchange'))
+    typeIn('New')
+    assert.doesNotMatch(rich.markdown(), /One|Two/)
+    end(0)
+    await pause(50)
+    assert.match(rich.markdown(), /New/)
+    assert.match(rich.markdown(), /!\[\]\(a\.md\.assets\/p\.png\)/)
+    await rich.destroy()
+  })
+}
+
+test('a dropped picture goes where it was dropped', async () => {
+  const { rich, end } = await uploading('One.\n\nTwo.\n')
+  give('drop', [named('p.png')])
+  await pause(20)
+  end(0)
+  await pause(50)
+  assert.equal(rich.markdown(), 'One.![](a.md.assets/p.png)\n\nTwo.\n')
+  await rich.destroy()
+})
+
+test('a pasted picture on its way is said to be, and no longer once it is in', async () => {
+  const { rich, end } = await uploading('One.\n')
+  give('paste', [named('p.png')])
+  await pause(20)
+  assert.match(editorOf().textContent ?? '', /Upload in progress/)
+  end(0)
+  await pause(50)
+  assert.doesNotMatch(editorOf().textContent ?? '', /Upload in progress/)
+  await rich.destroy()
+})
+
 test('a picture dragged within the editor takes no file with it', async () => {
   const rich = await opened('![a](x.png) and text\n', () => 'data:,')
   let files = [file()]
@@ -281,5 +350,33 @@ test('a picture dragged within the editor takes no file with it', async () => {
   Object.defineProperty(event, 'dataTransfer', { value: dataTransfer })
   editorOf().querySelector('img[alt=a]')?.dispatchEvent(event)
   assert.equal(files.length, 0)
+  await rich.destroy()
+})
+
+test('one that was retired takes no picture, and tells of nothing', async () => {
+  let answer = () => {}
+  const late: string[] = []
+  const heard: string[] = []
+  const root = document.body.appendChild(document.createElement('div'))
+  const rich = createRich(root, {
+    content: 'Hello\n',
+    show: String,
+    upload: () => {
+      const picture = { src: 'a.png', alt: '', link: '![](a.png)' }
+      return new Promise((resolve) => (answer = () => resolve(picture)))
+    },
+    late: (picture) => late.push(picture.link),
+    onChange: (markdown) => heard.push(markdown),
+  })
+  await rich.ready
+  typeIn('x')
+  const added = rich.add(new window.File(['x'], 'a.png', { type: 'image/png' }))
+  rich.retire()
+  answer()
+  await added
+  // Longer than the pause after which what was typed is told.
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  assert.deepEqual(late, ['![](a.png)'])
+  assert.deepEqual(heard, [])
   await rich.destroy()
 })

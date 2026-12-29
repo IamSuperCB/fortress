@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from 'react'
 
-import { api } from '../api.ts'
-import { Notice } from '../Notice.tsx'
+import { api } from '../../api.ts'
+import { Notice } from '../../Notice.tsx'
 import { callerRemoval, type AeTitle, type Caller } from './state.ts'
-import { useAction } from './useAction.ts'
+import { useAction } from '../../useAction.ts'
 
 export function AeTitleCard({
   entry,

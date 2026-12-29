@@ -93,5 +93,5 @@ class Destination(_Peer):
     tls: bool = False
     transfer_syntaxes: list[str] = []
 
-    _nulls = null_is_unset("transfer_syntaxes")
+    _nulls = null_is_unset("tls", "transfer_syntaxes")
     _check_syntaxes = field_validator("transfer_syntaxes")(check_transfer_syntaxes)

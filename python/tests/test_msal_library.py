@@ -97,7 +97,7 @@ def settings() -> AuthSettings:
         msal_client_id="client",
         msal_tenant_id=TENANT,
         msal_client_secret="secret",
-        msal_allowed_users=["ann@example.com"],
+        msal_allowed_users=["1234"],
     )
 
 
@@ -121,7 +121,7 @@ def test_a_sign_in_through_the_library() -> None:
     microsoft.nonce = query["nonce"]
 
     who = sign_in.complete({"state": query["state"], "code": "granted"}, browser)
-    assert (who.subject, who.display, who.admitted_as) == ("msal:1234", "Ann", "ann@example.com")
+    assert (who.subject, who.display, who.admitted_as) == ("msal:1234", "Ann", "1234")
     assert microsoft.sent[0]["code_verifier"]
     assert "offline_access" not in str(microsoft.sent[0].get("scope"))
     cache = clients[0].token_cache
@@ -195,3 +195,20 @@ def test_a_stalled_microsoft_holds_up_one_caller_only(caplog: pytest.LogCaptureF
     first.join(timeout=10)
     assert len(started) == 1
     assert sign_in.start(REDIRECT)
+
+
+def test_a_connection_that_failed_is_tried_again() -> None:
+    """Nothing is left held from the attempt."""
+    attempts: list[int] = []
+
+    def flaky(found: AuthSettings) -> msal.ConfidentialClientApplication:
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise requests.ConnectionError("no network")
+        return build_client(found, http_client=Microsoft())
+
+    sign_in = MicrosoftSignIn(settings(), client_factory=flaky)
+    with pytest.raises(MsalError):
+        sign_in.start(REDIRECT)
+    assert sign_in.start(REDIRECT)
+    assert len(attempts) == 2

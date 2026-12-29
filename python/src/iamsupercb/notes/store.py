@@ -253,6 +253,11 @@ class Notes:
                 self._set_owner(path, before)
             raise
 
+    def _owned_as(self, file: Path) -> str:
+        """What a shared note's creator is recorded under: where its file really is, so that a
+        link in the folder gives it no second name, which nobody would have created."""
+        return file.relative_to(self._root(SHARED).resolve()).as_posix()
+
     def _require_creator(self, path: str) -> None:
         """Only its creator takes a shared note away. One with no record is anyone's."""
         creator = self._owners().get(path)
@@ -264,7 +269,8 @@ class Notes:
         if self.location.external:
             folder.mkdir(parents=True, exist_ok=True)
         else:
-            make_private_dirs(folder)
+            # Not the core's or the profile's own folder: a deleted profile stays deleted.
+            make_private_dirs(folder, within=self.location.locks.parent.parent)
 
     def _write(self, file: Path, data: bytes) -> None:
         """Replace a file whole."""
@@ -273,7 +279,9 @@ class Notes:
             try:
                 with staged(file, data) as temp:
                     temp.replace(file)
-            except StorageError:  # it names the file, which may say something private
+            except StorageError as error:  # it names the file, which may say something private
+                if isinstance(cause := error.__cause__, OSError):
+                    raise StorageError(f"the note could not be written: {cause.strerror}") from None
                 raise StorageError("the data folder can't keep that file private") from None
             return
         # The owner's own folder: keep who may read a file, and let the umask rule a new one.
@@ -338,7 +346,8 @@ class Notes:
                 if os.path.lexists(self._root(each).joinpath(*parts)):
                     raise NoteExistsError(f"there is a note {path} already")
             file = inside(self._root(visibility), parts, note_parts)
-            with self._claiming(path) if visibility == SHARED else contextlib.nullcontext():
+            shared = visibility == SHARED
+            with self._claiming(self._owned_as(file)) if shared else contextlib.nullcontext():
                 self._write(file, data)
             return self._note(path, visibility, file)
 
@@ -359,12 +368,14 @@ class Notes:
             visibility, file = self._find(path, visibility)
             self._require_checkout(file)
             if visibility == SHARED:
-                self._require_creator(path)
+                self._require_creator(self._owned_as(file))
             named = self._root(visibility).joinpath(*note_parts(path))
+            linked = named.is_symlink()
             named.unlink()  # a link goes, and what it points at stays
-            _remove_pictures(named.with_name(named.name + ASSETS))
-            if visibility == SHARED:
-                self._set_owner(path, None)
+            if pictures := _pictures_of(named):
+                _remove_pictures(pictures)
+            if visibility == SHARED and not linked:  # the note of a removed link is still there
+                self._set_owner(self._owned_as(file), None)
             locks.clear(self.location.locks, file)
 
     def set_visibility(self, path: str, visibility: str) -> Note:
@@ -382,23 +393,24 @@ class Notes:
             current, file = self._find(path, current)
             self._require_checkout(file)
             if current == SHARED:
-                self._require_creator(path)
+                self._require_creator(self._owned_as(file))
             named = self._root(current).joinpath(*parts)
             if named.is_symlink():
                 raise NoteForbiddenError("that note is a link, which only its owner can move")
-            pictures = named.with_name(named.name + ASSETS)
+            pictures = _pictures_of(named)
             new_named = new_root.joinpath(*parts)
-            new_pictures = new_named.with_name(new_named.name + ASSETS)
-            if os.path.lexists(new_named) or os.path.lexists(new_pictures):
+            new_pictures = _pictures_of(new_named)
+            if os.path.lexists(new_named) or (new_pictures and os.path.lexists(new_pictures)):
                 raise NoteExistsError(f"there is a {visibility} note {path} already")
             self._make_folder(new_named.parent)
-            with self._claiming(path) if visibility == SHARED else contextlib.nullcontext():
+            shared = visibility == SHARED
+            with self._claiming(self._owned_as(target)) if shared else contextlib.nullcontext():
                 named.replace(new_named)
-            if pictures.is_dir():
+            if pictures and pictures.is_dir():
                 pictures.replace(new_pictures)
             locks.move(self.location.locks, file, target)
             if visibility == PRIVATE:  # only now that it is no longer there for others
-                self._set_owner(path, None)
+                self._set_owner(self._owned_as(file), None)
             return self._note(path, visibility, target)
 
     def add_image(
@@ -477,6 +489,13 @@ class Notes:
 def _sorted(found: list[NoteInfo]) -> list[NoteInfo]:
     """Notes by path."""
     return sorted(found, key=lambda note: (note.path.casefold(), note.path, note.visibility or ""))
+
+
+def _pictures_of(note: Path) -> Path | None:
+    """The folder a note's pictures are in, or `None` when its name is too long for there to be
+    one. Looking for such a name fails."""
+    name = note.name + ASSETS
+    return note.with_name(name) if len(name.encode()) <= MAX_NAME_BYTES else None
 
 
 def _remove_pictures(folder: Path) -> None:

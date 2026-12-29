@@ -94,7 +94,12 @@ from the repository root.
    - If a remote named `origin` exists: `git fetch origin --tags`, then `evolution` (when
      it exists) must not be behind `origin/evolution` (`git rev-list --count
      evolution..origin/evolution` is 0). Otherwise stop: "origin/evolution has commits
-     you don't have; update evolution first."
+     you don't have; update evolution first." Then
+     `.claude/scripts/release.sh check-remote funday` (it needs the fetch just made): the
+     release ends in a force-push of `funday`, and it exits 1 when `origin/funday` holds a
+     commit that neither `funday` nor a backup of it has. Stop then, and show what it listed.
+     Otherwise keep the `git push` line it prints for step 6; it prints none when there is
+     no `origin/funday`.
 1. **Back up first, and create `evolution` if needed.** Right after the guards pass, this
    is the first change:
    `.claude/scripts/release.sh backup funday` — a local copy of `funday` at its current
@@ -168,9 +173,13 @@ from the repository root.
    ```bash
    git push origin evolution                   # fast-forward (first run: git push -u origin evolution)
    git push origin v<NEW>                      # the tag
-   git push --force-with-lease origin funday   # funday was rewritten; until then
+   <the line check-remote printed in step 0>   # funday was rewritten; until then
                                                # origin/funday still has the old commits
    ```
+
+   Print that line as it is, `--force-with-lease=funday:<commit>` included: the push then goes
+   through only while `origin/funday` holds what was checked, even if something fetched since.
+   With no line from step 0, print `git push -u origin funday`.
 
    When the generation is finished, `/squash-evolution-to-main` puts it on `main`.
 

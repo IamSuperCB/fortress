@@ -16,6 +16,7 @@ The library the `solitude` and `multitude` apps share.
 | `overview` | `overview()`: the app's folders, document names and where it listens, for the Workbench |
 | [`notes`](notes/README.md) | Markdown and text notes kept as files, with their commands |
 | [`dicom`](dicom/README.md) | DICOM archives, lossless conversion, drawing and TLS, with their commands |
+| [`vendors`](vendors/README.md) | Integrations with one DICOM system each, starting with Sectra |
 | `lifecycle` | Port checks, and running a service until it is told to stop |
 | `locks` | A lock that other processes and threads respect |
 | `fastapi` | The web server: `create_app`, sign-in and tokens, the routes under `api/`, and serving the web UI |

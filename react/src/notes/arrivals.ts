@@ -85,11 +85,20 @@ export function receive(note: string, take: (arrivals: Arrival[]) => void): () =
   }
 }
 
+/** Whether what is put straight after `text` could become part of a table, code or HTML. */
+function swallows(text: string): boolean {
+  // The lines since the last empty one, which a table or a block of HTML runs through.
+  const block = text.trimEnd().split(/\n[ \t\r]*\n/).at(-1)!
+  return /\||^ {0,3}(```|~~~|<)|^( {4}|\t)/m.test(block)
+}
+
 /**
  * `text` with the link where it was asked for, or at the end if that place is not known or the
- * text before it changed.
+ * text before it changed. An empty line sets it apart from an end that would take it in.
  */
 export function placed(text: string, { link, before }: Arrival): string {
   const at = before !== undefined && text.startsWith(before) ? before.length : text.length
-  return text.slice(0, at) + link + text.slice(at)
+  if (at < text.length || !swallows(text)) return text.slice(0, at) + link + text.slice(at)
+  const gap = text.endsWith('\n\n') ? '' : text.endsWith('\n') ? '\n' : '\n\n'
+  return text + gap + link
 }

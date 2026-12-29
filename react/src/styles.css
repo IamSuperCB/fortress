@@ -245,6 +245,12 @@ nav ul {
   padding: 0;
 }
 
+/* The pages under a page. */
+nav ul ul {
+  margin: 0;
+  padding-left: 1rem;
+}
+
 nav a {
   display: block;
   padding: 0.2rem 0.6rem;
@@ -295,6 +301,95 @@ table.key-values {
 
 .key-values pre {
   margin: 0;
+}
+
+/* A list of many things, scrolled sideways where the page is narrow. */
+.wide {
+  overflow-x: auto;
+}
+
+table.list {
+  border-collapse: collapse;
+  margin-bottom: 1rem;
+}
+
+.list th,
+.list td {
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+  padding: 0.3rem 0.9rem 0.3rem 0;
+  overflow-wrap: anywhere;
+}
+
+.list th {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+/* A heading is a button that sorts, and looks like the heading it is. */
+.list th button.link {
+  color: inherit;
+  font-weight: inherit;
+  text-decoration: none;
+}
+
+.list th button.link:hover {
+  color: var(--accent);
+}
+
+/* A row and what is said of it are one. */
+.list tr:has(+ tr.outcome) td {
+  border-bottom: none;
+}
+
+.list tr.outcome p,
+.list tr.outcome .notice {
+  margin: 0 0 0.3rem;
+}
+
+table.list[aria-busy='true'] tbody {
+  opacity: 0.5;
+}
+
+.pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1.5rem;
+  margin-bottom: 1rem;
+}
+
+.pager [role='group'] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.pager button {
+  min-width: 2.2rem;
+}
+
+.pager button[aria-current='page'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.trail {
+  overflow-wrap: anywhere;
+}
+
+.picture input {
+  width: 6rem;
+}
+
+.picture img {
+  max-width: 100%;
+  height: auto;
+  background: #000;
+  margin-bottom: 1rem;
 }
 
 .chips {
@@ -512,6 +607,75 @@ label.check {
 
 .card .adding label {
   margin: 0;
+}
+
+/* A button that shows and hides what follows it. */
+.disclosure {
+  margin-bottom: 0.6rem;
+}
+
+.actions > .disclosure {
+  margin-bottom: 0;
+}
+
+.disclosure::before {
+  content: '▸';
+  margin-right: 0.35rem;
+}
+
+.disclosure[aria-expanded='true']::before {
+  content: '▾';
+}
+
+.card fieldset {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  margin: 0 0 0.6rem;
+}
+
+/* A row inside a row, or in a table, takes no room of its own below it. */
+.actions > .actions,
+.list .actions {
+  margin: 0;
+}
+
+.launch-url {
+  width: 100%;
+  margin-bottom: 0.5rem;
+}
+
+/* A label and what it says, one pair a line. */
+dl.facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.2rem 1rem;
+}
+
+dl.facts dt {
+  color: var(--muted);
+}
+
+dl.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Typed text, shown as it was typed. */
+.write-up {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+dialog {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 1rem 1.25rem;
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 50%);
 }
 
 .dot {

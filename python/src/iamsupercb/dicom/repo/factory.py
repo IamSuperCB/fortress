@@ -99,7 +99,7 @@ def open_repo(
     return _LAYOUTS[found](root, within)
 
 
-def open_existing_repo(root: Path, within: Path | None = None) -> DicomRepo | None:
+def open_existing_repo(root: Path, within: Path | None = None) -> FilesystemRepo | None:
     """The archive in a folder, or None if there is none. Nothing is written."""
     try:
         if not root.is_dir():

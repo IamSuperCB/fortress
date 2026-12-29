@@ -2,6 +2,7 @@
 
 import re
 from collections.abc import Iterable
+from contextlib import suppress
 from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -54,6 +55,32 @@ def drop_unreadable(dataset: "Dataset", tags: Iterable[Any] | None = None) -> bo
     return found
 
 
+def _pass_on_signedness(dataset: "Dataset") -> None:
+    """Have the items of every sequence know that the pixels are signed, which decides how values
+    such as a lookup table's first one are read from implicit VR. pydicom (3.0.2) does not tell the
+    items of a sequence written without a length, nor those of any sequence further down."""
+    from pydicom.datadict import dictionary_has_tag, dictionary_VR
+
+    for tag in list(dataset.keys()):
+        with suppress(Exception):  # a broken sequence is left to fail where it is used
+            vr = dataset.get_item(tag).VR
+            if vr is None and dictionary_has_tag(tag):  # implicit VR, not yet decoded
+                vr = dictionary_VR(tag)
+            if vr == "SQ":
+                element = dataset[tag]
+                dataset[tag] = element  # assigning it is what passes this on
+                for item in element.value:
+                    _pass_on_signedness(item)
+
+
+def _signed_without_vrs(dataset: "Dataset") -> bool:
+    """Whether the instance was read from implicit VR and says its pixels are signed."""
+    try:
+        return bool(dataset.original_encoding[0]) and dataset.get("PixelRepresentation") == 1
+    except Exception:  # noqa: BLE001 - a broken element can fail in any way
+        return False
+
+
 def read(
     path: Path, *, headers_only: bool = False, tags: tuple[str, ...] | None = None
 ) -> "Dataset":
@@ -62,13 +89,16 @@ def read(
 
     quiet()
     try:
-        return dcmread(
+        dataset = dcmread(
             path, stop_before_pixels=headers_only, specific_tags=list(tags) if tags else None
         )
     except FileNotFoundError:
         raise
     except Exception:  # noqa: BLE001 - a broken file can fail in any way, and may quote values
         raise DicomError("a file can't be read as DICOM") from None
+    if _signed_without_vrs(dataset):
+        _pass_on_signedness(dataset)
+    return dataset
 
 
 def encode(dataset: "Dataset") -> bytes:

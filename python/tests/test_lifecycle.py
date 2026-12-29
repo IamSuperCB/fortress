@@ -3,7 +3,8 @@
 import os
 import signal
 import socket
-import time
+import threading
+from collections.abc import Callable, Iterator
 
 import pytest
 
@@ -44,73 +45,103 @@ def test_an_unknown_host(monkeypatch: pytest.MonkeyPatch) -> None:
         lifecycle.ensure_port_available("nowhere", 1)
 
 
-@pytest.mark.parametrize(
-    ("answer", "stop"), [("", True), ("y", True), ("what", True), ("n", False), (" NO ", False)]
-)
-def test_confirm_exit(monkeypatch: pytest.MonkeyPatch, answer: str, stop: bool) -> None:
-    """Only a no keeps running."""
-    asked = []
-    monkeypatch.setattr("builtins.input", lambda prompt: asked.append(prompt) or answer)
-    assert lifecycle.confirm_exit("server") is stop
-    assert asked == ["Stop server? [Y/n] "]
-
-
-@pytest.mark.parametrize("error", [EOFError, KeyboardInterrupt, OSError, RuntimeError, ValueError])
-def test_confirm_exit_without_a_terminal(
-    monkeypatch: pytest.MonkeyPatch, error: type[BaseException]
-) -> None:
-    """If no answer can be read, stop."""
-
-    def unreadable(prompt: str) -> str:
-        raise error
-
-    monkeypatch.setattr("builtins.input", unreadable)
-    assert lifecycle.confirm_exit("server") is True
-
-
 def signalled(number: int) -> None:
     """Send this process a signal, which arrives before the next line."""
     os.kill(os.getpid(), number)
 
 
-def test_it_ticks_until_sigterm(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Without asking, and the handlers are put back."""
-    monkeypatch.setattr("builtins.input", lambda question: pytest.fail("it asked"))
-    before = [signal.getsignal(number) for number in (signal.SIGINT, signal.SIGTERM)]
-    ticks: list[int] = []
+@pytest.fixture
+def keyboard(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[str], None]]:
+    """Standard input as a pipe: call this to type on it. A question that holds everything up is
+    answered after a while, so that the test fails instead of hanging."""
+    reading, writing = os.pipe()
+    stdin = os.fdopen(reading)
+    monkeypatch.setattr("sys.stdin", stdin)
+    unstick = threading.Timer(5, os.write, (writing, b"y\n"))
+    unstick.start()
+    yield lambda text: os.write(writing, text.encode())
+    unstick.cancel()
+    unstick.join()
+    os.close(writing)
+    stdin.close()
+
+
+def run(steps: dict[int, Callable[[], object]]) -> int:
+    """Run until stopped, doing each step at its tick; how many ticks there were."""
+    ticks = 0
 
     def tick() -> None:
-        ticks.append(1)
-        if len(ticks) == 3:
-            signalled(signal.SIGTERM)
+        nonlocal ticks
+        ticks += 1
+        assert ticks < 20, "it did not stop"
+        steps.get(ticks, lambda: None)()
 
     lifecycle.run_until_stopped("it", tick, 0.01)
-    assert len(ticks) == 3
+    return ticks
+
+
+def test_it_ticks_until_sigterm(
+    keyboard: Callable[[str], None], capsys: pytest.CaptureFixture
+) -> None:
+    """Without asking, and the handlers are put back."""
+    before = [signal.getsignal(number) for number in (signal.SIGINT, signal.SIGTERM)]
+    assert run({3: lambda: signalled(signal.SIGTERM)}) == 3
+    assert capsys.readouterr().out == ""
     assert [signal.getsignal(number) for number in (signal.SIGINT, signal.SIGTERM)] == before
 
 
-def test_ctrl_c_asks_before_it_stops_ticking(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No carries on."""
-    answers, asked, ticks = iter(["n", "y"]), [], []
-    monkeypatch.setattr("builtins.input", lambda question: asked.append(question) or next(answers))
+@pytest.mark.parametrize(
+    ("answer", "ticks"), [("", 1), ("y", 1), ("what", 1), ("n", 4), (" NO ", 4)]
+)
+def test_only_a_no_keeps_it_running(
+    keyboard: Callable[[str], None], capsys: pytest.CaptureFixture, answer: str, ticks: int
+) -> None:
+    """Ctrl+C asks first."""
 
-    def tick() -> None:
-        ticks.append(1)
+    def interrupt() -> None:
         signalled(signal.SIGINT)
+        keyboard(answer + "\n")
 
-    lifecycle.run_until_stopped("it", tick, 0.01)
-    assert asked == ["Stop it? [Y/n] "] * 2
-    assert len(ticks) == 2
+    assert run({1: interrupt, 4: lambda: signalled(signal.SIGTERM)}) == ticks
+    assert capsys.readouterr().out == "Stop it? [Y/n] "
+
+
+def test_a_no_is_followed_by_a_new_question(
+    keyboard: Callable[[str], None], capsys: pytest.CaptureFixture
+) -> None:
+    """At the next Ctrl+C."""
+
+    def interrupt(answer: str) -> None:
+        signalled(signal.SIGINT)
+        keyboard(answer)
+
+    assert run({1: lambda: interrupt("n\n"), 3: lambda: interrupt("y\n")}) == 3
+    assert capsys.readouterr().out == "Stop it? [Y/n] " * 2
 
 
 @pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM])
-def test_a_signal_ends_the_open_question(monkeypatch: pytest.MonkeyPatch, number: int) -> None:
-    """A second Ctrl+C means yes, and a service manager is not left waiting."""
+def test_it_ticks_while_the_question_is_open(keyboard: Callable[[str], None], number: int) -> None:
+    """So that a change of settings is followed. A second signal ends it."""
+    steps = {1: lambda: signalled(signal.SIGINT), 5: lambda: signalled(number)}
+    assert run(steps) == 5
 
-    def unanswered(question: str) -> str:
-        signalled(number)
-        time.sleep(1)
-        pytest.fail("the question stayed open")
 
-    monkeypatch.setattr("builtins.input", unanswered)
-    lifecycle.run_until_stopped("it", lambda: signalled(signal.SIGINT), 0.01)
+@pytest.mark.parametrize("stdin", ["none", "ended"])
+def test_no_way_to_answer_is_a_yes(monkeypatch: pytest.MonkeyPatch, stdin: str) -> None:
+    """A closed input, or none at all."""
+    reading, writing = os.pipe()
+    os.close(writing)
+    with os.fdopen(reading) as ended:
+        monkeypatch.setattr("sys.stdin", None if stdin == "none" else ended)
+        assert run({1: lambda: signalled(signal.SIGINT)}) == 1
+
+
+def test_in_the_background_ctrl_c_stops_without_asking(
+    keyboard: Callable[[str], None],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+) -> None:
+    """Reading a terminal that another job has would stop the process until that job ends."""
+    monkeypatch.setattr(os, "tcgetpgrp", lambda number: os.getpgrp() + 1)
+    assert run({1: lambda: signalled(signal.SIGINT)}) == 1
+    assert capsys.readouterr().out == ""

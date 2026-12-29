@@ -45,6 +45,20 @@ def _scp_settings() -> Any:
     return ScpSettings
 
 
+def _vendors_settings() -> Any:
+    """The model of which vendors a profile uses."""
+    from iamsupercb.vendors.registry import VendorsSettings
+
+    return VendorsSettings
+
+
+def _sectra_settings() -> Any:
+    """The Sectra settings model."""
+    from iamsupercb.vendors.sectra.settings import SectraSettings
+
+    return SectraSettings
+
+
 #: The Pydantic model of each known document, by (whether it is core, name). Each value returns the
 #: class, so a model's module is loaded only when its document is used.
 MODELS: dict[tuple[bool, str], Callable[[], Any]] = {
@@ -53,6 +67,8 @@ MODELS: dict[tuple[bool, str], Callable[[], Any]] = {
     (True, "notes"): _notes_settings,
     (True, "dicom_scp"): _scp_settings,
     (False, "dicom_scu"): _scu_settings,
+    (False, "vendors"): _vendors_settings,
+    (False, "vendor_sectra"): _sectra_settings,
 }
 
 

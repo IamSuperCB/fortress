@@ -15,9 +15,9 @@ only when asked (`/<skill-name>`); none of them runs on its own, and none of the
 | `skills/<name>/SKILL.md` | One folder per skill; the file is the skill's front matter (name, when to use it) and its step-by-step instructions. |
 | `scripts/bump-version.sh` | The one list of places the project version lives. `bump-version.sh <patch\|minor\|major\|x.y.z> [--dry-run]` writes (or only prints) the next version in every copy; `--files` prints the copies. The release skills call it, and `python/tests/test_versions.py` checks its list against what the test reads. |
 | `scripts/docs-stale.sh` | `<base> <tip>`: lists why `docs/ARCHITECTURE.md` and `docs/IMPLEMENTATION_PROMPTS.md` are older than the code, and exits 1 when they are. `squash-funday-to-evolution` runs it. |
-| `scripts/release.sh` | `squash`, `backup` and `reset`: the branch-changing steps of the two squash skills, which stop at the first failure. A reset is refused unless the release is tagged and the branch is backed up; a backup keeps an older one that would lose commits. |
+| `scripts/release.sh` | `squash`, `backup` and `reset`: the branch-changing steps of the two squash skills, which stop at the first failure. A reset is refused unless the release is tagged and the branch is backed up; a backup keeps an older one that would lose commits. `check-remote` refuses a release whose force-push would delete a commit, and prints the push pinned to what it checked. |
 | `scripts/reset-check.sh` | What deleting `.git` would destroy beyond commits: stashes, other worktrees, tags. `hard-reset-git-repo` runs it. |
-| `scripts/scan-secrets.sh` | `--cached` or `<from> <to>`: lists key files, private-key headers, cloud and GitHub tokens and `password = "..."` assignments in a diff, and exits 2 when it can't run. The commit and squash skills run it and flag every hit. |
+| `scripts/scan-secrets.sh` | `--cached` or `<from> <to>`: lists key files, private-key headers, cloud and GitHub tokens and `password = "..."` assignments in a diff, binary files included, and exits 2 when it can't run. The commit and squash skills run it and flag every hit. |
 
 ## Skills
 

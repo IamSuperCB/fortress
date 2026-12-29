@@ -22,12 +22,14 @@ failed() {
   exit 2
 }
 
-# `--no-renames` lists a renamed file under its new name. The other options keep this machine's
-# git settings (colour, external and text-conversion drivers) from changing what is read.
-changed=$(git diff --name-only --no-renames --diff-filter=AM "$@") || failed
-patch=$(git diff -U0 --no-color --no-ext-diff --no-textconv "$@") || failed
+# `--no-renames` lists a renamed file under its new name, `-z` gives names as they are, not
+# quoted, and `--text` reads a file that git would only call different. The other options keep
+# this machine's git settings (colour, external and text-conversion drivers) from changing what
+# is read. NUL bytes are dropped, which a variable can't hold; UTF-16 then reads as plain text.
+changed=$(git diff -z --name-only --no-renames --diff-filter=AM "$@" | tr '\0' '\n') || failed
+patch=$(git diff -U0 --text --no-color --no-ext-diff --no-textconv "$@" | tr -d '\0') || failed
 
-names=$(printf '%s\n' "$changed" | grep -E \
+names=$(printf '%s\n' "$changed" | LC_ALL=C grep -aiE \
   -e '\.(pem|key|p12|pfx|jks|keystore)$' \
   -e '(^|/)\.env($|\.)' \
   -e '(^|/)id_(rsa|dsa|ecdsa|ed25519)$')
@@ -42,5 +44,7 @@ added=$(printf '%s\n' "$patch" | LC_ALL=C grep -anEi \
   -e '^\+.*(secret|token|passw(or)?d|api[_-]?key)[a-z_]*["'"'"']? *[:=] *["'"'"'][^"'"'"' ]{12,}["'"'"']')
 
 [ -n "$names" ] && printf '%s\n' "$names" | sed 's/^/file-name: /'
-[ -n "$added" ] && printf '%s\n' "$added" | cut -c1-160 | sed 's/^/diff line: /'
+# A line of a binary file may hold codes that would drive the terminal.
+[ -n "$added" ] && printf '%s\n' "$added" | cut -c1-160 |
+  LC_ALL=C tr '\001-\010\013-\037\177' '?' | sed 's/^/diff line: /'
 [ -z "$names$added" ]

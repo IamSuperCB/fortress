@@ -1,6 +1,10 @@
 """Synthetic instances. No real patient data is ever used."""
 
+import struct
+from collections.abc import Sequence
+
 from pydicom.dataset import Dataset, FileMetaDataset
+from pydicom.sequence import Sequence as Items
 from pydicom.uid import ExplicitVRLittleEndian
 
 SECONDARY_CAPTURE = "1.2.840.10008.5.1.4.1.1.7"
@@ -47,6 +51,23 @@ def instance(
     for keyword, value in attributes.items():
         setattr(dataset, keyword, value)
     return dataset
+
+
+def lookup_table(
+    first: int, entries: Sequence[int] = range(4096), *, signed: bool = True
+) -> Dataset:
+    """An item of a LUT sequence, whose 16-bit entries are for the values from `first` on."""
+    table = Dataset()
+    descriptor = [len(entries) % 65536, first, 16]
+    table.add_new(0x00283002, "SS" if signed else "US", descriptor)
+    table.add_new(0x00283006, "OW", struct.pack(f"<{len(entries)}H", *entries))
+    return table
+
+
+def undefined_length(dataset: Dataset, keyword: str, *items: Dataset) -> None:
+    """Give a data set a sequence that is written without its length, as many systems do."""
+    setattr(dataset, keyword, Items(items))
+    dataset[keyword].is_undefined_length = True
 
 
 def query(**attributes: object) -> Dataset:

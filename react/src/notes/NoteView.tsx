@@ -101,6 +101,9 @@ export function NoteView({
   async function read() {
     try {
       const found = await call<Note>('Read', { query })
+      // A kept copy of what the note holds, as after a save whose answer was lost, has nothing
+      // left to save, and nothing would offer to discard it.
+      if (readDraft(sessionStorage, place)?.content === found.content) forget()
       setNote(found)
       setMissing(false)
     } catch (error) {
