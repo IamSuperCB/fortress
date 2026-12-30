@@ -470,6 +470,64 @@ table.list[aria-busy='true'] tbody {
   min-height: 65vh;
 }
 
+/* The bar stays in sight while a long note scrolls. */
+.format-bar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.5rem;
+  padding: 0.4rem 0;
+  background: var(--bg);
+}
+
+.format-bar button,
+.format-bar select,
+.format-bar input {
+  font-size: 0.9rem;
+  padding: 0.2rem 0.45rem;
+}
+
+.format-covered {
+  position: relative;
+}
+
+.format-covered button {
+  visibility: hidden;
+}
+
+.format-bar .format-language {
+  position: absolute;
+  box-sizing: border-box;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.format-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.format-group button {
+  min-width: 2rem;
+}
+
+.format-bold {
+  font-weight: 700;
+}
+
+.format-italic {
+  font-style: italic;
+}
+
+.format-strikethrough {
+  text-decoration: line-through;
+}
+
 /* The Rich editor, in the app's colours. */
 .rich .milkdown {
   --crepe-color-background: var(--panel);
@@ -487,7 +545,7 @@ table.list[aria-busy='true'] tbody {
   --crepe-color-inline-code: var(--danger);
   --crepe-color-error: var(--danger);
   --crepe-color-hover: var(--raised);
-  --crepe-color-selected: var(--border);
+  --crepe-color-selected: color-mix(in srgb, var(--accent) 35%, var(--panel));
   --crepe-color-inline-area: var(--border);
   --crepe-base-font-size: 1rem;
   --crepe-font-title: system-ui, sans-serif;
@@ -502,7 +560,61 @@ table.list[aria-busy='true'] tbody {
 
 .rich .milkdown .ProseMirror {
   min-height: 65vh;
-  padding: 0.75rem 3.5rem;
+  /* The left side holds the handles of the block under the pointer. */
+  padding: 0.75rem 3.5rem 0.75rem 4.5rem;
+}
+
+/* A block that is selected whole, as one being dragged is. */
+.rich .milkdown .ProseMirror .ProseMirror-selectednode {
+  outline: 2px solid var(--accent);
+}
+
+/* Where a dragged block will land. */
+.rich .milkdown .crepe-drop-cursor {
+  background-color: var(--accent);
+  opacity: 1;
+}
+
+.rich .milkdown .milkdown-block-handle .operation-item {
+  width: 24px;
+  height: 24px;
+  padding: 2px;
+}
+
+.rich .milkdown .milkdown-block-handle .operation-item svg {
+  width: 20px;
+  height: 20px;
+}
+
+.rich .milkdown .milkdown-toolbar,
+.rich .milkdown .milkdown-slash-menu {
+  border: 1px solid var(--border);
+}
+
+/* The "/" menu is a list to run down, not a page of its own. */
+.rich .milkdown .milkdown-slash-menu .menu-groups {
+  max-height: min(320px, 50vh);
+}
+
+.rich .milkdown .milkdown-slash-menu .menu-groups .menu-group li,
+.rich .milkdown .milkdown-slash-menu .menu-groups .menu-group h6 {
+  padding: 5px 10px;
+}
+
+/* A code block says which language it is in, on a line of its own above the code. */
+.rich .milkdown pre[data-language] {
+  position: relative;
+  padding-top: 1.6rem;
+}
+
+.rich .milkdown pre[data-language]::after {
+  content: attr(data-language);
+  position: absolute;
+  top: 0.25rem;
+  right: 0.6rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+  pointer-events: none;
 }
 
 .rich .milkdown img {
@@ -639,6 +751,11 @@ label.check {
   margin: 0;
 }
 
+/* A check's name and how it went are read whole; only why it failed wraps. */
+.list.checks td:nth-child(-n + 2) {
+  white-space: nowrap;
+}
+
 .launch-url {
   width: 100%;
   margin-bottom: 0.5rem;
@@ -717,5 +834,9 @@ dialog::backdrop {
   nav {
     border-right: 0;
     border-bottom: 1px solid var(--border);
+  }
+
+  .rich .milkdown .ProseMirror {
+    padding-right: 1rem;
   }
 }

@@ -1,1 +1,1 @@
-"""The Sectra vendor: its DICOM system, Uniview launch URLs, worklists and teaching files."""
+"""The Sectra vendor: its DICOM system and Uniview launch URLs."""

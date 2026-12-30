@@ -278,6 +278,87 @@ test('Ctrl+S in the Rich editor saves without starting the editor over', async (
   view.close()
 })
 
+test('the formatting bar comes with the Rich editor, and waits out a save', async () => {
+  notes['bar.md'] = 'Hello\n'
+  const plain = await open('bar.md')
+  assert.ok(!plain.host.querySelector('[aria-label="Formatting"]'))
+  plain.close()
+
+  const view = await openRich('bar.md')
+  const bar = () => view.host.querySelector('[aria-label="Formatting"]') as HTMLElement
+  const controls = () => [...bar().querySelectorAll<HTMLButtonElement>('button, select')]
+  assert.ok(controls().every((control) => control.getAttribute('aria-label')))
+  const button = (name: string) =>
+    bar().querySelector<HTMLButtonElement>(`[aria-label="${name}"]`) as HTMLButtonElement
+
+  button('Bullet list').click()
+  await until(() => button('Bullet list').getAttribute('aria-pressed') === 'true')
+  button('Bullet list').click()
+  await until(() => button('Bullet list').getAttribute('aria-pressed') === 'false')
+  const style = bar().querySelector('select') as HTMLSelectElement
+  const value = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')
+  value?.set?.call(style, 'h2')
+  style.dispatchEvent(new window.Event('change', { bubbles: true }))
+  await until(() => style.value === 'h2')
+
+  holdSaves = true
+  assert.equal(await view.save(), '## Hello\n')
+  await until(() => controls().every((control) => control.disabled))
+  held.shift()?.()
+  holdSaves = false
+  await until(() => !button('Bold').disabled)
+  view.close()
+})
+
+test('in a code block the bar names its language, which is saved', async () => {
+  notes['code.md'] = '```\nx = 1\n```\n\ntext\n'
+  const view = await openRich('code.md')
+  const bar = () => view.host.querySelector('[aria-label="Formatting"]') as HTMLElement
+  const box = () => bar().querySelector<HTMLInputElement>('[aria-label="Code language"]')
+  assert.ok(!box())
+
+  // The cursor goes into the code, as a click would put it.
+  const editor = view.editor()
+  editor.focus()
+  const text = editor.querySelector('pre code')?.firstChild as Text
+  window.getSelection()?.collapse(text, 1)
+  document.dispatchEvent(new window.Event('selectionchange'))
+  const input = await until(box)
+  // Over the marks, which code takes none of, and which keep their room hidden.
+  assert.ok(input.parentElement?.matches('.format-covered:has([aria-label="Bold"])'))
+  assert.ok(view.host.querySelector(`datalist[id="${input.getAttribute('list')}"] option`))
+
+  const value = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')
+  input.focus()
+  value?.set?.call(input, 'mermaid')
+  input.dispatchEvent(new window.Event('input', { bubbles: true }))
+  await until(() => view.editor().querySelector('pre[data-language="mermaid"]'))
+
+  // Saved from the box, which holds on to the focus meanwhile.
+  holdSaves = true
+  const before = saves.length
+  const init = { key: 's', ctrlKey: true, bubbles: true, cancelable: true }
+  input.dispatchEvent(new window.KeyboardEvent('keydown', init))
+  await until(() => saves.length > before)
+  assert.equal(saves.at(-1), '```mermaid\nx = 1\n```\n\ntext\n')
+  await until(() => input.readOnly)
+  assert.ok(!input.disabled)
+  assert.ok(document.activeElement === input, 'the box lost the focus')
+  held.shift()?.()
+  holdSaves = false
+  // The editor takes edits again a moment after the box does.
+  await until(() => view.editor().getAttribute('contenteditable') === 'true')
+
+  const enter = new window.KeyboardEvent('keydown', {
+    key: 'Enter',
+    bubbles: true,
+    cancelable: true,
+  })
+  input.dispatchEvent(enter)
+  assert.ok(view.editor().contains(document.activeElement), 'Enter did not go back to the text')
+  view.close()
+})
+
 test('a picture added in the Rich editor gets into its note, though it was left', async () => {
   notes['left.md'] = 'Hello\n'
   const first = await openRich('left.md')

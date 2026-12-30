@@ -16,6 +16,11 @@ def fail(message: str) -> NoReturn:
     raise typer.Exit(1)
 
 
+def printable(value: str) -> str:
+    """Text that was made elsewhere, safe to put on a terminal line."""
+    return "".join(c if c.isprintable() else "?" for c in value)
+
+
 def echo_json(value: object) -> None:
     """Print a value as JSON."""
     typer.echo(json.dumps(value, indent=2, ensure_ascii=False, default=str))

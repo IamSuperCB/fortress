@@ -179,28 +179,18 @@ def test_zero_is_an_allowed_time_limit():
     assert (settings.max_age_seconds, settings.max_skew_seconds) == (0, 0)
 
 
-def test_what_a_search_and_retrieval_need_is_empty_until_set():
-    settings = SectraSettings()
-    assert (settings.move_destination, settings.issuer_of_patient_id) == ("", "")
-    given = {"move_destination": "ARCHIVE_1", "issuer_of_patient_id": " SITE-A "}
-    set_up = SectraSettings(**given)
-    assert (set_up.move_destination, set_up.issuer_of_patient_id) == ("ARCHIVE_1", "SITE-A")
+def test_a_document_an_earlier_version_wrote_still_loads_and_is_left_as_it_was():
+    written = {**SectraSettings().document_values(), "launch_shared_secret": KEY_B64}
+    old = {**written, "move_destination": "", "issuer_of_patient_id": ""}
+    config.save_config("vendor_sectra", old)
+    for settings in (SectraSettings.load(), SectraSettings.peek()):
+        assert settings.launch_shared_secret.get_secret_value() == KEY_B64
+    assert set(documents.shown_document("vendor_sectra")) == set(written)
+    assert config.load_config("vendor_sectra") == old
 
 
-@pytest.mark.parametrize(
-    "value",
-    [
-        {"move_destination": "A/B"},
-        {"move_destination": "A" * 17},
-        {"issuer_of_patient_id": "a*b"},
-        {"issuer_of_patient_id": "a?"},
-        {"issuer_of_patient_id": "a\\b"},
-        {"issuer_of_patient_id": "Zür"},
-        {"issuer_of_patient_id": "a" * 65},
-    ],
-)
-def test_a_destination_or_issuer_that_can_not_be_is_refused(value):
-    [(name, given)] = value.items()
-    with pytest.raises(ConfigInvalidError, match=name) as refused:
-        documents.check_document("vendor_sectra", value)
-    assert given not in str(refused.value)
+@pytest.mark.parametrize("field", ["move_destination", "issuer_of_patient_id"])
+def test_what_a_search_needs_is_not_a_vendors_any_more(field):
+    with pytest.raises(ConfigInvalidError, match=f"{field} moved to the informatics") as refused:
+        documents.check_document("vendor_sectra", {field: "OLD-VALUE"})
+    assert "OLD-VALUE" not in str(refused.value)

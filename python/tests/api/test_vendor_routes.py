@@ -14,13 +14,6 @@ ROUTES = [
     ("get", f"{SECTRA}/settings"),
     ("get", f"{SECTRA}/status"),
     ("post", f"{SECTRA}/launch"),
-    ("get", f"{SECTRA}/worklists"),
-    ("post", f"{SECTRA}/worklists"),
-    ("delete", f"{SECTRA}/worklists/x"),
-    ("get", f"{SECTRA}/teaching"),
-    ("get", f"{SECTRA}/teaching/options"),
-    ("post", f"{SECTRA}/teaching"),
-    ("delete", f"{SECTRA}/teaching/x"),
 ]
 
 
@@ -58,8 +51,6 @@ def test_the_settings_are_the_connection_and_nothing_of_the_launch() -> None:
         "ae_title": "SOLITUDE_SECTRA",
         "remote_ae": "SECTRA",
         "timeout": 30,
-        "move_destination": "",
-        "issuer_of_patient_id": "",
     }
     assert response.headers["cache-control"] == "no-store"
     assert KEY_B64 not in response.text

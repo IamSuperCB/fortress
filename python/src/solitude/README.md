@@ -13,6 +13,7 @@ uv run solitude config list       # the profile's documents; also: show NAME, se
 uv run solitude core config list  # the documents shared by every profile
 uv run solitude notes list        # see Notes below
 uv run solitude dicom syntaxes    # see DICOM below
+uv run solitude informatics status      # see Informatics below
 uv run solitude vendors sectra status   # see the vendors README
 ```
 
@@ -129,11 +130,17 @@ reaches it until you change the host. A running server takes a change within 3 s
 while `solitude serve` runs with the listener on: they want the same port. The
 [dicom README](../iamsupercb/dicom/README.md#the-listener) says what the listener does.
 
+## Informatics
+
+`informatics` finds studies in an archive and retrieves them, from the profile's `informatics` document. The web
+server offers this, with worklists and teaching files, to every profile. See the
+[informatics README](../iamsupercb/informatics/README.md).
+
 ## Vendors
 
-`vendors sectra` checks the connection to a Sectra system, makes its Uniview launch URLs, and finds its studies and
-retrieves them, from the profile's settings. The web server offers these, with study lists and teaching files, to a
-profile that switches Sectra on. See the [vendors README](../iamsupercb/vendors/README.md).
+`vendors sectra` checks the connection to a Sectra system and makes its Uniview launch URLs, from the profile's
+settings. The web server offers these to a profile that switches Sectra on, which also lets its worklists and
+teaching files launch studies. See the [vendors README](../iamsupercb/vendors/README.md).
 
 ## Web server
 

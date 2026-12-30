@@ -4,20 +4,32 @@
  * a zoom ratio in a picture's alternative text.
  */
 import { CrepeBuilder } from '@milkdown/crepe/builder'
+import { blockEdit } from '@milkdown/crepe/feature/block-edit'
+import { cursor as dropCursor } from '@milkdown/crepe/feature/cursor'
 import { linkTooltip } from '@milkdown/crepe/feature/link-tooltip'
 import { listItem } from '@milkdown/crepe/feature/list-item'
+import { placeholder } from '@milkdown/crepe/feature/placeholder'
 import { table } from '@milkdown/crepe/feature/table'
 import { toolbar } from '@milkdown/crepe/feature/toolbar'
 import { editorViewCtx, editorViewOptionsCtx, schemaCtx } from '@milkdown/kit/core'
+import type { Ctx } from '@milkdown/kit/ctx'
 import { listenerConfigCtx, listenerCtx } from '@milkdown/kit/plugin/listener'
 import { uploadConfig } from '@milkdown/kit/plugin/upload'
 import { imageSchema } from '@milkdown/kit/preset/commonmark'
 import { DOMSerializer, type Schema } from '@milkdown/kit/prose/model'
-import { Plugin, PluginKey } from '@milkdown/kit/prose/state'
+import { Plugin, PluginKey, Selection, type EditorState } from '@milkdown/kit/prose/state'
 import { Decoration, DecorationSet } from '@milkdown/kit/prose/view'
 import { $prose, $view } from '@milkdown/kit/utils'
 
 import { isPicture, lonePicture } from './clipboard.ts'
+import {
+  commandFor,
+  formatAt,
+  nameLanguage,
+  UNPLACED,
+  type Action,
+  type Format,
+} from './format.ts'
 
 export interface Picture {
   src: string
@@ -36,6 +48,8 @@ export interface RichOptions {
   late: (picture: Picture) => void
   /** The note after an edit, a moment after the typing stops: longer for a large note. */
   onChange: (markdown: string) => void
+  /** Which Markdown the cursor is in, each time that changes. */
+  onFormat?: (format: Format) => void
 }
 
 export interface Rich {
@@ -49,6 +63,18 @@ export interface Rich {
    * never put anywhere.
    */
   add: (file: File) => Promise<void>
+  /**
+   * Change the Markdown at the cursor and put the cursor back in the editor. With none put yet, it
+   * is the end of the note that changes. Nothing happens while the editor takes no edits.
+   */
+  apply: (action: Action) => void
+  /**
+   * Name the language of the code block the cursor is in, `''` for none, without taking the focus.
+   * Nothing happens outside one, or while the editor takes no edits.
+   */
+  setLanguage: (language: string) => void
+  /** Put the cursor back in the editor. */
+  focus: () => void
   setReadOnly: (readOnly: boolean) => void
   /**
    * Other text has taken this editor's place: take nothing more from it, though it is up until
@@ -158,6 +184,21 @@ export function createRich(root: HTMLElement, options: RichOptions): Rich {
   /** Whether anyone has put the cursor anywhere. Until then, where it is says nothing. */
   let pointed = false
   const crepe = new CrepeBuilder({ root, defaultValue: options.content, preserveSource: true })
+  /** What `onFormat` was last told. */
+  let told = JSON.stringify(UNPLACED)
+
+  function tell(ctx: Ctx, state: EditorState) {
+    if (gone || !options.onFormat) return
+    const format = pointed ? formatAt(ctx, state) : UNPLACED
+    const now = JSON.stringify(format)
+    if (now === told) return
+    told = now
+    options.onFormat(format)
+  }
+
+  const watchFormat = $prose(
+    (ctx) => new Plugin({ view: () => ({ update: (view) => tell(ctx, view.state) }) }),
+  )
 
   /** Remember, for each picture about to be uploaded, where it is to go. */
   function mark(asked: symbol[], where?: number) {
@@ -233,7 +274,16 @@ export function createRich(root: HTMLElement, options: RichOptions): Rich {
     }
   }
 
-  crepe.addFeature(toolbar).addFeature(linkTooltip).addFeature(listItem).addFeature(table)
+  crepe
+    .addFeature(toolbar)
+    .addFeature(linkTooltip)
+    .addFeature(listItem)
+    .addFeature(table)
+    // The handles beside a block and the "/" menu, which offers only what is switched on here.
+    .addFeature(blockEdit, { blockHandle: { getOffset: () => 8 } })
+    .addFeature(placeholder, { text: 'Type / for blocks' })
+    // The line showing where a dragged block will land. The cursor stays the browser's own.
+    .addFeature(dropCursor, { virtual: false })
   crepe.editor
     .config((ctx) => {
       const debounce = options.content.length > LARGE ? 1000 : 200
@@ -249,8 +299,9 @@ export function createRich(root: HTMLElement, options: RichOptions): Rich {
         ...was,
         handleDOMEvents: {
           ...was.handleDOMEvents,
-          focus: () => {
+          focus: (view) => {
             pointed = true
+            tell(ctx, view.state)
             return false
           },
           // A browser adds a picture's file to its drag, which the library would upload again
@@ -279,6 +330,7 @@ export function createRich(root: HTMLElement, options: RichOptions): Rich {
     })
     .use(keepPlaces)
     .use(pictureView(options.show))
+    .use(watchFormat)
   /** Report what is waiting. The library does nothing when nothing is. */
   const flush = () => {
     if (made && !gone) crepe.editor.action((ctx) => ctx.get(listenerCtx).flush())
@@ -294,7 +346,13 @@ export function createRich(root: HTMLElement, options: RichOptions): Rich {
 
   const ready = crepe.create().then(() => {
     made = true
-    crepe.editor.action((ctx) => makeApart(ctx.get(schemaCtx)))
+    crepe.editor.action((ctx) => {
+      const schema = ctx.get(schemaCtx)
+      makeApart(schema)
+      // Says which node is a line break, so that a block changed to or from code keeps its
+      // lines. The library leaves it unsaid, and then runs them together.
+      schema.linebreakReplacement = schema.nodes.hardbreak ?? null
+    })
     crepe.setReadonly(readOnly)
   })
 
@@ -303,6 +361,27 @@ export function createRich(root: HTMLElement, options: RichOptions): Rich {
     markdown: () => (made && !gone ? crepe.getMarkdown() : options.content),
     flush,
     add: (file) => attach([file]),
+    apply(action) {
+      if (!made || gone || readOnly) return
+      crepe.editor.action((ctx) => {
+        const view = ctx.get(editorViewCtx)
+        // As a picture does: with no cursor put yet, at the end.
+        if (!pointed) view.dispatch(view.state.tr.setSelection(Selection.atEnd(view.state.doc)))
+        pointed = true
+        view.focus()
+        commandFor(ctx, action)(view.state, view.dispatch, view)
+      })
+    },
+    setLanguage(language) {
+      if (!made || gone || readOnly || !pointed) return
+      crepe.editor.action((ctx) => {
+        const view = ctx.get(editorViewCtx)
+        nameLanguage(ctx, language)(view.state, view.dispatch, view)
+      })
+    },
+    focus() {
+      if (made && !gone) crepe.editor.action((ctx) => ctx.get(editorViewCtx).focus())
+    },
     setReadOnly(next) {
       const was = readOnly
       readOnly = next

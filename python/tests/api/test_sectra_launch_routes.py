@@ -1,5 +1,5 @@
-"""`POST .../sectra/launch` and `GET .../sectra/unseal`: who may be launched as, and what the one
-route without a session gives away."""
+"""`POST .../sectra/launch`, `POST .../sectra/validate` and `GET .../sectra/unseal`: who may be
+launched as, and what the one route without a session gives away."""
 
 import base64
 import json
@@ -32,6 +32,7 @@ from solitude.cli import app as solitude
 
 LAUNCH = f"{SECTRA}/launch"
 UNSEAL = f"{SECTRA}/unseal"
+VALIDATE = f"{SECTRA}/validate"
 PAGE_URL = f"http://localhost{UNSEAL}"  # what the page sends as fallback_url
 PATIENT = {"user_id": "u1", "patient_id": "P-123"}
 OTHER_KEY_B64 = base64.b64encode(bytes(range(1, 33))).decode()
@@ -195,18 +196,6 @@ def test_a_name_that_cannot_be_a_pacs_user_is_refused_not_cleaned_up() -> None:
     response = client.post(LAUNCH, json={"patient_id": "P-1"})
     assert response.status_code == 422
     assert "user_id" in response.json()["detail"]
-
-
-def test_a_study_added_to_a_list_may_only_name_yourself() -> None:
-    client = browser(MICROSOFT_USER, "multitude")
-    made = client.post(f"{SECTRA}/worklists", json={"name": "Monday"}).json()
-    studies = f"{SECTRA}/worklists/{made['id']}/studies"
-    refused = client.post(studies, json={"patient_id": "P1", "user_id": "u1"})
-    assert refused.status_code == 403
-    for body in ({}, {"user_id": "ann@corp.test"}):
-        assert client.post(studies, json={"patient_id": "P1", **body}).status_code == 201
-    kept = client.get(f"{SECTRA}/worklists").json()[0]["studies"]
-    assert [study["user_id"] for study in kept] == [None, "ann@corp.test"]
 
 
 # --- the fallback address ---------------------------------------------------------------------
@@ -381,3 +370,101 @@ def test_the_routes_of_the_shared_app_are_the_same() -> None:
     web: FastAPI = make_app("multitude")
     enable(**SET_UP)
     assert client_of(web).get(f"{UNSEAL}?{sealed()}").status_code == 200
+
+
+# --- validate ---------------------------------------------------------------------------------
+
+
+def judged(client, query: str) -> dict:
+    """What the route says of a query."""
+    response = client.post(VALIDATE, json={"query": query})
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "no-store"
+    return response.json()
+
+
+def failed(body: dict) -> list[str]:
+    return [check["name"] for check in body["checks"] if check["result"] == "fail"]
+
+
+def test_a_url_the_launch_route_makes_is_valid() -> None:
+    client = browser()
+    body = judged(client, client.post(LAUNCH, json=PATIENT).json()["url"])
+    assert body["valid"] is True
+    assert {check["result"] for check in body["checks"]} == {"pass"}
+    assert (body["parameters"]["pat_id"], body["parameters"]["user_id"]) == ("P-123", "u1")
+    assert body["utc_kind"] is True
+    sealed_at = datetime.fromisoformat(body["sealed_at"])
+    assert abs(datetime.now(UTC) - sealed_at).total_seconds() < 60
+
+
+def test_a_query_that_is_not_valid_is_answered_and_not_refused() -> None:
+    client = browser()
+    old = judged(client, sealed(3600))
+    assert (old["valid"], old["parameters"], failed(old)) == (False, None, ["age"])
+    forged = judged(client, sealed(key=OTHER_KEY_B64))
+    assert (forged["valid"], failed(forged)) == (False, ["signature"])
+    assert (forged["sealed_at"], forged["utc_kind"], forged["parameters"]) == (None, None, None)
+
+
+def test_a_sealed_time_no_calendar_has_is_not_a_server_fault() -> None:
+    body = judged(browser(), secure("user_id=u1", KEY_B64, now=3.9e11))  # around the year 14000
+    assert (body["sealed_at"], body["utc_kind"]) == (None, True)
+    assert "age" in failed(body)
+
+
+def test_validating_follows_the_time_limits() -> None:
+    client = browser()
+    enable(**{**SET_UP, "max_age_seconds": 7200})
+    assert judged(client, sealed(3600))["valid"] is True
+
+
+@pytest.mark.parametrize("app", ["solitude", "multitude"])
+def test_everyone_signed_in_may_validate(app: str) -> None:
+    assert judged(browser(KEY_HOLDER, app), sealed())["valid"] is True
+
+
+def test_validating_needs_a_session(anonymous) -> None:
+    assert anonymous.post(VALIDATE, json={"query": sealed()}).status_code == 401
+
+
+def test_validating_needs_sectra_on() -> None:
+    client = browser()
+    config.save_config("vendors", {"enabled": []})
+    assert client.post(VALIDATE, json={"query": sealed()}).status_code == 404
+
+
+def test_without_a_secret_validating_says_which_setting() -> None:
+    client = browser()
+    enable()
+    response = client.post(VALIDATE, json={"query": sealed()})
+    assert response.status_code == 422
+    assert "launch_shared_secret" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{}, {"query": ""}, {"query": "Q" * 8193}, {"query": "Q", "profile": "work"}],
+    ids=["nothing", "empty", "too long", "unknown field"],
+)
+def test_what_is_validated_is_bounded_and_never_repeated(body: dict) -> None:
+    response = browser().post(VALIDATE, json=body)
+    assert response.status_code == 422
+    assert "QQQ" not in response.text
+
+
+def test_a_query_is_posted_so_that_no_address_holds_it() -> None:
+    assert browser().get(VALIDATE, params={"query": sealed()}).status_code == 405
+
+
+def test_the_validate_log_says_who_and_how_it_went_but_nothing_of_the_query(caplog) -> None:
+    client = browser()
+    query = sealed(accession_number="ACC-7", acc_no_integration_id="A")
+    with caplog.at_level(logging.INFO):
+        judged(client, query)
+        judged(client, sealed(3600))
+    assert "validated by os:tester: valid" in caplog.text
+    assert "validated by os:tester: not valid" in caplog.text
+    ours = [record.getMessage() for record in caplog.records if record.name.startswith("iamsuper")]
+    said = "\n".join(ours)
+    assert "P-123" not in said and "ACC-7" not in said and query.partition("=")[2] not in said

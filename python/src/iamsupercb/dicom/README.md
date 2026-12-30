@@ -13,7 +13,9 @@ DICOM: one archive per profile, lossless conversion, drawing, and asking and bei
 | `render` | A frame as an image (needs the `imaging` extra) |
 | `tls` | Server and client contexts, TLS 1.2 or later |
 | `remote` | AE titles, allowed callers and destinations |
+| `connection`, `connection_cli` | A profile's connection to another system, as informatics and each vendor keep one: its settings and C-ECHO, and their `settings` and `status` commands |
 | `sop_classes`, `status`, `transfer_syntaxes` | The constants of the standard, and naming a transfer syntax |
+| `errors` | What these modules raise, with messages that hold no patient data or path |
 | `netlog` | Stops `pydicom` and `pynetdicom` from logging, as their messages can name a patient |
 | `cli`, `archive_cli`, `filter_options`, `scp/cli`, `scp/ae_cli`, `scu/cli` | The `dicom` commands, described in the [app's README](../../solitude/README.md#dicom) |
 

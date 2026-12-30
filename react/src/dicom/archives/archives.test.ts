@@ -232,7 +232,8 @@ test('the archive of the picked profile is gone through from study to image', as
 
   await until(() => page.rows().length === 2)
   assert.equal(page.heading(), 'DICOM Archives of default')
-  assert.deepEqual(texts('nav li li a'), ['SCP', 'Archives'])
+  const offered = ['SCP', 'Archives', 'Worklists', 'Teaching files', 'Find studies']
+  assert.deepEqual(texts('nav li li a').slice(0, offered.length), offered)
   assert.deepEqual(texts('nav [aria-current=page]'), ['Archives'])
   assert.match(texts('main .notice.warning')[0] ?? '', /1 file of the archive can’t be listed/)
   const name = () => host.querySelector('input[aria-label="Patient name"]') as HTMLInputElement

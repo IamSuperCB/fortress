@@ -137,11 +137,12 @@ def test_both_apps_have_the_same_commands() -> None:
         "profile",
         "notes",
         "dicom",
+        "informatics",
         "vendors",
     }
     assert set(tree["vendors"]) == {"sectra"}
-    both = {"settings", "status", "launch", "unseal", "find", "retrieve"}
-    assert set(tree["vendors"]["sectra"]) == both
+    assert set(tree["vendors"]["sectra"]) == {"settings", "status", "launch", "unseal"}
+    assert set(tree["informatics"]) == {"settings", "status", "find", "retrieve"}
     assert set(tree["notes"]) == {
         "list",
         "show",

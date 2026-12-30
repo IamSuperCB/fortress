@@ -49,7 +49,8 @@ def fill_documents() -> None:
     }
     config.save_config("mine", secrets, paths.CORE)
     config.save_config("mine", secrets)
-    # So that the vendor's routes answer, with nothing listening where they look.
+    # So that the routes which check a connection answer, with nothing listening where they look.
+    config.save_config("informatics", {"port": 1, "timeout": 2})
     config.save_config("vendors", {"enabled": ["sectra"]})
     config.save_config("vendor_sectra", {"port": 1, "timeout": 2, "launch_shared_secret": KEY_B64})
 
@@ -86,7 +87,7 @@ def test_only_health_and_sign_in_need_no_session(app: FastAPI, client: TestClien
             assert response.status_code == 401, address
             assert response.headers["www-authenticate"] == "Bearer"
             closed.append(path)
-    assert len(closed) == 75
+    assert len(closed) == 78
 
 
 def test_no_response_holds_a_secret(data_home: Path) -> None:
@@ -229,13 +230,15 @@ def test_another_user_of_a_shared_app_sees_no_path_or_secret(data_home: Path) ->
         "/api/core/notes/core/files",
         "/api/core/osinfo",
         "/api/profiles",
+        "/api/profiles/default/informatics/settings",
+        "/api/profiles/default/informatics/status",
+        "/api/profiles/default/informatics/teaching",
+        "/api/profiles/default/informatics/teaching/options",
+        "/api/profiles/default/informatics/worklists",
         "/api/profiles/default/notes/files",
         "/api/profiles/default/vendors",
         "/api/profiles/default/vendors/sectra/settings",
         "/api/profiles/default/vendors/sectra/status",
-        "/api/profiles/default/vendors/sectra/teaching",
-        "/api/profiles/default/vendors/sectra/teaching/options",
-        "/api/profiles/default/vendors/sectra/worklists",
     ]
 
 

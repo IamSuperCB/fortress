@@ -16,8 +16,8 @@ The development server needs its app running (`uv run solitude serve` in `python
 
 ## What it shows
 
-- **Core:** Health, Settings, OS, Paths, Config, Notes and DICOM. DICOM leads to its own pages: **SCP**, the listener
-  with its settings and AE titles, and **Archives**.
+- **Core:** Health, Settings, OS, Paths, Config, Notes, DICOM and Informatics. DICOM leads to its own pages: **SCP**,
+  the listener with its settings and AE titles, and **Archives**.
 - **DICOM Archives**, of the profile picked in the sidebar: its studies, their series and instances, an instance's
   image and tags. A study, series or instance can be downloaded or deleted, and a study or series copied or moved to
   another profile. The boxes above the studies (patient name and ID, accession number, modality and date) match part
@@ -26,11 +26,15 @@ The development server needs its app running (`uv run solitude serve` in `python
 - Every table there is sorted by the heading clicked and shown a page at a time, of 25, 50 or 100 rows. The server
   does both, so only one page reaches the browser, though it reads the whole index to find it. Sorted tags keep what a
   sequence holds under it. How each list was left is kept until the page is reloaded or the profile changed.
+- **Informatics**, of the profile picked in the sidebar: it shows the archive studies are found in and whether it
+  answers, and has **Worklists** (your own lists of studies), **Teaching files** (cases shared by everyone using the
+  profile, exported as Markdown, PDF or JSON without their identifiers) and **Find studies** (search the archive and
+  retrieve a study into the profile's DICOM archive). See
+  [In the web UI](../python/src/iamsupercb/informatics/README.md#in-the-web-ui).
 - **Profile**, for the one chosen: Paths, Config and Notes.
 - **Vendors**, shown when the chosen profile has one switched on. **Sectra** shows what it is set to and whether it
-  answers, and has **Launch** (a sealed URL to copy, open or unseal), **Study list** (your own worklists) and
-  **Teaching files** (cases shared by everyone using the profile, exported as Markdown, PDF or JSON without their
-  identifiers), and **Find studies** (search Sectra and retrieve a study into the profile's DICOM archive). See
+  answers, and has **Launch** (a sealed URL to copy, open or unseal) and **Validate** (every check of a pasted
+  launch URL). With Sectra on, worklists and teaching files can launch a study too. See
   [In the web UI](../python/src/iamsupercb/vendors/README.md#in-the-web-ui).
 
 In `multitude`, only the server's own account sees Settings, Paths, Config, DICOM and Find studies, and the folders
@@ -41,6 +45,16 @@ registered for notes.
 - A note is edited in a plain text box with a preview. A `.md` note can also be edited in the Rich editor, chosen
   above the note and remembered by the browser. The Rich editor keeps the exact text of what you don't change; a part
   you do change may be written in the editor's own Markdown style.
+- A bar above the Rich editor shows the Markdown at the cursor and changes it: a list of block styles (paragraph and
+  headings) and buttons for marks, lists, tasks, quote, link, table, code block and divider. A button is pressed in
+  when it holds there and greyed out when it can't be used there. With no cursor put yet, they change the end of the
+  note. A table or a divider goes after the block the cursor is in. A link is made from selected text, and taken off
+  with the cursor in it.
+- With the cursor in a code block, a box in the bar names its language (`python`, or `mermaid`, which the preview
+  draws): pick one or type any name, and empty it for none. The block shows the name in its corner.
+- The block under the pointer has two handles: "+" adds a block below it and the other drags it. A line shows where it
+  will land: indented over a list's text, which puts it in that item, and full width from the left margin. On an empty
+  line outside a list, "/" opens a menu of blocks.
 - A picture goes into the note's text as it is when the upload ends, and replaces nothing. In the plain editor it goes
   where you asked for it, or at the end if you have since changed what comes before it. In the Rich editor it goes
   where the cursor or the drop was when you asked, or at the end of the note if you had not yet put the cursor in it or
@@ -64,9 +78,10 @@ registered for notes.
 | `auth.ts`, `api.ts` | The session, and calls with its token, renewed when it runs out |
 | `sync.ts` and `Sync*.tsx` | Telling a tab that it has fallen behind the server |
 | `route.ts` | The page shown, named after `#` in the address |
-| `pages/`, `notes/`, `dicom/`, `vendors/` | The pages and their parts. A page under DICOM has its own folder in `dicom/`, a vendor in `vendors/` |
+| `pages/`, `notes/`, `dicom/`, `informatics/`, `vendors/` | The pages and their parts. A page under DICOM has its own folder in `dicom/`, a vendor in `vendors/` |
 | `useApiResource.ts`, `useAction.ts`, `download.ts` | Reading from the server, changing it, and saving a file |
 | `dom.ts` | A stand-in page for the tests that need a browser's |
+| `served.ts` | The app against a made-up server, for the tests of the pages of Sectra and Informatics |
 
 `node --test` runs `.ts` files as they are, but not `.tsx`. So logic that is tested lives in `.ts` files.
 

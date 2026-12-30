@@ -5,8 +5,13 @@ import '@milkdown/crepe/theme/common/link-tooltip.css'
 import '@milkdown/crepe/theme/common/list-item.css'
 import '@milkdown/crepe/theme/common/table.css'
 import '@milkdown/crepe/theme/common/toolbar.css'
+import '@milkdown/crepe/theme/common/block-edit.css'
+import '@milkdown/crepe/theme/common/placeholder.css'
+import '@milkdown/crepe/theme/common/cursor.css'
 
 import { LEAVING } from './drafts.ts'
+import { FormatBar } from './FormatBar.tsx'
+import { UNPLACED } from './format.ts'
 import { target } from './links.ts'
 import { createRich, type Picture, type Rich } from './rich.ts'
 
@@ -52,6 +57,7 @@ export default function RichEditor({
   const replaced = useRef(false)
   const [generation, setGeneration] = useState(0)
   const [failed, setFailed] = useState<unknown>(null)
+  const [format, setFormat] = useState(UNPLACED)
   const latest = useRef({ loadImage, upload, onLate, onChange })
   latest.current = { loadImage, upload, onLate, onChange }
 
@@ -96,8 +102,11 @@ export default function RichEditor({
       upload: (file) => latest.current.upload(file),
       late: (picture) => latest.current.onLate(picture),
       onChange: report,
+      onFormat: setFormat,
     })
     made.ready.catch(setFailed)
+    // A new editor has no cursor put yet.
+    setFormat(UNPLACED)
     editor.current = made
     replaced.current = false
     return () => {
@@ -133,5 +142,17 @@ export default function RichEditor({
 
   // For the boundary above, which offers the plain editor instead.
   if (failed) throw failed
-  return <div className="rich" ref={root} />
+  return (
+    <div className="rich">
+      <FormatBar
+        format={format}
+        disabled={readOnly}
+        apply={(action) => editor.current?.apply(action)}
+        name={(language) => editor.current?.setLanguage(language)}
+        settle={() => editor.current?.flush()}
+        leave={() => editor.current?.focus()}
+      />
+      <div ref={root} />
+    </div>
+  )
 }

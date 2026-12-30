@@ -12,6 +12,10 @@ import { Archives } from './pages/core/dicom/Archives.tsx'
 import { Scp } from './pages/core/dicom/Scp.tsx'
 import { Dicom } from './pages/core/Dicom.tsx'
 import { Health } from './pages/core/Health.tsx'
+import { Studies } from './pages/core/informatics/Studies.tsx'
+import { Teaching } from './pages/core/informatics/Teaching.tsx'
+import { Worklists } from './pages/core/informatics/Worklists.tsx'
+import { Informatics } from './pages/core/Informatics.tsx'
 import { Notes } from './pages/core/Notes.tsx'
 import { OsInfo } from './pages/core/OsInfo.tsx'
 import { Paths } from './pages/core/Paths.tsx'
@@ -19,11 +23,9 @@ import { Settings } from './pages/core/Settings.tsx'
 import { Config as ProfileConfig } from './pages/profiles/Config.tsx'
 import { Notes as ProfileNotes } from './pages/profiles/Notes.tsx'
 import { Paths as ProfilePaths } from './pages/profiles/Paths.tsx'
-import { FindStudies } from './pages/vendors/sectra/FindStudies.tsx'
 import { Launch } from './pages/vendors/sectra/Launch.tsx'
 import { Status } from './pages/vendors/sectra/Status.tsx'
-import { StudyList } from './pages/vendors/sectra/StudyList.tsx'
-import { Teaching } from './pages/vendors/sectra/Teaching.tsx'
+import { Validate } from './pages/vendors/sectra/Validate.tsx'
 import { pickProfile, rememberedProfile, rememberProfile } from './profile.ts'
 import { ProfilePicker } from './ProfilePicker.tsx'
 import { formatRoute, PAGES, SUBPAGES, type Route } from './route.ts'
@@ -33,6 +35,7 @@ import { ThemeSwitch } from './ThemeSwitch.tsx'
 import { pageTitle } from './title.ts'
 import { useApiResource, type Resource } from './useApiResource.ts'
 import { goTo, useRoute } from './useRoute.ts'
+import { SectraOff } from './vendors/sectra/SectraOff.tsx'
 import type { Vendors } from './vendors/types.ts'
 
 interface Principal {
@@ -51,19 +54,22 @@ const NAMES: Record<string, string> = {
   dicom: 'DICOM',
   scp: 'SCP',
   archives: 'Archives',
+  informatics: 'Informatics',
+  worklists: 'Worklists',
+  teaching: 'Teaching files',
+  studies: 'Find studies',
   sectra: 'Sectra',
   launch: 'Launch',
-  studies: 'Study list',
-  teaching: 'Teaching files',
-  find: 'Find studies',
+  validate: 'Validate',
 }
 
 /** The pages under a page that are offered to the server's own account only. */
-const OWNER_ONLY = ['find']
+const OWNER_ONLY = ['studies']
 
 /** Whether a page is of one profile: the one in its address, else the one picked. */
-function ofProfile({ section, sub }: { section: Route['section']; sub?: string }): boolean {
-  return section === 'profile' || section === 'vendors' || sub === 'archives'
+function ofProfile({ section, page, sub }: Omit<Route, 'params'>): boolean {
+  if (section === 'profile' || section === 'vendors') return true
+  return page === 'informatics' || sub === 'archives'
 }
 
 export function App() {
@@ -139,7 +145,7 @@ function SignedIn() {
         section,
         page,
         sub,
-        params: ofProfile({ section, sub }) && profile ? { profile } : {},
+        params: ofProfile({ section, page, sub }) && profile ? { profile } : {},
       })}
       aria-current={
         route.section === section && route.page === page && route.sub === sub ? 'page' : undefined
@@ -266,12 +272,56 @@ function Page({
       if (route.sub !== 'archives') return <Dicom />
       if (!profile) return <p className="muted">Loading the profiles…</p>
       return <Archives key={profile} profile={profile} params={route.params} />
+    case 'informatics':
+      if (!profile) return <p className="muted">Loading the profiles…</p>
+      return (
+        <Loadable resource={vendors}>
+          {(found) => (
+            <OfInformatics
+              key={profile}
+              app={app}
+              profile={profile}
+              sub={route.sub}
+              vendors={found}
+            />
+          )}
+        </Loadable>
+      )
     default:
       return <Health />
   }
 }
 
-/** A Sectra page, made anew for another profile, so nothing typed or said carries over. */
+/** A page of Informatics, made anew for another profile, so nothing typed or said carries
+ * over. */
+function OfInformatics({
+  app,
+  profile,
+  sub,
+  vendors: { enabled, owner },
+}: {
+  app: string
+  profile: string
+  sub: string | undefined
+  vendors: Vendors
+}) {
+  // Launching is Sectra's, so it needs the profile to have that on.
+  const launches = enabled.includes('sectra')
+  if (sub === 'worklists') {
+    return (
+      <Worklists app={app} profile={profile} owner={owner} launches={launches} />
+    )
+  }
+  if (sub === 'teaching') return <Teaching app={app} profile={profile} launches={launches} />
+  if (sub === 'studies') {
+    // The server refuses anyone else; this says so before a form is filled in.
+    if (!owner) return <Notice>Only the server’s own account can search the archive.</Notice>
+    return <Studies profile={profile} />
+  }
+  return <Informatics profile={profile} owner={owner} />
+}
+
+/** A Sectra page, made anew for another profile, as those of Informatics are. */
 function Sectra({
   app,
   profile,
@@ -284,21 +334,8 @@ function Sectra({
   sub: string | undefined
   vendors: Vendors
 }) {
-  if (!enabled.includes('sectra')) {
-    return (
-      <Notice>
-        The profile {profile} has not switched Sectra on. Switch it on, then reload:{' '}
-        <code>{`${app} -p ${profile} config set vendors --json '{"enabled": ["sectra"]}'`}</code>
-      </Notice>
-    )
-  }
+  if (!enabled.includes('sectra')) return <SectraOff app={app} profile={profile} />
   if (sub === 'launch') return <Launch profile={profile} owner={owner} />
-  if (sub === 'studies') return <StudyList profile={profile} owner={owner} />
-  if (sub === 'teaching') return <Teaching profile={profile} />
-  if (sub === 'find') {
-    // The server refuses anyone else; this says so before a form is filled in.
-    if (!owner) return <Notice>Only the server’s own account can search Sectra.</Notice>
-    return <FindStudies profile={profile} />
-  }
+  if (sub === 'validate') return <Validate profile={profile} />
   return <Status profile={profile} owner={owner} />
 }

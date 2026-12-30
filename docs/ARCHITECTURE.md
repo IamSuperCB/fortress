@@ -1,1174 +1,1465 @@
-# fortress architecture
+# Architecture
 
-Generated from commit b771e10 on 2026-12-29.
+Generated from commit 8461b69 on 2026-12-30.
 
-## 1. Overview
+Fortress is one repository (GPL-3.0-only) holding a Python library with two applications built on it, the web UI they
+serve, a VS Code extension that runs them, a browser-extension skeleton, and the tooling of its release model. It runs
+on one Linux machine (WSL included), for its owner and, in one of the two apps, a few others.
 
-`fortress` is one repository with several projects that share a version (0.2.9 at this commit) and one
-licence (`GPL-3.0-only`).
+**Contents**
 
-| Folder | What it is |
-| --- | --- |
-| `python/` | One uv project, `iamsupercb` (Python 3.12 or later, built with hatchling): the shared library and the apps `solitude` (one user) and `multitude` (several) |
-| `react/` | The web UI (React 19, Vite, TypeScript), built into `react/dist` and served by either app |
-| `workbench/` | A VS Code extension: a sidebar that runs the apps and the development commands |
-| `chromium/` | A Manifest V3 browser extension, a skeleton |
-| `.claude/` | Claude Code instructions, skills and the release scripts |
-| `.dotfiles/` | The installer for the development tools |
-| `docs/` | Documentation |
-| `docker/`, `media/` | A README only; one picture |
+1. Overview and component map
+2. Repository layout, build and deployment
+3. Core library
+4. Configuration and persistence
+5. Authentication and security
+6. Web server and HTTP API
+7. Notes
+8. DICOM
+9. Informatics
+10. Vendors: Sectra
+11. Web UI
+12. Workbench
+13. Browser extension
+14. Command trees
+15. Development, tests and release tooling
+16. Known gaps
 
-What the software does:
+## 1. Overview and component map
 
-- keeps **settings documents** and working data for named **profiles**;
-- keeps **Markdown and text notes** as files, with check-outs, and private and shared notes in `multitude`;
-- keeps a **DICOM archive** per profile, converts transfer syntaxes without loss, asks other DICOM systems
-  and answers them;
-- integrates one **vendor**, Sectra: a C-ECHO check, sealed Uniview launch URLs, study lists, teaching files,
-  search and retrieval;
-- serves all of it over a **web API with sign-in**, and a web UI on top.
-
-`solitude` and `multitude` are the same code. `register(app, name)` gives both the same commands; what differs
-is the name, and everything that follows from it: the data folder, the ports, the token issuer, cookie names,
-default AE titles, and whether the app has several users (`paths.MULTI_USER_APPS = {"multitude"}`).
-
-Rules that hold throughout:
-
-- Importing a module or asking for help creates nothing and reads nothing. Folders are made when first used.
-- A file the code writes is for its owner only (0600, folders 0700) and replaces the old one whole.
-- A patient's name or ID is kept out of logs and out of addresses the server logs.
-- Secrets are never shown back: settings are redacted wherever they are printed or served.
-
-## 2. Component map
+Two applications, **`solitude`** (a single user: whoever signs in is the owner) and **`multitude`** (several users: only
+the server's own account is the owner), are the same code with another name. Each has its own data folder, ports and
+settings. Everything they do is in the `iamsupercb` library and is reached three ways: the command line, the HTTP API,
+and the DICOM listener.
 
 ```mermaid
-flowchart TB
-    UI["Web UI (react/), in the browser"]
-    WB["Workbench (workbench/), in VS Code"]
-    subgraph PY["python/"]
-        APPS["solitude and multitude command lines"]
-        SRV["Web server: iamsupercb.fastapi"]
-        VEND["iamsupercb.vendors: Sectra"]
-        DICOM["iamsupercb.dicom: repo, transcode, render, scu, scp"]
-        NOTES["iamsupercb.notes"]
-        CORE["iamsupercb core: paths, config, documents, profiles, permissions, locks"]
+flowchart LR
+    subgraph Clients
+        CLI["solitude / multitude<br/>command line"]
+        UI["Web UI (react/)"]
+        WB["Workbench (VS Code)"]
+        CR["Browser extension<br/>(skeleton)"]
     end
-    DATA[("Data folder, one per app")]
-    PACS["Other DICOM systems"]
-    SECTRA["Sectra PACS and Uniview"]
+    subgraph Server["One server process per app"]
+        API["FastAPI<br/>/api and the built UI"]
+        SCP["DICOM listener"]
+    end
+    subgraph Library["iamsupercb"]
+        CORE["core: paths, config,<br/>profiles, locks"]
+        NOTES["notes"]
+        DICOM["dicom"]
+        INFO["informatics"]
+        VEND["vendors/sectra"]
+    end
+    DATA[("~/.local/share/iamsupercb")]
+    PACS[("Other DICOM systems<br/>(modalities, PACS)")]
+    VIEWER["Sectra Uniview"]
     MS["Microsoft Entra ID"]
 
-    UI -->|"HTTP(S) /api, bearer token"| SRV
-    UI -.->|"opens a launch URL"| SECTRA
-    WB -->|"uv run: overview, serve"| APPS
-    WB -->|"GET /api/core/health"| SRV
-    APPS --> CORE
-    APPS --> NOTES
-    APPS --> DICOM
-    APPS --> VEND
-    APPS -->|"serve"| SRV
-    SRV --> NOTES
-    SRV --> DICOM
-    SRV --> VEND
-    SRV --> CORE
-    VEND --> DICOM
-    VEND --> CORE
-    DICOM --> CORE
-    NOTES --> CORE
+    CLI --> Library
+    UI -- "HTTP(S), bearer token" --> API
+    WB -- "overview, serve, checks" --> CLI
+    WB -- "health probe" --> API
+    API --> Library
+    API -- hosts --> SCP
+    SCP --> DICOM
     CORE --> DATA
-    DICOM <-->|"C-ECHO, C-STORE, C-FIND, C-GET, C-MOVE"| PACS
-    VEND -->|"C-ECHO, C-FIND, C-MOVE"| SECTRA
-    SECTRA -->|"C-STORE of what was retrieved"| DICOM
-    SRV -->|"authorization-code flow"| MS
+    NOTES --> CORE
+    DICOM --> CORE
+    INFO --> DICOM
+    INFO --> VEND
+    VEND --> DICOM
+    DICOM -- "C-ECHO, STORE, FIND, GET, MOVE" --> PACS
+    PACS -- "associations" --> SCP
+    UI -- "sealed launch URL" --> VIEWER
+    API -- "sign-in (msal)" --> MS
 ```
 
-Dependencies point one way: `notes` and `dicom` use the core; `vendors` uses `dicom` and the core; `fastapi`
-uses all of them; nothing in the library imports `fastapi`. Heavy libraries (Pydantic models, `pydicom`,
-`pynetdicom`, the web server) load only when a command or a request needs them.
+Informatics depends on the Sectra launcher for one rule only: an identifier a launch could not carry is not stored.
 
-## 3. Security and sign-in
+## 2. Repository layout, build and deployment
 
-### 3.1 Who can do what
-
-| Way in | What stands between it and the data |
+| Folder | What |
 | --- | --- |
-| Command line | The operating system account. A command does anything the account can |
-| Web API | A signed access token, except for health, the sign-in routes and the Sectra `unseal` route |
-| DICOM listener | Off until enabled, and then nobody until a caller is listed. AE titles and addresses are not authentication; client certificates are (`tls_cafile`) |
-| Sectra `unseal` route | Only a query sealed with the profile's shared secret opens |
+| `python/` | A `uv` project (`iamsupercb`, Python ≥3.12, hatchling) with packages `src/iamsupercb`, `src/solitude`, `src/multitude`, and `tests/` |
+| `react/` | The web UI (npm) |
+| `workbench/` | The VS Code extension (npm) |
+| `chromium/` | The browser extension (npm) |
+| `.claude/` | Instructions, skills and release scripts |
+| `.dotfiles/` | `install-ubuntu.sh` |
+| `docs/` | Documentation |
+| `docker/` | Nothing yet (`secrets/` and `certs/` are ignored) |
+| `media/`, `fortress.code-workspace` | A picture, and the VS Code workspace |
 
-The web API has two levels:
+**Dependencies.** Runtime: `cryptography`, `fastapi`, `msal`, `pydantic` 2, `pydicom`, `pyjwt`, `pynetdicom`,
+`python-pam`, `typer`, `uvicorn`. The extra `imaging` (numpy, Pillow, pyjpegls, pylibjpeg with its libjpeg, openjpeg and
+rle plugins) is needed to draw and convert images; the `dev` group includes it, with `httpx2`, `pytest`, `pytest-cov`
+and `ruff`. Node projects need Node ≥22.18.
 
-- **signed in** (`require_auth`);
-- **owner** (`require_owner`, `acts_as_owner`): in `solitude` anyone signed in; in `multitude` only the account
-  the server runs as, signed in with its password. A key or a Microsoft user is never the owner there.
+**Install.** `.dotfiles/install-ubuntu.sh` (Ubuntu or Debian) checks git, curl, uv, Python ≥3.12 and Node ≥22.18, then
+each project's dependencies (`uv sync --locked`, `npm ci`), installing only what is missing. `--check` changes nothing
+and exits 1 when something is missing; `--no-project` skips the dependencies.
 
-| Routes | Level |
-| --- | --- |
-| `/api/core/health`, `/api/core/auth/methods/**`, `/api/core/auth/tokens/**` | none |
-| `/api/core/auth/principal`, `/api/core/osinfo`, `/api/core/notes` and `core` notes | signed in |
-| Notes in `external:NAME` locations | owner |
-| `/api/core/settings`, `/paths`, `/config`, `/api/core/dicom/**` | owner |
-| `/api/profiles`, `/api/profiles/{profile}/notes/**`, `/api/profiles/{profile}/vendors/**` | signed in |
-| `/api/profiles/{profile}/paths`, `/config`, `/dicom/archive/**`, `.../vendors/sectra/studies/**` | owner |
-| `/api/profiles/{profile}/vendors/sectra/unseal` | none |
+**Versions.** One version for the whole repository, written by `.claude/scripts/bump-version.sh` into
+`python/pyproject.toml`, `python/uv.lock`, the three `__version__`, each npm `package.json` and lock file,
+`chromium/public/manifest.json` and the Workbench's view title; `tests/test_versions.py` checks they agree.
 
-DICOM has no users and no per-user access control, which is why everything about it is the owner's.
+**Deployment topology.** There are no containers, services or CI. A person runs the server in a terminal or from the
+Workbench:
 
-### 3.2 Ways of signing in
-
-`GET /api/core/auth/methods` lists them as `{id, enabled, available, username, reason}`. A method that is
-switched off answers `404` on its routes.
-
-| `id` | Subject | How |
+| Process | Listens on | Started by |
 | --- | --- | --- |
-| `os_user` | `os:<account>` | The password of the account the server runs as, checked by PAM (`service="login"`, `resetcreds=False`). Linux only |
-| `ed25519` | `ed25519:<key id>` | A registered key signs a challenge. For programs; the web UI does not offer it |
-| `msal` | `msal:<object id>` | Microsoft Entra ID, authorization-code flow. Off until set up |
+| `solitude serve` | `127.0.0.1:8000` (HTTP, or HTTPS with a certificate); DICOM `127.0.0.1:11112` when enabled | terminal or Workbench |
+| `multitude serve` | `127.0.0.1:8001`; DICOM `127.0.0.1:11113` when enabled | the same |
+| `<app> dicom scp serve` | the DICOM port only | terminal |
+| `npm run dev` | Vite's development server, proxying `/api` | terminal or Workbench |
 
-**Password.** `LoginLockout` counts attempts before they are tried: after `login_max_attempts` (5) the account
-is shut for `login_lockout_seconds` (60). Answers: `401` wrong password, `429` locked out, `503` the system
-can't check passwords.
+The built UI (`react/dist`) is served by the app when the package runs from this repository, or from `spa_dist_dir`.
+Reaching a server from another machine takes a non-loopback `host` and, to keep names and images private, TLS.
 
-**Key.** `POST .../ed25519/challenge {key_id}` returns `{challenge_id, nonce, issuer}` for any well-formed id
-(`^[A-Za-z0-9_-]{1,64}$`), so ids can't be probed. The client signs, with Ed25519, these four lines joined by
-newlines and no trailing one, then posts `{challenge_id, signature}` (base64) to `.../ed25519/token`:
+## 3. Core library (`python/src/iamsupercb/`)
+
+Importing a module creates nothing and reads nothing. Heavy libraries (`pydicom`, `pynetdicom`, Pydantic models of the
+command line) load only inside the functions that need them.
+
+| Module | Holds |
+| --- | --- |
+| `errors`, `clikit`, `log`, `osinfo` | The error hierarchy, command-line helpers, logging, the system and account |
+| `paths`, `permissions`, `locks` | Where data lives, owner-only files and atomic writes, a cross-process lock |
+| `config`, `documents`, `profiles` | JSON documents and redaction, the documents with a model, named profiles |
+| `commands`, `overview`, `lifecycle` | The command line both apps share, the Workbench's summary, stopping a service |
+| `notes`, `dicom`, `informatics`, `vendors`, `fastapi` | The features (§6 to §10) |
+
+`solitude/cli.py` and `multitude/cli.py` are each `app = typer.Typer(no_args_is_help=True)` followed by
+`register(app, "<name>")`; `python -m <name>` works through `__main__.py`. `iamsupercb`, `solitude` and `multitude`
+each define `__version__`.
+
+### 3.1 Errors (`errors.py` and the subpackages)
+
+Every error that may be shown to a user is a `CoreError`. Messages never carry a document's content, a secret, patient
+data or (in DICOM) a path.
+
+| Error | Base | Raised by |
+| --- | --- | --- |
+| `ConfigNotFoundError`, `ConfigInvalidError`, `ProfileError`, `StorageError` | `CoreError` | core |
+| `PortUnavailableError` | `CoreError`, `RuntimeError` | `lifecycle`, the server, the listener |
+| `NoteError` → `NoteNotFoundError`, `NoteExistsError`, `NoteConflictError`, `NoteLockedError`, `NoteForbiddenError`, `NoteTooLargeError`, `NoteTypeError` | `CoreError` | notes |
+| `DicomError` → `DicomStoreError`, `DicomNotFoundError`, `DicomConflictError`, `DicomServerError`, `InvalidValueError` (also `ValueError`) → `InvalidQueryError` | `CoreError` | DICOM |
+| `WorklistError` → `WorklistNotFoundError`, `WorklistExistsError`; `TeachingError` → `TeachingNotFoundError`, `TeachingExistsError`, `TeachingForbiddenError` | `CoreError` | informatics |
+| `LauncherError` → `UnsealError` → `ExpiredError` | `CoreError` | Sectra |
+| `SignInFailed`, `MethodUnavailable`, `TokenError`, `LockedOut`, `MsalError` → `MsalForbidden` | `CoreError` | sign-in |
+
+`clikit`: `fail(message)` prints one line (whitespace collapsed) to stderr and exits 1; `cli_errors()` turns a
+`CoreError` into that; `echo_json(value)` prints `json.dumps(value, indent=2, ensure_ascii=False, default=str)`;
+`printable(value)` replaces every non-printable character of text made elsewhere with `?`.
+
+### 3.2 Where data lives (`paths.py`)
 
 ```text
-iamsupercb-ed25519-challenge
-<issuer>
-<key_id>
-<nonce>
+<base>/iamsupercb/<app>/            base = $XDG_DATA_HOME if absolute, else ~/.local/share
+  core/{config,ephemeral}           once per app
+  profiles/<profile>/{config,ephemeral}
 ```
 
-A challenge lives `challenge_ttl_seconds` (60) and is used up whatever the outcome.
+- Names of apps, profiles and documents match `[A-Za-z0-9_-]+`.
+- `use_app(name)` only chooses; the folders (core and `default`) are made on the first use of `app_root()`, so asking
+  for help makes none.
+- Profile names ignore case: `find_folder` returns the exact spelling if present, else the first that matches in any
+  case. `default` (`DEFAULT_PROFILE`) always exists.
+- A *scope* is `paths.CORE`, a profile's name, or `None` for the active profile (`use_profile`, `active_profile`).
+  `config_dir(scope)` and `ephemeral_dir(scope)` are the two folders of one.
+- `MULTI_USER_APPS = {"multitude"}` is what the code tests to decide that one user is not the owner of everything.
 
-**Microsoft.** `/login` sends the browser to Microsoft and sets a cookie `iamsupercb_msal_<app>` (10 minutes,
-`HttpOnly`, `SameSite=Lax`, scoped to the msal routes). `/callback` checks `state` against that cookie, asks
-Microsoft for the identity (10 s time-out; `offline_access` excluded; a token cache that keeps nothing), and
-requires the `tid` claim to equal `msal_tenant_id` and the `oid` or `upn` claim to be on `msal_allowed_users`
-(case ignored; an empty list lets nobody in). `preferred_username` and `email` never admit anyone. It then
-redirects to `/?code=<one-time code>` with a second cookie `iamsupercb_code_<app>` (60 s, `SameSite=Strict`,
-path `/api/core/auth/tokens`), and the UI trades code and cookie at `POST /api/core/auth/tokens/exchange`. A
-refusal redirects to `/?auth_error=forbidden` or `/?auth_error=failed`.
+### 3.3 Owner-only files (`permissions.py`, `locks.py`)
 
-### 3.3 Tokens
+- `restrict_to_owner(path, is_dir)` sets 0700 or 0600, reads the mode back and returns `False` with a warning if group
+  or others still have any bit (a Windows drive under WSL ignores `chmod`).
+- `make_private_dirs(path, within=None)` creates missing folders as 0700 and never creates `within` or anything above
+  it.
+- `create_private_file(path, data)` uses `O_EXCL`, never replaces, refuses when the file can't be made private, and
+  removes a half-written file.
+- `staged(path, content, must_be_private=True)` yields a temporary file `.*.tmp` beside `path`, restricted before the
+  content is written and flushed with `fsync`; the caller renames or links it into place.
+- `locks.locked(path)` holds `flock(LOCK_EX)` on a lock file, creating it 0600.
 
-A sign-in returns `{access_token, refresh_token, expires_in, token_type: "bearer"}`. Both are JWTs signed with
-`jwt_secret_key` (`HS256` by default) and carry:
+### 3.4 Config documents (`config.py`, `documents.py`)
 
-| Claim | Meaning |
+A document is `<scope>/config/<name>.json` (name lower-cased): a JSON object written with indent 2, `ensure_ascii`
+off, `allow_nan` off and a trailing newline, atomically.
+
+- **Reading** refuses anything that is not a UTF-8 JSON object: bad JSON, lone surrogates, numbers too long to read,
+  or nesting deeper than `MAX_DEPTH = 100`. A missing file is `ConfigNotFoundError`.
+- **Writing** (`save_config`) replaces the whole document and never creates a profile.
+- **Seeding** (`load_or_seed_config(name, default_factory, logger, scope)`) is first-write-wins: the temporary file is
+  hard-linked into place (on a filesystem without hard links, renamed while the folder is `flock`ed), then the file is
+  read back, so two processes end with the same document.
+- `RESERVED_NAMES = {"fastapi_auth", "fastapi_keys"}` are core documents that `core config set` refuses and the
+  overview leaves out.
+
+**Redaction** (`redact_sensitive_values(value, named=())`) returns a copy fit to show, with `<redacted>` for:
+
+- anything with `get_secret_value` (Pydantic `SecretStr`);
+- a key whose lower-case form without `_` and `-` contains `apikey`, `authorization`, `credential`, `passfile`,
+  `passphrase`, `passwd`, `password`, `private`, `secret` or `token`, or that has `pass` or `pwd` as a whole word of a
+  snake or camel name;
+- inside strings: a password or a user-only token in a URL, `Bearer` tokens, and query parameters with a sensitive
+  name or named `auth`, `code`, `key`, `pwd`, `sig` or `signature`.
+
+Keys listed in `named` hold maps under names the user chose (AE titles, registered folders), which are not read as
+secret names.
+
+**Documents with a model** (`documents.MODELS`, keyed by `(is_core, name)`): core `fastapi`, `fastapi_auth`, `notes`,
+`dicom_scp`; profile `dicom_scu`, `informatics`, `vendors`, `vendor_sectra`. `check_document` validates one before it
+is written and names the bad fields, never their values. `shown_document` shows what the file holds through the model
+(`exclude_unset=True`) so secret types are honoured; a document without a model is redacted as raw JSON.
+`changing(name, scope)` is the lock held while replacing `dicom_scp` or `notes`, which their own commands also change.
+`from_environment(model, prefix, exclude)` reads `<PREFIX><FIELD>` variables; a list field takes a JSON list or
+comma-separated text.
+
+### 3.5 Profiles (`profiles.py`)
+
+| Operation | Rules |
 | --- | --- |
-| `iss` | `<issuer>:<app>`, so one app's tokens mean nothing to the other |
-| `sub`, `amr`, `display` | subject, method and the name to show |
-| `via` | the `msal_allowed_users` entry that admitted a Microsoft user, else empty |
-| `type` | `access` or `refresh` |
-| `jti`, `sid`, `auth_time` | token id, sign-in id and when that sign-in happened |
-| `iat`, `exp` | issued and expiry; `exp` never passes `auth_time + session_expire_minutes` |
+| `create_profile(name)` | Under the lock `core/ephemeral/profiles.lock`; refuses a name that exists in any case, and `default` |
+| `clone_profile(source, new)` | Copies the config documents only; removes the new profile if a copy fails |
+| `delete_profile(name)` | Refused for `default`, the profile in use, a profile folder that is a link, or one an AE title of `dicom_scp` serves (checked again under the listener's lock) |
+| `reset_profile(name)` | Refused for the profile in use or a linked folder; removes everything inside |
 
-- Access tokens live `access_expire_minutes` (30), refresh tokens `refresh_expire_minutes` (7 days), and a
-  sign-in can be renewed for `session_expire_minutes` (30 days).
-- A refresh token works **once**. Used ids are kept in `core/ephemeral/spent_tokens.json` until they would have
-  expired. One that comes back ends its whole sign-in. If the file can't be read, refreshing fails rather than
-  forgetting.
-- Renewing re-checks that the holder would still be let in: the method still on, the account or key still
-  there, the Microsoft entry still allowed.
-- `POST /tokens/logout {refresh_token}` ends the sign-in. Access tokens already issued work until they expire,
-  and changing a password ends nothing.
+`profile_names()` is sorted ignoring case.
 
-### 3.4 What the web server does to requests and answers
+### 3.6 Shared command wiring (`commands.py`)
 
-- Query strings are cut from the access log, and uvicorn's `trace` level is lowered to `debug`.
-- FastAPI's telemetry is switched off whatever the environment says.
-- A `422` for a malformed request lists `loc`, `msg` and `type` only, never what was sent.
-- A `CoreError` that no route handles answers `500 {"detail": "The server can't use its data."}` and is logged.
-- On a loopback address: `TrustedHostMiddleware` allows only `localhost`, `127.0.0.1`, `[::1]` and the host set
-  (against DNS rebinding), and `/docs` and `/redoc` exist. On any other address they do not.
-- Request bodies are limited to 11 MiB.
-- API answers that hold data carry `Cache-Control: no-store` (files and pictures: `private, no-store` and
-  `X-Content-Type-Options: nosniff`).
-- The web UI's files carry `nosniff` and `Referrer-Policy: no-referrer`; the page is `no-cache` with the policy
-  below; files under `assets/` are cached for a year as immutable.
+The root callback takes `--profile`/`-p` (environment `IAMSUPERCB_PROFILE`, default `default`), configures logging at
+`info` and calls `use_app`. Commands in `CORE_COMMANDS = {status, serve, fastapi, core, notes, dicom, overview}` do not
+require the profile to exist; `profile` carries on as `default` when it is missing, so it can be created; every other
+command fails on a missing profile. `dicom` subgroups that act on a profile select it themselves from `context.obj`.
+`core config set` and `config set` require exactly one of `--json` and `--json-file` (read as `utf-8-sig`).
+
+`overview` prints, and writes nothing to produce (it peeks at settings without seeding them):
+
+```json
+{"app": "solitude",
+ "server": {"host": "127.0.0.1", "port": 8000, "tls_certfile": "", "error": null},
+ "dicom_scp": {"enabled": false, "host": "127.0.0.1", "port": 11112, "tls": false,
+               "ae_titles": [{"ae_title": "SOLITUDE", "profile": "default"}], "error": null},
+ "core": {"config_dir": "...", "ephemeral_dir": "...", "documents": [{"name": "fastapi", "file": "..."}]},
+ "profiles": [{"name": "default", "config_dir": "...", "ephemeral_dir": "...", "documents": []}]}
+```
+
+`server` or `dicom_scp` is `{"error": "<why>"}` when its document can't be used. `tls_certfile` is made absolute.
+
+### 3.7 Lifecycle, logging and the system
+
+- `ensure_port_available(host, port)` binds every address the host resolves to (with `SO_REUSEADDR`) and raises
+  `PortUnavailableError`.
+- `run_until_stopped(label, tick, interval)` (main thread) calls `tick` every `interval` seconds. Ctrl+C asks
+  `Stop <label>? [Y/n]` while `tick` goes on; anything but `n`/`no` stops, as does a second Ctrl+C, a background
+  terminal job, or `SIGTERM` (at once). `ask_to_exit(loop, label, decided)` is the same question on an asyncio loop.
+- `configure_logging(level)` logs to stderr as `%(asctime)s %(levelname)s %(name)s: %(message)s`; `level` is
+  `critical`, `error`, `warning`, `info`, `debug` or `trace` (as `debug`) and applies to the `iamsupercb` logger;
+  other packages log from warnings.
+- `osinfo.current()` (cached) is `OSInfo(family: windows|macos|linux|other, version, distro, is_wsl2, username)`;
+  `username` comes from the effective uid, not the environment.
+
+## 4. Configuration and persistence
+
+There is no database server. Everything is files under the app's folder, owner-only (§3.3):
+
+```text
+<base>/iamsupercb/<app>/
+  core/config/        fastapi.json  fastapi_auth.json  fastapi_keys.json  notes.json  dicom_scp.json
+  core/ephemeral/     spent_tokens.json  *.lock  notes/  notes_private/  notes_locks/  notes_owners.json
+  profiles/<p>/config/       dicom_scu.json  informatics.json  vendors.json  vendor_sectra.json  (any other name)
+  profiles/<p>/ephemeral/    dicom/archive/  informatics/{worklists,teaching}/  notes/  notes_private/
+                             notes_locks/  notes_owners.json
+```
+
+A document that is missing means its defaults. Most are written ("seeded") the first time the value is needed, from
+their `IAMSUPERCB_…` variables; after that the variables have no effect. `peek` reads (used by `overview`, the unseal
+route and others) create nothing. A document with a model refuses unknown fields.
+
+### 4.1 Settings documents
+
+| Document | Scope | Model | Made | Fields and defaults |
+| --- | --- | --- | --- | --- |
+| `fastapi` | core | `FastapiSettings` | seeded | §6.1 |
+| `fastapi_auth` | core | `AuthSettings` | seeded, with a new secret | below |
+| `fastapi_keys` | core | — | by `fastapi auth keys` | §5.1 |
+| `notes` | core | `NotesSettings` | by `notes locations add` | §7.1 |
+| `dicom_scp` | core | `ScpSettings` | seeded | §8.4 |
+| `dicom_scu` | profile | `ScuSettings` | seeded | §8.4 |
+| `informatics` | profile | `InformaticsSettings` | seeded | §9.2 |
+| `vendors` | profile | `VendorsSettings` | by `config set` | §10.1 |
+| `vendor_sectra` | profile | `SectraSettings` | seeded | §10.2 |
+
+A profile or the core may hold further documents under any name: `config set` stores any JSON object, and `show`
+redacts it by key names.
+
+**`fastapi_auth`** (`AuthSettings`, extra keys refused):
+
+| Field | Default | Rules |
+| --- | --- | --- |
+| `jwt_secret_key` | 64 random bytes, URL-safe | required, ≥32 characters |
+| `jwt_algorithm` | `"HS256"` | `HS256`, `HS384`, `HS512` |
+| `issuer` | `"iamsupercb"` | |
+| `access_expire_minutes`, `refresh_expire_minutes`, `session_expire_minutes` | `30`, `10080`, `43200` | > 0 |
+| `challenge_ttl_seconds` | `60` | > 0 |
+| `login_max_attempts`, `login_lockout_seconds` | `5`, `60` | > 0; ≥ 0 |
+| `os_user_enabled`, `ed25519_enabled`, `msal_enabled` | `true`, `true`, `false` | |
+| `msal_client_id`, `msal_tenant_id`, `msal_client_secret` | `""` | all three needed when `msal_enabled`; tenant id `[A-Za-z0-9.-]*` |
+| `msal_redirect_uri` | `""` | `""` = built from the address |
+| `msal_scopes`, `msal_allowed_users` | `[]` | |
+
+### 4.2 Data files
+
+| File | Written by | Shape |
+| --- | --- | --- |
+| `core/ephemeral/spent_tokens.json` | sign-in | §5.2 |
+| `notes*/…`, `notes_owners.json`, `notes_locks/*.json` | notes | §7 |
+| `dicom/archive/` with its marker, index and lock | DICOM | §8.1 |
+| `informatics/worklists/<sha256>.json` | worklists | §9.1 |
+| `informatics/teaching/<id>.json` | teaching | §9.1 |
+
+The browser keeps its own few values (§11.7).
+
+### 4.3 Environment variables
+
+| Variable | Effect |
+| --- | --- |
+| `XDG_DATA_HOME` | The base folder, if absolute |
+| `IAMSUPERCB_PROFILE` | The active profile when `--profile` is not given |
+| `IAMSUPERCB_FASTAPI_<FIELD>` | Seeds `fastapi` |
+| `IAMSUPERCB_FASTAPI_AUTH_<FIELD>` | Seeds `fastapi_auth` (not `jwt_secret_key`) |
+| `IAMSUPERCB_DICOM_SCP_<FIELD>` | Seeds `dicom_scp` (not `ae_titles`) |
+| `IAMSUPERCB_DICOM_SCU_<FIELD>` | Seeds `dicom_scu` |
+| `IAMSUPERCB_INFORMATICS_<FIELD>` | Seeds `informatics` |
+| `IAMSUPERCB_VENDORS_SECTRA_<FIELD>` | Seeds `vendor_sectra` |
+| `VISUAL`, `EDITOR` | The editor of `notes edit` |
+
+A list field takes a JSON list or comma-separated text.
+
+## 5. Authentication and security
+
+### 5.1 Ways of signing in
+
+| Method id | Proof | Principal (`subject`, `display`) | Switch |
+| --- | --- | --- | --- |
+| `os_user` | The password of the account the server runs as, checked by PAM (service `login`, `resetcreds=False`); Linux only | `os:<account>`, account | `os_user_enabled` |
+| `ed25519` | A signature over a challenge by a registered key | `ed25519:<key_id>`, the key's label or id | `ed25519_enabled` |
+| `msal` | Microsoft Entra ID authorization-code flow | `msal:<oid>`, the `name`, `preferred_username` or matched entry | `msal_enabled` |
+
+A `Principal` is `{subject, method, display, admitted_as = ""}`; `admitted_as` is the allowed-list entry that let a
+Microsoft user in. The routes of a method that is off answer `404`. `GET /api/core/auth/methods` lists
+`{id, enabled, available, username, reason}` for all three.
+
+**Password.** `LoginLockout` counts attempts before trying them; after `login_max_attempts` (5) further ones are
+refused for `login_lockout_seconds` (60); a success resets the count. Errors: `503` unavailable, `429` locked out,
+`401 Wrong password.`
+
+**Key.** `POST ed25519/challenge {key_id}` (pattern `^[A-Za-z0-9_-]{1,64}$`) answers `{challenge_id, nonce, issuer}`
+for *any* id, so ids can't be probed. The client signs exactly
+`iamsupercb-ed25519-challenge\n<issuer>\n<key_id>\n<nonce>` and posts `{challenge_id, signature}` (base64). A
+challenge lives `challenge_ttl_seconds` (60) and is used up whatever happens. Keys are the core document
+`fastapi_keys`: `{"<16 hex id>": {"public_key": "<base64 of the raw 32 bytes>", "label": str}}`, changed under
+`core/config/.fastapi_keys.lock` and read on every use. A public key may be given as PEM, an OpenSSH line or base64.
+Generated private keys are unencrypted PKCS8 PEM, written with `create_private_file`.
+
+**Microsoft.** The client is `msal.ConfidentialClientApplication` with a token cache that keeps nothing,
+`offline_access` excluded and a 10 s timeout, authority `https://login.microsoftonline.com/<tenant id>`. It is built on
+first use. A user is admitted only if the `tid` claim equals `msal_tenant_id` and `oid` or `upn` is on
+`msal_allowed_users` (case ignored; never `preferred_username` or `email`; an empty list admits nobody).
+
+```mermaid
+sequenceDiagram
+    participant B as Browser (web UI)
+    participant S as Server
+    participant M as Microsoft
+    B->>S: GET /api/core/auth/methods/msal/login
+    S-->>B: 303 to Microsoft, cookie iamsupercb_msal_APP (state binding, 600 s)
+    B->>M: sign in
+    M-->>B: redirect to .../msal/callback?code&state
+    B->>S: GET callback (with the cookie)
+    S->>M: acquire_token_by_auth_code_flow
+    S-->>B: 303 /?code=ONE_TIME, cookie iamsupercb_code_APP (Strict, 60 s)
+    B->>S: POST /api/core/auth/tokens/exchange {code} (with the cookie)
+    S-->>B: TokenPair
+```
+
+The redirect URI is `msal_redirect_uri`, else `<http|https>://<host>:<port>/api/core/auth/methods/msal/callback` with
+`localhost` for a loopback or wildcard host. `login` on `127.0.0.1` first moves the browser to `localhost`, so the
+cookie reaches the callback. Failures redirect to `/?auth_error=failed` or `/?auth_error=forbidden`.
+
+### 5.2 Tokens
+
+JWTs signed with `jwt_secret_key` (`HS256`, `HS384` or `HS512`). Claims: `iss` (`<issuer>:<app>`, so one app's tokens
+mean nothing to another), `sub`, `amr` (method), `display`, `via` (admitted_as), `type` (`access` or `refresh`), `jti`,
+`sid` (the sign-in), `auth_time`, `iat`, `exp`. Lifetimes: access 30 min, refresh 7 days; no token outlives
+`auth_time + session_expire_minutes` (30 days). `TokenPair` is
+`{access_token, refresh_token, expires_in, token_type: "bearer"}`.
+
+- **Refresh** works once. The method must still be on and the holder still admitted (same server account, key still
+  registered, user still on the list). A used refresh token that comes back ends the whole sign-in.
+- **Sign out** (`POST tokens/logout {refresh_token}`, `204` even for a token it can't read) ends the sign-in; an access
+  token already issued works until it expires.
+- Used token ids and ended sign-ins are kept in `core/ephemeral/spent_tokens.json` as `{"<jti>": expires,
+  "ended:<sid>": ends}` (Unix seconds), pruned on write, under `spent_tokens.lock`. A file that can't be read is an
+  error, not an empty list.
+- Short-lived values (challenges, one-time codes, Microsoft flows) are in memory (`ExpiringStore`, at most 1000,
+  taken once), so a restart drops them.
+
+### 5.3 First-run secrets
+
+`fastapi_auth` is seeded once from `IAMSUPERCB_FASTAPI_AUTH_<FIELD>` with a new 64-byte URL-safe `jwt_secret_key`
+(the environment never supplies it). `core config set` refuses it and `fastapi_keys`; change it by editing the file and
+restarting.
+
+### 5.4 Protections
+
+- `require_auth` reads `Authorization: Bearer`, else `401` with `WWW-Authenticate: Bearer`.
+- Everything under `/api/core/auth`, every signed-in route and every profile route answers `Cache-Control: no-store`.
+- A `422` lists `{loc, msg, type}` only, never what was sent. A `CoreError` outside notes is logged and answered
+  `500 {"detail": "The server can't use its data."}`.
+- The access log has no query strings. Telemetry is off. Request bodies are limited to 11 MiB.
+- On a loopback host, `TrustedHostMiddleware` allows only `localhost`, `127.0.0.1`, `[::1]` and the configured host
+  (against DNS rebinding), and `/docs` and `/redoc` exist; on other hosts they don't.
+- The UI's page carries a Content Security Policy that allows only the app's own scripts and forbids framing (§6.3).
+- Files are owner-only (§3.3); secrets are redacted wherever settings are shown (§3.4).
+
+### 5.5 Who may see what (the owner rule)
+
+In a multi-user app (`multitude`), the **owner** is only the server's own account signed in with its password
+(`os_user`); a key or Microsoft user is someone else. In `solitude` anyone signed in is the owner. `require_owner`
+answers `403 Only the server's own account can see this.`
+
+| Owner only | Everyone signed in |
+| --- | --- |
+| core settings, paths, config; profile paths and config; the DICOM listener and every archive route; searching and retrieving studies; registered note folders | health (no sign-in), osinfo, profile names, core and profile notes, worklists, teaching files, informatics settings and status, vendors |
+
+Within what everyone has, a PACS user name other than one's own needs the owner (§10.4). Notes and worklists are per
+user; private notes are private **in the web app only**, as they are files of the server's account.
+
+### 5.6 The one route without sign-in
+
+`GET /api/profiles/{profile}/vendors/sectra/unseal` opens a sealed query for whoever holds it: it can't be made without
+the shared secret, so it is its own proof. Anyone who can reach the server with a URL younger than `max_age_seconds`
+can therefore read the identifiers in it (§10.6).
+
+### 5.7 Data at rest
+
+Patient data in DICOM archives, index files, worklists and teaching files is **not encrypted**, only owner-readable.
+Logs carry AE titles, addresses, profile names, instance UIDs, counts and user subjects, never patient names or IDs,
+note content, paths in DICOM errors, or secrets.
+
+## 6. Web server and HTTP API (`fastapi/`)
+
+### 6.1 Settings (`fastapi` core document, `FastapiSettings`, extra keys refused)
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `host` | `127.0.0.1` | Bind address |
+| `port` | `8000` `solitude`, `8001` `multitude` | 1 to 65535 |
+| `log_level` | `info` | `critical`…`trace`; uvicorn gets `debug` for `trace`, which would log queries |
+| `tls_certfile`, `tls_keyfile` | `""` | Both or neither (validated) |
+| `spa_dist_dir` | `""` | The UI build; empty means `react/dist` when the package runs from this repository |
+
+Seeded once from `IAMSUPERCB_FASTAPI_<FIELD>`; `peek_fastapi_settings()` reads without seeding.
+
+### 6.2 Building and running
+
+`create_app(settings=None, auth=None)` builds a `FastAPI` titled with the app's name and versioned `__version__`, with
+`app.state.settings`, `app.state.scp = ScpService()` and `app.state.idp = IdentityProvider(name, auth)`. Exception
+handlers: `RequestValidationError` (§5.4), `CoreError` (500), `NoteError` (§7.5). The API router is included at `/api`
+and the UI mounted last. Its lifespan runs `host_scp`: it starts the DICOM listener and calls `ScpService.tend()` every
+3 s in a thread; a listener that fails is logged and the server carries on.
+
+`serve` loads the settings, refuses TLS files that don't exist, warns when other machines can reach a server without
+TLS or when no sign-in method is usable, checks the port, loads the uvicorn config (failing on a bad certificate) and
+runs `Server`. `Server` asks `Stop the <app> server? [Y/n]` on Ctrl+C while still answering requests; a second Ctrl+C
+means yes; `SIGTERM` stops at once; a server that never started exits `3`.
+
+### 6.3 Serving the UI (`fastapi/spa`)
+
+`SPAStaticFiles` serves the build at `/`; an address without a file suffix that is not under `api`, `docs` or `redoc`
+gets `index.html`. Every file gets `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`; HTML gets
+`Cache-Control: no-cache` and the policy below; `assets/` gets `public, max-age=31536000, immutable`.
 
 ```text
 default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:;
 font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
 ```
 
-### 3.5 Secrets and private data on disk
+Without a build (`index.html` missing) only the API is served, and that is logged.
 
-- `permissions.restrict_to_owner` sets 0700 and 0600 and reports a filesystem that ignores it (such as a
-  Windows drive mounted in WSL without `metadata`); settings are then not written.
-- `permissions.staged` writes a temporary file beside the target, restricts it, syncs it, and renames it.
-- **Redaction** hides values whose field name holds `apikey`, `authorization`, `credential`, `passfile`,
-  `passphrase`, `passwd`, `password`, `private`, `secret` or `token` (or is `pass` or `pwd`), passwords, tokens
-  and bearer values inside URLs, and the query parameters `auth`, `code`, `key`, `pwd`, `sig` and `signature`.
-  In documents with a model, secrets are also known by type, and names the user chose (AE titles, notes
-  locations) are shown as they are.
-- The DICOM libraries' own logging is switched off (`netlog.quiet`), because their messages can quote data.
-- Notes, archives, study lists and teaching files are **not encrypted**.
+### 6.4 Route map
 
-## 4. Core library (`python/src/iamsupercb`)
+The files under `fastapi/api/` mirror the addresses. All paths begin `/api`. "Owner" is §5.5.
+
+**Core**
+
+| Route | Access | Answers with |
+| --- | --- | --- |
+| `GET core/health` | open | `{"status": "ok", "version", "app"}` |
+| `GET core/auth/methods` | open | `[{id, enabled, available, username, reason}]` |
+| `POST core/auth/methods/os_user/token` `{password}` (≤1024) | open | `TokenPair` |
+| `POST core/auth/methods/ed25519/challenge` `{key_id}` | open | `{challenge_id, nonce, issuer}` |
+| `POST core/auth/methods/ed25519/token` `{challenge_id, signature}` (≤200 each) | open | `TokenPair`; `401 Sign-in failed.` |
+| `GET core/auth/methods/msal/login`, `.../callback` | open | `303` |
+| `POST core/auth/tokens/exchange` `{code}` (≤200) | code + cookie | `TokenPair`; `401 That sign-in code is not valid.` |
+| `POST core/auth/tokens/refresh` `{refresh_token}` (≤4096) | refresh token | `TokenPair`; `401 Your session has ended.` |
+| `POST core/auth/tokens/logout` `{refresh_token}` | refresh token | `204` |
+| `GET core/auth/principal` | signed in | `{subject, method, display}` |
+| `GET core/osinfo` | signed in | `{family, version, distro, is_wsl2, username}` |
+| `GET core/settings` | owner | `{fastapi: {…}, fastapi_auth: {…}}` as loaded at start, redacted |
+| `GET core/paths` | owner | `{app_root, config_dir, ephemeral_dir}` |
+| `GET core/config`, `core/config/{name}` | owner | `{names: [...]}`; the document, redacted (`404` none, `422` bad name or unreadable) |
+| `core/notes...` | signed in | §7.5 |
+| `core/dicom/scp...` | owner | §8.9 |
+
+**Profiles** (every one signed in; `{profile}` is checked: `422 Invalid profile name.`, `404 No such profile.`)
+
+| Route | Access | See |
+| --- | --- | --- |
+| `GET profiles` | signed in | `{names: [...]}` |
+| `GET profiles/{p}/paths` | owner | `{config_dir, ephemeral_dir}` |
+| `GET profiles/{p}/config`, `.../config/{name}` | owner | as the core's |
+| `profiles/{p}/notes...` | signed in | §7.5 |
+| `profiles/{p}/dicom/archive...` | owner | §8.10 |
+| `profiles/{p}/informatics...` | signed in; `studies/...` owner | §9.5 |
+| `profiles/{p}/vendors...` | signed in; `sectra/...` needs Sectra on; `unseal` open | §10.6 |
+
+The UI names every endpoint it calls in `react/src/contract.json`, and `python/tests/api/test_contract.py` checks that
+the server has each one.
+
+## 7. Notes (`notes/`)
+
+Markdown (`.md`) and text (`.txt`) files of up to 1 MiB, kept as ordinary files. Modules: `safepath` (what a path may
+be), `locations`, `locks` (check-outs), `store` (`Notes(location, user)`), `export` (Mermaid), `cli`.
+
+### 7.1 Locations
+
+| Id | Notes under | Check-outs under |
+| --- | --- | --- |
+| `core` | `core/ephemeral/notes/` | `core/ephemeral/notes_locks/` |
+| `profile:NAME` | `profiles/NAME/ephemeral/notes/` | `profiles/NAME/ephemeral/notes_locks/` |
+| `external:NAME` | a registered folder | the core's `notes_locks/` |
+
+In a multi-user app, the core and profile locations also have **visibility**: `notes/` holds the shared notes,
+`notes_private/<user key>/` each user's private ones, and `notes_owners.json` records `{"<path>": "<subject>"}` for who
+created each shared note. A user key is the subject lower-cased with other characters turned to `-` (40 characters) plus
+the first 12 hex digits of its SHA-256. The command line's user is `os:<account>`, the same person as signing in with
+that account's password.
+
+The core document `notes` (`NotesSettings`, extra keys refused; defaults while it is missing):
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `checkout_hours` | `8` (above 0, at most 720) | How long a check-out lasts |
+| `external` | `{}` | `name → {path (required), writeable (false)}` |
+
+A registered folder must exist, be a folder, have a UTF-8 path, and neither hold nor be inside `<base>/iamsupercb`; it
+is checked again on every use. Its files keep their own permissions. `add_external` refuses a name already used in any
+case. Changes to the document are made under the lock of `core/ephemeral/notes_locks`.
+
+### 7.2 Path rules
+
+A path is relative and `/`-separated: at most 1024 characters, each part at most 255 bytes, not empty, not starting
+with `.`, not ending with a dot or space, holding none of `< > : " \ | ? *` or control characters, and not a device name
+(`con`, `prn`, `aux`, `nul`, `com1`…`lpt9`, also with superscript digits). Folders ending in `.assets` hold pictures,
+never notes. A path is resolved and must stay inside the location; a link must end at a file of the same kind. After
+opening (`O_NOFOLLOW | O_NONBLOCK`), `/proc/self/fd` is checked again and only a regular file is read, up to the limit.
+
+### 7.3 Operations (`Notes`)
+
+| Method | Rules |
+| --- | --- |
+| `list_notes()` | `(notes, truncated)`; at most `MAX_LISTED = 2000`; hidden and `.assets` folders skipped; sorted by path ignoring case |
+| `read(path, visibility=None)` | Without a visibility the user's private note is found before a shared one |
+| `create(path, content, visibility=None)` | Private by default where there is visibility; refused if the path exists in either |
+| `save(path, content, revision, visibility=None)` | Needs a check-out; `NoteConflictError` if the file's SHA-256 is no longer `revision` |
+| `delete(path, visibility=None)` | Needs a check-out, and the creator for a shared note; removes the note's pictures (only picture files, and the folder if then empty) |
+| `set_visibility(path, to)` | Needs a check-out; taking a shared note private needs its creator; a link can't be moved; already there is a no-op |
+| `check_out(path, visibility=None)` | Takes or extends a check-out; refused while another holds it |
+| `check_in(path, visibility=None, force=False)` | `force` takes another's; only the command line passes it |
+| `add_image(path, name, data, visibility=None)` | Needs a check-out; `.png .jpg .jpeg .gif .webp`, at most 10 MiB, and the bytes must begin as the type does |
+| `read_image(path, visibility=None)` | `(bytes, media type)`; `path` from the top of the location |
+
+A new shared note's creator is recorded before the file is put there, so no shared note is ever briefly anyone's. A
+shared note with no record is anyone's. Pictures go to `<note file>.assets/`, a taken name gets `-2`, `-3`, …, and the
+returned link is `![<stem>](<note file>.assets/<name>)` with the path URL-quoted.
+
+Records and shapes:
+
+| Thing | Shape |
+| --- | --- |
+| Check-out file `notes_locks/<sha256 of the note's real path>.json` | `{"subject": str, "name": str, "expires": float}`; expired or unreadable means not checked out |
+| `Lock` | `{user: str, expires: float, mine: bool}` or `null` |
+| `NoteInfo` | `{path, visibility: "private"|"shared"|null, size: int, modified: float, lock}` |
+| `Note` | `{path, visibility, content: str, revision: str, modified: float, lock}` |
+
+`visibility` is `null` where a location has none. Times are Unix seconds.
+
+### 7.4 Command line
+
+`notes` commands take `--location`/`-l` (default `core`); `-p` does not choose the location. `write`, `edit`, `delete`,
+`image` and `visibility` check the note out for the command and let it go only if the command took it. `write` needs
+exactly one of `--text` and `--file`. `edit` opens `VISUAL` or `EDITOR` on a copy in a new private folder; if the edit
+is not saved (editor failure, Ctrl+C, bad UTF-8, a conflict) the copy is kept and its path printed. `export` draws every
+fenced `mermaid` block with `mmdc` (not installed by this repository) into `<stem>-<n>.svg|png`, 180 s a diagram,
+writing nothing unless all succeed.
+
+### 7.5 HTTP
+
+`note_routes(opened)` gives the same routes under `/api/core/notes/{location}` (`core` or `external:NAME`) and
+`/api/profiles/{profile}/notes`, all needing sign-in:
+
+| Route | Body or query | Answer |
+| --- | --- | --- |
+| `GET /files` | | `{notes: [NoteInfo], truncated, writeable, has_visibility}` |
+| `GET /note` | `path`, `visibility?` | `Note` |
+| `POST /note` | `{path, content = "", visibility?}` | 201 `Note` |
+| `PUT /note` | query `path`, `visibility?`; `{content, revision}` | `Note` |
+| `DELETE /note` | `path`, `visibility?` | 204 |
+| `POST /visibility` | `{path, visibility}` | `Note` |
+| `POST /checkout`, `POST /checkin` | `{path, visibility?}` | `Note` |
+| `GET /image` | `path`, `visibility?` | the bytes, `Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff` |
+| `POST /image` | query `path`, `name`, `visibility?`; the picture as the raw body | 201 `{link, path}` |
+
+`GET /api/core/notes` answers `{"locations": [{id, writeable, has_visibility}]}`: the core, plus the registered folders
+for the owner (§5.5). A folder that is gone or no longer allowed is left out with a warning. Others are refused `403`
+before an external name is looked up.
+
+Statuses: `NoteForbiddenError` 403, `NoteNotFoundError` 404, `NoteExistsError` and `NoteConflictError` 409,
+`NoteTooLargeError` 413, `NoteTypeError` 415, `NoteLockedError` 423, any other `NoteError` 422. The body is
+`{"detail": "<message>"}`.
+
+## 8. DICOM (`dicom/`)
+
+One archive per profile, lossless conversion, drawing, asking other systems (SCU) and being asked (SCP). `pydicom`
+and `pynetdicom` load only when something needs them. Error messages of this package never hold patient data or a
+path. Importing nothing from the web, it is used by the command line, the web server, informatics and the vendors.
 
 | Module | What it does |
 | --- | --- |
-| `paths` | Chooses the app (`use_app`), and says where its core and profiles keep config and working data |
-| `config` | JSON documents per scope: load, save, seed once, redact |
-| `documents` | The documents that have a model: checking them and showing them |
-| `profiles` | Create, clone, delete, reset and resolve profiles |
-| `permissions`, `locks` | Owner-only files and atomic writes; `locked(path)`, an exclusive `fcntl.flock` |
-| `commands`, `clikit` | The command line both apps share; `fail`, `echo_json`, `cli_errors` |
-| `errors` | `CoreError` and the errors a user may be shown |
-| `log` | `configure_logging(level)`, `get_logger(name)`; format `%(asctime)s %(levelname)s %(name)s: %(message)s` |
-| `lifecycle` | `ensure_port_available`, and running a service until told to stop |
-| `osinfo` | `current()`: `family` (`windows`, `macos`, `linux`, `other`), `version`, `distro`, `is_wsl2`, `username` |
-| `overview` | What the apps hold and where they listen, as one JSON object, for the Workbench |
+| `repo/` (`factory`, `protocol`, `filesystem`, `hierarchical`, `index`, `matching`, `files`, `browse`, `transfer`) | The archive |
+| `scu/` (`settings`, `association`, `echo`, `store`, `find`, `get`, `move`, `cli`) | Calling other systems |
+| `scp/` (`settings`, `ae_titles`, `server`, `service`, `retrieval`, `echo`, `store`, `find`, `get`, `move`, `cli`, `ae_cli`) | The listener |
+| `receive` | Keeping an instance a peer sends (C-STORE received, C-GET fetched) |
+| `transcode`, `contexts`, `transfer_syntaxes`, `render`, `tls`, `netlog` | Conversion, presentation contexts, drawing, TLS, silencing |
+| `remote`, `connection`, `connection_cli` | Peers' AE titles; a profile's connection to another system |
+| `sop_classes`, `status`, `errors`, `filter_options`, `cli`, `archive_cli` | Constants, errors and commands |
 
-### 4.1 Where data lives
+Errors (all subclass `DicomError`, itself a `CoreError`): `DicomStoreError`, `DicomNotFoundError`,
+`DicomConflictError`, `InvalidValueError` (also a `ValueError`), `InvalidQueryError` (an `InvalidValueError`),
+`DicomServerError`.
 
-`base_dir()` is `$XDG_DATA_HOME` when that is an absolute path, else `~/.local/share`. An app's folder is
-`<base>/iamsupercb/<app>/`:
+### 8.1 The archive
+
+Under `profiles/<name>/ephemeral/dicom/archive/`, owner-only:
 
 ```text
-core/config/                     documents shared by every profile
-core/ephemeral/                  working data: token records, locks, core notes
-profiles/<profile>/config/       the profile's documents
-profiles/<profile>/ephemeral/    its notes, DICOM archive and Sectra files
+<study>/<series>/<instance>.dcm   layout `hierarchical`, the default
+<instance>.dcm                    layout `filesystem`
+.iamsupercb-repo.json             {"type": "hierarchical" | "filesystem"}
+.iamsupercb-index.sqlite          a cache for queries and listing
+.lock                             flock held for changes
 ```
 
-- The default profile is `default`. It always exists and can't be deleted.
-- Profile and document names match `[A-Za-z0-9_-]+`. Profile names ignore case.
-- `-p NAME` or `IAMSUPERCB_PROFILE` picks the profile. The commands `status`, `serve`, `fastapi`, `core`,
-  `notes`, `dicom` and `overview` don't need it to exist; `paths`, `config` and `vendors` do.
-- `profile clone` copies config documents only. `delete` and `reset` ask first, refuse the profile in use and a
-  profile folder that is a link; `delete` also refuses a profile that a DICOM AE title serves.
+- `open_repo(root, requested=None, within=None)` makes the folder and records the layout under the lock. The recorded
+  layout always wins over `requested` (a warning is logged). Without a record but with contents, the layout is
+  inferred (a folder → hierarchical, a `*.dcm` file → filesystem), so nothing is hidden. `within` is a folder it may
+  not make: a deleted profile stays deleted.
+- `open_existing_repo(root, within=None)` writes nothing and returns `None` when there is no folder.
+  `LazyArchive` (from `archive_of(scope)`) makes the folders only on the first `store`.
+- A UID names a file only if it matches `[0-9]+(\.[0-9]+)*` and is at most 64 characters; an instance with any other
+  is refused.
+- `store(dataset, data=None)` writes to a staged file and replaces atomically; copies of the same instance elsewhere
+  in the archive are removed. With `data`, those bytes are kept exactly.
+- `delete(uid, unchanged_since=None)` returns `False` when the file was stored again since `version(uid)`.
+- The hierarchical layout ignores linked study or series folders and refuses to write into one.
+- `find(query)` yields the headers of matching instances. The index proposes candidates, the files' headers decide;
+  unreadable files are counted and warned about.
 
-### 4.2 Config documents
+**Index** (SQLite, rebuilt when damaged; if it cannot be used every file is read instead):
 
-A document is `<scope>/config/<name in lower case>.json`, a JSON object written with two-space indents, no
-`NaN`, at most 100 levels deep. `load_or_seed_config(name, default_factory, logger, scope)` creates a document
-once: the first writer wins.
-
-Documents with a model (`documents.MODELS`, by core-or-profile and name): core `fastapi`, `fastapi_auth`,
-`notes`, `dicom_scp`; profile `dicom_scu`, `vendors`, `vendor_sectra`. `config set` and `core config set` check a
-document against its model and replace it whole. `core config set` refuses `fastapi_auth` and `fastapi_keys`.
-An invalid document raises `ConfigInvalidError` naming fields, never values. Fields are listed in §13.
-
-Errors: `CoreError` with `ConfigNotFoundError`, `ConfigInvalidError`, `ProfileError`, `StorageError`,
-`PortUnavailableError` and `NoteError` (`NoteNotFoundError`, `NoteExistsError`, `NoteConflictError`,
-`NoteLockedError`, `NoteForbiddenError`, `NoteTooLargeError`, `NoteTypeError`). A command prints one as one line
-and exits 1.
-
-## 5. Notes (`iamsupercb.notes`)
-
-| Module | What it does |
+| Table | Columns |
 | --- | --- |
-| `safepath` | What a path may be, and that nothing leaves its location |
-| `locations` | The core, a profile or a registered folder, and the core document `notes` |
-| `locks` | One record for each checked-out note |
-| `store` | `Notes(location, user)` |
-| `export` | A note's Mermaid diagrams, drawn by `mmdc` |
-| `cli` | The `notes` commands |
+| `folders` | `path` (primary key), `mtime` |
+| `files` | `folder`, `name` (together the primary key), `mtime`, `size`, `inode`, `readable`, then `PatientID`, `PatientName`, `StudyInstanceUID`, `SeriesInstanceUID`, `SOPInstanceUID`, `Modality`, `StudyDate`, `AccessionNumber`, `StudyDescription`, `SeriesDescription`, `SeriesNumber`, `InstanceNumber` |
 
-**Locations** are named `core`, `profile:NAME` and `external:NAME`. A kept location stores notes under its
-scope's `ephemeral/notes/`. An external location is a folder of the user's, registered in the core document
-`notes`; it can't hold or lie inside the data folder, keeps its files' own permissions, and is read-only unless
-registered with `--writeable`. External locations have no private notes; their check-outs are kept in the core.
+The schema version is `3`. Folders changed within 2 s of being read are read again next time.
 
-**Paths** are relative and `/`-separated: up to 1024 characters, each part up to 255 bytes, no part starting
-with a dot or ending in a dot or space, none of `<>:"\|?*` or control characters, and no device name (`con`,
-`nul`, `com1`...). A link must end inside the location. Files are read with `O_NOFOLLOW`.
+**Matching:** `*` and `?` are wildcards, `\` separates alternatives, matching is case-sensitive. Empty values,
+sequences, the query level and the character set are not matched. A missing attribute is matched only by `*`. A filter
+whose parts are blank is refused ("the … filter is empty"), so an unset shell variable cannot widen a move or delete
+to everything.
 
-**Limits.** A note is `.md` or `.txt`, UTF-8, up to 1 MiB. At most 2000 are listed and the list says when it was
-cut. A picture is `.png`, `.jpg`, `.jpeg`, `.gif` or `.webp`, up to 10 MiB, must begin as its type does, and is
-kept in `<note>.assets/` (a taken name gets `-2`, `-3`, ...). Pictures are deleted with their note.
+**Transfer between profiles** (`transfer_between_profiles(source, destination, query, *, move, overwrite,
+dry_run)`): everything is found first; an instance the destination has is skipped unless `overwrite`; a move deletes a
+source file only after the destination is seen to hold it. Source and destination must differ (conflict).
+The result is `Transferred{copied, skipped, failed, removed=0}`, printed as `copied= skipped= failed= removed=`.
 
-**Check-outs.** Changing, deleting, sharing a note or adding a picture needs it checked out to the caller. A
-check-out lasts `checkout_hours` (8). `save(path, content, revision)` fails with a conflict when `revision`
-(the SHA-256 of the file as read) is no longer current.
+### 8.2 Browsing (`repo/browse`)
 
-**Users and visibility.** A user is `User(subject, name)`; on the command line it is `os:<account>`. In
-`multitude` a note is `private` or `shared` (new ones private). Everyone signed in reads and changes shared
-notes; only the creator deletes one or makes it private. Private notes are private in the web API only: they
-are ordinary files of the server's account.
+`Order(sort, descending=False, page=1, size=25)` and `Search(patient_name, patient_id, accession_number, modality,
+date)`. Search fields match as case-insensitive substrings; `date` matches the raw `YYYYMMDD` or `YYYY-MM-DD`. Empty
+values sort last. Text is cut at 200 characters.
 
-**Export.** `notes export PATH --format svg|png --out FOLDER` draws each Mermaid block with `mmdc`
-(`@mermaid-js/mermaid-cli`, installed separately) as `<stem>-<n>.<fmt>`, all of them or none, within 180 s.
-
-## 6. DICOM (`iamsupercb.dicom`)
-
-| Module | What it does |
+| Function | Result |
 | --- | --- |
-| `repo` | The archive: two layouts, a query index, copying and moving between profiles, browsing |
-| `transcode`, `transfer_syntaxes` | Lossless conversion, and naming a transfer syntax by UID, name or keyword |
-| `render` | A frame as an 8-bit image (needs the `imaging` extra) |
-| `scu` | Asking other systems: echo, store, find, get, move |
-| `scp` | The listener: settings, AE titles, request handlers, and the service that follows them |
-| `receive` | Keeping an instance a peer sends, for both of the above |
-| `contexts`, `sop_classes`, `status`, `remote`, `tls`, `netlog`, `errors` | Presentation contexts, constants of the standard, AE titles and peers, TLS, silencing the libraries, `DicomError` and its kinds |
+| `studies(archive, order, search)` | `{studies: [{study_uid, patient_name, patient_id, accession_number, study_date, description, modalities: [str], series: int, instances: int}], total, page, all, left_out}` — `all` counts studies before the search, `left_out` the files that can't be listed |
+| `study(archive, study_uid, order)` | `{study, series: [{series_uid, number, modality, description, instances}], total, page}` |
+| `series(archive, study_uid, series_uid, order)` | `{study, series, instances: [{instance_uid, number}], total, page}` |
+| `tag_lines(path, order)` | `{lines: [{depth, tag, name, vr, value}], total, page}`; sequence items are lines named `Item n`; at most 8 levels and 20 items |
+| `frames_of(path)` | `0` when there are no `Rows`/`Columns` |
+| `zipped(rows)` | a streamed zip of `<series>/<instance>.dcm`, deflate level 1 |
+| `remove(archive, uids)` | `{removed: int, failed: int}` |
 
-The optional extra `imaging` is `numpy`, `pillow`, `pyjpegls`, `pylibjpeg` and its `libjpeg`, `openjpeg` and
-`rle` plugins.
+A missing archive lists as empty.
 
-### 6.1 The archive
+### 8.3 Transfer syntaxes, conversion and drawing
 
-One per profile, at `<profile>/ephemeral/dicom/archive/`:
+- A syntax may be named by UID, name or keyword (`dicom syntaxes` lists them). An empty list means every one.
+- `transcode` converts only to Explicit or Implicit VR Little Endian, RLE Lossless, JPEG-LS Lossless or JPEG 2000
+  Lossless. It keeps the pixel values and the SOP Instance UID, does not convert color spaces, writes planar color by
+  pixel, and verifies a compressed result by decoding it. JPEG codecs refuse data with bits above *Bits Stored*.
+- Sending picks: the instance's own syntax if the peer took it, else uncompressed, else a lossless one.
+- `render_png(dataset, frame=0, window=None)` needs the `imaging` extra. `window` is `(center, width)`; otherwise the
+  file's window with its `VOILUTFunction` (`LINEAR`, `LINEAR_EXACT`, `SIGMOID`) or VOI LUT is used. Palette and RGB
+  images are drawn in color; `MONOCHROME1` is inverted.
 
-```text
-<study uid>/<series uid>/<instance uid>.dcm   layout "hierarchical" (default)
-<instance uid>.dcm                            layout "filesystem"
-.iamsupercb-repo.json                         which layout this archive is
-.iamsupercb-index.sqlite                      a cache for listing and queries
-.lock
-```
+### 8.4 AE titles and settings
 
-`repo.factory` offers `open_repo`, `open_existing_repo` (creates nothing), `LazyArchive`, `archive_of` and
-`transfer_between_profiles(source, destination, query, move=, overwrite=, dry_run=)`, which refuses the same
-archive. The layout is recorded once; without a marker it is inferred from what is there.
+An AE title is 1–16 printable ASCII characters, without `\` or `/`, no space at either end, not `.` or `..`.
 
-- **The files are the record.** The index is brought up to date before each query (by modification time, size
-  and inode; a file younger than 2 s is read again), is rebuilt when corrupt, and can be deleted.
-- A UID names a file only if it is digits separated by single dots, at most 64 characters.
-- Storing an instance again replaces it, and moves it if its study or series changed. The hierarchical layout
-  never writes into a study or series folder that is a link.
-- A move deletes from the source only what the destination has and what did not change meanwhile.
-- A store into the archive of a deleted profile is refused.
-- **Queries** (`repo.matching`) match whole values, case included; `*` and `?` are wildcards and `\` separates
-  alternatives. Empty values, sequences, the query level and the character set are not matched on; there are no
-  date ranges.
+**Listener** — the core document `dicom_scp` (`ScpSettings`, extra keys refused):
 
-**Browsing** (`repo.browse`) serves the web pages: studies, a study's series, a series' instances and an
-instance's elements, each sorted and paged (`Order(sort, descending=False, page=1, size=25)`), with a partial,
-case-insensitive search over patient name, patient ID, accession number, modality and date. Rows with no value
-sort last. Tag values are cut at 200 characters and 20 items, sequences at 8 levels, binary values shown as
-`(N bytes)`. `zipped` streams `<series>/<instance>.dcm` entries.
-
-### 6.2 Conversion and drawing
-
-Any syntax is stored as it is. Conversion makes only Implicit VR Little Endian (`1.2.840.10008.1.2`), Explicit
-VR Little Endian (`...1.2.1`) and RLE Lossless (`...1.2.5`), and with `imaging` JPEG-LS Lossless
-(`...1.2.4.80`) and JPEG 2000 Lossless (`...1.2.4.90`). It decodes what `pydicom` can, deflated and big endian
-included, but never makes those or anything lossy. Pixel values and the SOP Instance UID are kept, a compressed
-result is decoded and compared before it is accepted, and an instance that can't be converted exactly is left
-alone. `choose_syntax(current, accepted)` picks what to send.
-
-`render.render_frame(dataset, frame=0, window=None)` applies the modality LUT and then a given window, a VOI
-LUT, the instance's window, or the value range; inverts `MONOCHROME1`; handles palette and colour images; and
-says why an image can't be drawn (`DicomError`) without quoting the instance.
-
-### 6.3 Asking other systems (`scu`)
-
-Settings are the profile's `dicom_scu` document. `Remote(host, port, ae_title)`; `open_association` applies
-four time-outs and TLS with `server_hostname`.
-
-| Call | Returns |
-| --- | --- |
-| `c_echo(settings, remote, calling)` | the status code, or `None` |
-| `c_find(settings, remote, query, model, level, calling)` | `(code, matches, unreadable)`; asks for the level's keys |
-| `c_move(..., destination)` | `Outcome(status, completed, failed, warning)` |
-| `c_get(..., archive)` | `Outcome`; received instances are stored byte for byte |
-| `c_store(settings, remote, paths, calling)` | `Stored(sent, total, failures, error)`; `0xBxxx` counts as sent |
-
-Query models are `patient` and `study` (root `1.2.840.10008.5.1.4.1.2`); unique keys are `PatientID`,
-`StudyInstanceUID`, `SeriesInstanceUID`, `SOPInstanceUID`. `get` and `move` must name what they want exactly.
-One association asks for at most 128 presentation contexts.
-
-### 6.4 The listener (`scp`)
-
-One port serves every **called AE title** of the core document `dicom_scp`; each AE title is one profile's
-archive.
-
-- **Admission.** Nobody until `enabled` and a caller is listed (AE title, optionally an address or subnet) or
-  `allow_any_caller` is set. Rejections carry diagnostics `0x07` (unknown called AE), `0x03` (caller not
-  allowed), `0x01` (its profile is gone) and `0x02` (too many open); the reason is logged.
-- **Limits.** `maximum_associations` counts admitted associations. Connections that have not asked yet: at most
-  32 per address and 128 in all (or `maximum_associations` if larger); one more closes the longest waiting. A
-  connection silent for `timeout` is dropped.
-- **Services.** C-ECHO; C-STORE (kept byte for byte, refused `0xA700` when it would leave less than
-  `min_free_mb` free, `0xC210` on a failure; retired storage classes not taken); C-FIND (one answer per unique
-  key at the level asked); C-GET and C-MOVE (only for exactly named things; C-MOVE only to the AE title's listed
-  destinations, `0xA801` otherwise, calling as that AE title, with TLS to a destination marked `tls`). Instances
-  are converted to what the receiver accepts, or counted failed.
-
-Status codes used (`dicom.status`): `0x0000` success, `0xFF00`/`0xFF01` pending, `0xFE00` cancel, `0xB000`
-sub-operation warnings, `0xC000` unable to process, `0xA900` identifier mismatch, `0xA700` out of resources,
-`0xA801` destination unknown, `0xC210` store failed.
-
-**The service** (`scp.service.ScpService`) has the states `disabled`, `running`, `failed` and `no_ae_titles`.
-It is run by the web server (in its lifespan) or by `dicom scp serve`, and re-reads the document every 3 s. A
-changed host, port, time-out, client-certificate rule or TLS file (renewal included) reopens the socket and
-lets open associations finish; other changes apply to the next association. Disabling it, or a document that
-can't be read, ends everything. A failed start is retried only when the settings or TLS files change.
-
-**Changing settings.** `scp.ae_titles` makes one change under a lock and returns `(before, after)`:
-`set_enabled`, `change_settings`, `put_ae_title`, `serve_profile`, `remove_ae_title`, `add_callers`,
-`open_to_any_caller`, `remove_callers`, `add_destination`, `remove_destinations`. Both the command line and the
-web API use it.
-
-### 6.5 TLS
-
-TLS 1.2 or later; encrypted private keys are refused. A listener with `tls_cafile` requires a client
-certificate unless `tls_require_client_cert` is false. A caller verifies the certificate and name unless
-`tls_verify` is false. Listening beyond loopback without TLS is warned about.
-
-## 7. Vendors (`iamsupercb.vendors`)
-
-A vendor is a named integration with one DICOM system, switched on per profile.
-
-| Module | What it does |
-| --- | --- |
-| `registry` | `VENDORS = {"sectra": SectraSettings}`, the profile document `vendors`, `enabled_vendors(scope)` |
-| `base` | `VendorSettings` (`host`, `port`, `ae_title`, `remote_ae`, `timeout`; `load`, `peek`, `document_values`), and `check_status`, a C-ECHO returning `VendorStatus(vendor, reachable, status_code, detail)` |
-| `common_cli` | `vendor_commands(help_text, load)`: every vendor's `settings` and `status` |
-| `sectra/settings` | `SectraSettings`, the document `vendor_sectra` |
-| `sectra/launcher/` | Sealing and opening Uniview launch queries |
-| `sectra/query` | Search (C-FIND) and retrieve (C-MOVE) |
-| `sectra/worklists`, `sectra/teaching`, `sectra/_store` | Study lists and teaching files |
-
-A vendor is called with `ScuSettings` built from its own `ae_title` and `timeout`; the profile's `dicom_scu`
-document has no say.
-
-**Adding a vendor:** a package with a `VendorSettings` subclass (`vendor`, `document = vendor_<name>`,
-`env_prefix`, `ae_title`, `remote_ae`), one entry in `registry.VENDORS` and one in `documents.MODELS`, a command
-group built with `vendor_commands`, routes behind `only_if_enabled(<name>)`, and in the web UI `PAGES.vendors`,
-`SUBPAGES`, page components and `contract.json`.
-
-### 7.1 Launch URLs
-
-A launch opens a patient and/or an accession in Uniview for a PACS user. The wire format is that of the Sectra
-.NET reference SDK's shared-secret algorithm:
-
-1. **Plain text:** `pat_id=..&mrn_integration_id=..` and/or `acc_no=..&acc_no_integration_id=..` (only complete
-   pairs), then `user_id=..&time=<unix seconds>`. A value holding `&`, `=`, `#`, whitespace, a control
-   character or half a surrogate pair is refused, since nothing is escaped.
-2. **Keys:** the secret is 32 bytes, base64. With a random 12-byte nonce,
-   `cipher_key = HKDF-SHA256(secret, info = "sectra/encryptedonetimesignature/cipherkey" + nonce)` and
-   `signature_key` likewise with `".../signaturekey"`; no salt.
-3. **Encrypt:** AES-256-GCM with a second random 12-byte nonce, laid out
-   `version(1 byte = 2) | nonce(12) | tag(16) | ciphertext`.
-4. **Sign:** `HMAC-SHA256(signature_key, ticks | nonce(32) | data) | ticks | nonce(32) | data`, where `ticks` is
-   8 bytes, little endian: .NET ticks of now (`621355968000000000 + ms × 10000`) with the UTC kind bit
-   `0x4000000000000000`.
-5. **URL:** `<launch_url>?sharedSecretEncryptedUrlQuery=<url-encoded standard base64 of nonce | signed>`.
-
-`make_request` builds the request (blank integration ids come from the settings) and `build_launch_url` seals it;
-`fallback_url`, an absolute http(s) address without a query, is used when `launch_url` is blank.
-
-**Opening** (`unseal`) checks the signature in constant time first, then the age (`max_age_seconds`, 300, and
-`max_skew_seconds`, 60, ahead), and only then decrypts. It takes a whole URL, `name=value` or the bare value;
-only percent escapes are decoded. A failure names its step: `input`, `encoding`, `length`, `signature`,
-`expired`, `version`, `decrypt`, `text`. A URL is not single-use.
-
-### 7.2 Search and retrieval
-
-Sectra answers C-FIND and retrieves by **C-MOVE only** (conformance statement 27.1), so it sends what is
-retrieved to this app's listener.
-
-- `search(settings, patient_id=, patient_name=, accession_number=, study_date=, modality=)`: Study Root, study
-  level. At least one value that is more than `*`. Plain printable ASCII without `\`; lengths 64, 64, 16 and 16
-  for patient ID, name, accession number and modality; a date is `YYYYMMDD` or a range open at either end;
-  modality is sent as `ModalitiesInStudy` in upper case; `issuer_of_patient_id` is sent as
-  `IssuerOfPatientID`. Results without a valid study UID are dropped; the newest 1000 are returned with flags
-  `more` and `unreadable`. Sectra itself returns nothing at all past its limit (750 unless changed).
-- `move_destination(settings, scope)`: the AE title Sectra is told to send to: the configured one, or else the
-  only one of this server that serves the profile. It must serve that profile and let someone call it.
-- `retrieve(settings, study_uid, scope)`: a C-MOVE of one study, named by UID only. Returns
-  `Retrieved(destination, sent, failed, warning, problem)`; raises when nothing was sent and the status failed.
-
-### 7.3 Study lists and teaching files
-
-Both live under `<profile>/ephemeral/sectra/`, are written whole under a folder lock (`.mutex`), hold patient
-identifiers unencrypted, are removed by profile delete or reset and are not cloned. They are used over the web
-only.
-
-- **Study lists** are private to their owner (the signed-in subject): at most 100 lists of 1000 studies, names
-  1 to 100 characters, unique ignoring case. A study has a patient ID and/or an accession number.
-- **Teaching files** are read by everyone using the profile and changed only by their author: at most 100 files
-  of 500 cases. A case has a title (200), a diagnosis, pick lists (`modality`, `body_region`, `subspecialty`,
-  `difficulty`, `confirmed_by`), up to 20 tags of 50 characters without commas, five write-up fields of 4000
-  characters each, and a patient ID and/or accession number. Damaged files are counted, not dropped silently.
-
-## 8. Web server (`iamsupercb.fastapi`)
-
-`create_app(settings=None, auth=None)` builds the app named after `paths.app_name()`: the identity provider, the
-hosted DICOM listener (`app.state.scp`), the routers under `/api` (the files mirror the addresses), and last the
-static UI. `serve` checks the TLS files, warns when other machines can reach it without TLS or nobody can sign
-in, checks the port is free, and runs uvicorn. It exits 1 on a refusal and 3 if the server never started.
-
-**Stopping.** Ctrl+C asks `Stop the <app> server? [Y/n]` while requests are still answered; a second Ctrl+C
-means yes, `SIGTERM` stops at once, and a background process takes `SIGINT` as yes.
-
-**The UI.** `spa_dist_dir`, or `react/dist` of this repository when the package runs from it. Unknown addresses
-without a file suffix answer the page; `api`, `docs` and `redoc` stay `404`. Without a build the server serves
-the API only.
-
-### 8.1 Routes
-
-Everything is under `/api`. Levels are in §3.1; bodies and answers in §14.
-
-| Method and path | Does |
-| --- | --- |
-| `GET core/health` | `{status, version, app}` |
-| `GET core/auth/methods` | the ways of signing in |
-| `POST core/auth/methods/os_user/token` | password sign-in |
-| `POST core/auth/methods/ed25519/challenge`, `.../token` | key sign-in |
-| `GET core/auth/methods/msal/login`, `.../callback` | Microsoft sign-in (303 redirects) |
-| `POST core/auth/tokens/exchange`, `/refresh`, `/logout` (204) | one-time code, renewal, sign-out |
-| `GET core/auth/principal` | who is signed in |
-| `GET core/osinfo`, `core/paths`, `core/settings` | the system, the app's folders, what the server loaded |
-| `GET core/config`, `core/config/{name}` | core documents, redacted |
-| `GET core/notes` | the note locations the caller may use |
-| `core/notes/{location}/...` | the note routes below |
-| `GET core/dicom/scp` | listener status |
-| `GET`, `PATCH core/dicom/scp/settings` | settings; a change answers `{settings, restarts_listener}` |
-| `GET`, `POST (201) core/dicom/scp/ae-titles` | list, add |
-| `GET`, `PUT`, `DELETE (204) core/dicom/scp/ae-titles/{ae_title}` | read, serve another profile, remove |
-| `POST`, `DELETE .../{ae_title}/callers` | allow; remove with `?caller=` (repeatable) `&host=` |
-| `PUT .../{ae_title}/allow-any-caller` | open or close |
-| `POST`, `DELETE .../{ae_title}/destinations` | add; remove with `?destination=` (repeatable) |
-| `GET profiles` | `{names}` |
-| `GET profiles/{profile}/paths`, `/config`, `/config/{name}` | a profile's folders and documents |
-| `profiles/{profile}/notes/...` | the note routes below |
-| `GET profiles/{profile}/vendors` | `{enabled, owner}` |
-| `GET .../vendors/sectra/settings`, `/status` | connection settings (nothing of the launch settings); C-ECHO |
-| `POST .../vendors/sectra/launch` | a sealed launch URL |
-| `GET`, `POST (201) .../sectra/worklists`; `DELETE (204) .../{worklist_id}` | your study lists |
-| `POST (201) .../{worklist_id}/studies`; `DELETE (204) .../studies/{study_id}` | their studies |
-| `GET`, `POST (201) .../sectra/teaching`; `GET .../teaching/options`; `DELETE (204) .../{file_id}` | teaching files |
-| `POST (201) .../{file_id}/cases`; `PUT`, `DELETE (204) .../cases/{case_id}` | cases |
-| `POST .../sectra/studies/search`, `/retrieve` | search Sectra; have it send a study |
-| `GET .../sectra/unseal?sharedSecretEncryptedUrlQuery=` | open a sealed query, without sign-in |
-| `POST .../dicom/archive/studies/search` | a page of studies |
-| `GET`, `DELETE .../archive/studies/{study_uid}` | a study with a page of series; delete |
-| `GET`, `DELETE .../studies/{study_uid}/series/{series_uid}` | a series with a page of instances; delete |
-| `GET .../studies/{study_uid}/zip`, `.../series/{series_uid}/zip` | download |
-| `GET`, `DELETE .../archive/instances/{instance_uid}` | `{frames}`; delete |
-| `GET .../instances/{instance_uid}/tags`, `/image?frame=`, `/file` | elements, a PNG, the file |
-| `POST .../dicom/archive/transfer` | copy or move to another profile |
-
-Note routes, the same under `core/notes/{location}` and `profiles/{profile}/notes`:
-`GET /files`; `GET /note?path=&visibility=`; `POST /note` (201); `PUT /note?path=`; `DELETE /note?path=` (204);
-`POST /visibility`, `/checkout`, `/checkin`; `GET /image?path=`; `POST /image?path=&name=` (201, the picture as
-the body).
-
-Searches take their terms in a body, so patient names stay out of addresses. A UID in an address is digits and
-dots only, so no address is a wildcard.
-
-### 8.2 Errors
-
-| Source | Status |
-| --- | --- |
-| No or bad access token | `401` with `WWW-Authenticate: Bearer` |
-| Not the owner; another's PACS user; not the teaching file's author; a note rule (`NoteForbiddenError`) | `403` |
-| Unknown profile, note, document, instance, AE title, worklist, case; a vendor the profile has not enabled; a sign-in method switched off | `404` |
-| Exists already; changed since read; callers listed while opening to anyone; no usable listener or AE title for a retrieval | `409` |
-| `NoteTooLargeError`, `NoteTypeError` | `413`, `415` |
-| Invalid value or document, an image that can't be drawn, a query that can't be unsealed | `422` |
-| `NoteLockedError` (not checked out to you) | `423` |
-| Too many password attempts | `429` |
-| The server's own data can't be used | `500` |
-| Sectra could not or would not | `502` |
-| Password sign-in not available | `503` |
-
-## 9. Command line
-
-`solitude` and `multitude` (also `python -m <app>`) have the same tree. `-p`/`--profile` (env
-`IAMSUPERCB_PROFILE`, default `default`) goes before the command.
-
-```text
-<app>
-  status | paths | overview | serve
-  fastapi
-    settings
-    auth
-      settings
-      keys  generate --out FILE [--label TEXT] | add FILE [--label TEXT] | list | remove KEY_ID
-  core config  list | show NAME | set NAME (--json TEXT | --json-file FILE)
-  config       list | show NAME | set NAME (--json TEXT | --json-file FILE)
-  profile      list | current | create NAME | clone SOURCE NEW_NAME | delete NAME [--yes] | reset NAME [--yes]
-  notes        (all but locations take -l/--location, default core; most take --visibility)
-    list | show PATH | write PATH (--text TEXT | --file FILE) | edit PATH
-    checkout PATH | checkin PATH [--force] | delete PATH [--yes]
-    image PATH FILE | export PATH [--format svg|png] [--out FOLDER] | visibility PATH private|shared
-    locations  list | add NAME FOLDER [--writeable] | remove NAME
-  dicom
-    syntaxes | render FILE [--out FILE] [--frame N] [--center C --width W]
-    archive  copy SOURCE DESTINATION [filters] [--dry-run] [--overwrite]
-             move SOURCE DESTINATION [filters] [--dry-run] [--overwrite] [--yes]
-    scp
-      serve | enable | disable
-      settings              (shows them)
-        set [--host] [--port] [--timeout] [--max-pdu-length] [--maximum-associations] [--transfer-syntax]...
-            [--repo-type] [--tls-certfile] [--tls-keyfile] [--tls-cafile]
-            [--tls-require-client-cert/--no-tls-require-client-cert] [--min-free-mb]
-      ae
-        list | add AE_TITLE [PROFILE] [--transfer-syntax]... [--repo-type] | remove AE_TITLE
-        callers       list AE_TITLE | add AE_TITLE [CALLER]... [--host H] [--allow-any]
-                      remove AE_TITLE [CALLER]... [--host H] [--allow-any]
-        destinations  list AE_TITLE | add AE_TITLE DEST HOST PORT [--tls] [--transfer-syntax]...
-                      remove AE_TITLE DEST...
-    scu   (each takes [--host] [--port] [--remote-ae-title] [--local-ae-title])
-      echo | store PATHS... [--transfer-syntax]...
-      find [filters] [--query-model study|patient] [--query-retrieve-level L]
-      get  [filters] [--query-model] [--query-retrieve-level] [--transfer-syntax]...
-      move --destination AE_TITLE [filters] [--query-model] [--query-retrieve-level]
-  vendors sectra
-    settings | status
-    launch --user-id U [--patient-id] [--accession] [--mrn-integration-id] [--acc-no-integration-id]
-    unseal QUERY [--max-age SECONDS] [--any-age]
-    find [--patient-id] [--patient-name] [--accession] [--study-date] [--modality]
-    retrieve --study-instance-uid UID
-```
-
-`filters` are `--patient-id`, `--patient-name`, `--study-instance-uid`, `--series-instance-uid`,
-`--sop-instance-uid`, `--modality`, `--study-date`; an empty one is refused. Output that scripts read:
-`copied= skipped= failed= removed=` (archive), `sent= failed= total=` (store), `found=` (find),
-`completed= failed= warning=` (get and move), `[PASS]`/`[FAIL]` lines. A failure exits 1.
-
-## 10. Web UI (`react/`)
-
-A single page, no router library and no state library. Dependencies: `react`, `react-markdown` with
-`remark-gfm`, `mermaid`, `@milkdown/crepe` and `@milkdown/kit` (the Rich editor), `pdfmake`.
-
-| In `react/src/` | What |
-| --- | --- |
-| `contract.json`, `contract.ts` | Every endpoint the UI calls, by name. No path is written elsewhere; `python/tests/api/test_contract.py` checks the server has each |
-| `auth.ts`, `api.ts` | The session and the calls. A `401` renews once (one renewal at a time) and retries; a refused renewal ends the session |
-| `route.ts`, `useRoute.ts` | The page, kept after `#`: `#/<section>/<page>[/<sub>]?<params>` |
-| `sync.ts`, `createSyncStore.ts`, `SyncBanner.tsx` | Every 60 s while visible: is the server serving another build, or has it lost an endpoint |
-| `useApiResource.ts`, `useAction.ts`, `download.ts` | Reading, changing and saving a file |
-| `notes/`, `dicom/`, `vendors/`, `pages/` | Parts and pages. Logic that is tested is in `.ts` files, as `node --test` does not run `.tsx` |
-
-**Pages.** `core`: `health`, `settings`, `os`, `paths`, `config`, `notes`, `dicom` (an overview that leads to
-`dicom/scp` and `dicom/archives`). `profile`: `paths`, `config`, `notes`. `vendors`: `sectra`, with
-`launch`, `studies`, `teaching` and `find`. An unknown address shows Health. The Vendors section appears only
-when the chosen profile has one switched on; Find studies only for the owner. Pages of a profile take it from the
-address, else the remembered one, else `default`.
-
-**Kept in the browser.**
-
-| Where | Key | Value |
+| Field | Default | Rules; what `null` means |
 | --- | --- | --- |
-| `sessionStorage` | `iamsupercb.session` | `{access_token, refresh_token}` |
-| `sessionStorage` | `iamsupercb.draft:` + JSON `[user, location, visibility, path]` | `{content, revision}`: text not saved |
-| `localStorage` | `iamsupercb.profile` | the profile picked |
-| `localStorage` | `iamsupercb.theme` | `dark` (default), `light` or `system` |
-| `localStorage` | `iamsupercb.editor` | `plain` (default) or `rich` |
+| `enabled` | `false` | null = default |
+| `host` | `"127.0.0.1"` | ≤253, `[A-Za-z0-9._:%-]+` |
+| `port` | `11112` (solitude), `11113` (multitude) | 1–65535 |
+| `timeout` | `30` | ≥1 (seconds; association, DIMSE, network and connect) |
+| `max_pdu_length` | `16382` | ≥0 |
+| `maximum_associations` | `10` | ≥1 |
+| `transfer_syntaxes` | `[]` (all) | null = default |
+| `repo_type` | `"hierarchical"` | or `"filesystem"`; null = default |
+| `tls_certfile`, `tls_keyfile`, `tls_cafile` | `""` | a key or CA file needs the certificate; null = default |
+| `tls_require_client_cert` | `true` | |
+| `min_free_mb` | `1024` | ≥0; `0` sets no limit; null = default |
+| `ae_titles` | `{"<APPNAME upper, 16>": {"profile": "default"}}` | name → entry below |
 
-What is typed into a launch, search or case form is never stored or put in the address.
+Each AE title entry (`AeTitle`, extra keys refused):
 
-**Notes.** A plain text box with a preview, or for `.md` the Rich editor (Milkdown), which keeps the exact text
-of what is not changed. Both keep the note's line endings. Pictures can be pasted, dropped or chosen; an upload
-that ends after its view has left still lands in the note. Drafts survive a reload, and closing the tab asks
-first. Raw HTML is not rendered, other sites' pictures are not fetched, and Mermaid runs with `securityLevel:
-strict` and is shown as an image.
-
-**Archives.** Studies, series, instances, image and tags, with download, delete and copy or move. Sorting and
-paging (25, 50 or 100 rows) are done by the server; how each list was left is kept while the page is up. A
-download is held in the browser before it is saved.
-
-**Sectra.** Status; Launch (make, open, copy and unseal; `fallback_url` is this server's `unseal` route);
-Study list; Teaching files with export to Markdown, PDF or JSON; Find studies with Retrieve and a link into
-Archives. A launch from a list opens a tab, reused if **Reuse the viewer tab** is on. The last search and its
-results are held in memory until sign-out or reload.
-
-Development: `npm run dev` (proxies `/api` and `/openapi.json` to port 8000; `dev:multitude` to 8001),
-`npm test`, `npm run typecheck`, `npm run build` (writes `THIRD-PARTY-LICENSES.md`).
-
-## 11. Browser extension (`chromium/`)
-
-Manifest V3, name `iamsupercb`, a popup that shows its name, no permissions. `npm run build` makes `dist/`, to be
-loaded unpacked. It does not talk to the server.
-
-## 12. Workbench (`workbench/`)
-
-A VS Code extension (engine `^1.146.0`, `extensionKind: workspace`, not available in untrusted workspaces) that
-activates on `fortress.code-workspace`. `core/` is plain TypeScript without `vscode`; `vscode/` is the layer that
-touches the editor; `testing/` stands in for the `vscode` module.
-
-| Tab | What it does |
-| --- | --- |
-| Solitude, Multitude | Start, stop, restart the server; open the UI and `/docs`; read the log; whether the DICOM port answers; open config documents and folders |
-| Dev | Checks (one or all, one at a time), dev servers and watch builds, terminals, Setup |
-| Settings | Copy the workspace's colour theme to the user's settings |
-
-- It never signs in. It runs `uv run --no-sync <app> overview` for folders and addresses, reads
-  `GET /api/core/health` to see whose server answers (over TLS only if it shows the very certificate the server's
-  settings name), and connects to the DICOM port without sending anything. It polls every 5 s while visible.
-- It stops only what it started, by process group (`SIGTERM`, then `SIGKILL`); on window close each has 2 s.
-- Commands use the login shell's `PATH`. Nothing is installed except from Setup, after a dialog:
-  `.dotfiles/install-ubuntu.sh`, or package the `.vsix` and install it.
-- The page is a webview with a nonce; messages from it are checked against a fixed list (`core/messages.ts`).
-- The servers it starts use the real data folder.
-
-## 13. Configuration and persistence
-
-### 13.1 Settings documents
-
-All are JSON objects. For every document with a model: a missing field takes its default, an unknown field is
-refused, and `null` is refused unless the table says otherwise. Documents are created ("seeded") the first time
-something needs them, from the environment variables named; after that only the document counts.
-
-**`fastapi`** (core). Seeded from `IAMSUPERCB_FASTAPI_<FIELD>`.
-
-| Field | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `host` | text, not empty | `127.0.0.1` | Address to listen on |
-| `port` | 1 to 65535 | 8000 (`solitude`), 8001 (`multitude`) | |
-| `log_level` | `critical`, `error`, `warning`, `info`, `debug`, `trace` | `info` | |
-| `tls_certfile`, `tls_keyfile` | path | `""` (plain HTTP) | Set both or neither |
-| `spa_dist_dir` | path | `""` (`react/dist` of this repository) | UI build to serve |
-
-**`fastapi_auth`** (core). Seeded from `IAMSUPERCB_FASTAPI_AUTH_<FIELD>` with a new random secret; the
-environment never supplies the secret.
-
-| Field | Type | Default |
+| Field | Default | Rules; what `null` means |
 | --- | --- | --- |
-| `jwt_secret_key` | secret, at least 32 characters | required; seeded at random |
-| `jwt_algorithm` | `HS256`, `HS384`, `HS512` | `HS256` |
-| `issuer` | text | `iamsupercb` |
-| `access_expire_minutes`, `refresh_expire_minutes`, `session_expire_minutes` | above 0 | 30, 10080, 43200 |
-| `challenge_ttl_seconds`, `login_max_attempts` | above 0 | 60, 5 |
-| `login_lockout_seconds` | 0 or more | 60 |
-| `os_user_enabled`, `ed25519_enabled` | bool | `true` |
-| `msal_enabled` | bool | `false`; needs client id, tenant id and secret |
-| `msal_client_id`, `msal_redirect_uri` | text | `""` (the redirect is worked out from the server's address) |
-| `msal_tenant_id` | letters, digits, `.`, `-` | `""` |
-| `msal_client_secret` | secret | `""` |
-| `msal_scopes`, `msal_allowed_users` | list | `[]` (no allowed users: nobody) |
+| `profile` | required | a profile name |
+| `allowed_callers` | `[]` | `{ae_title, host=""}`; host is an IP address or subnet, `""`/null = any host |
+| `allow_any_caller` | `false` | not together with listed callers; null = default |
+| `move_destinations` | `[]` | `{ae_title, host, port, tls=false, transfer_syntaxes=[]}`, each title once |
+| `transfer_syntaxes` | `[]` (the listener's) | null = default |
+| `repo_type` | `null` | `null` = the listener's |
 
-**`fastapi_keys`** (core, no model): `{"<key id>": {"public_key": "<base64 of the 32 raw bytes>", "label": ""}}`.
-Missing means no keys. A key without a usable `public_key` is ignored; without a `label` it is shown as its id.
-Written by `fastapi auth keys`.
+A title with no caller and not open to any refuses everyone. The document is seeded once from
+`IAMSUPERCB_DICOM_SCP_<FIELD>` (not `ae_titles`). Every change (`scp/ae_titles`) reads, checks and writes it under the
+lock `core/ephemeral/dicom_scp.lock`, returns `(before, after)` and writes nothing on failure. `ensure_document()`
+(run by `dicom scp serve`) writes every missing field without changing a value.
 
-**`notes`** (core). Not created by reading; a missing document means the defaults.
-
-| Field | Type | Default |
-| --- | --- | --- |
-| `checkout_hours` | above 0, at most 720 | 8 |
-| `external` | `{name: {path, writeable}}`; `writeable` defaults to `false` | `{}` |
-
-**`dicom_scp`** (core). Seeded from `IAMSUPERCB_DICOM_SCP_<FIELD>` (not `ae_titles`), with every field written.
-`null` means the default for `enabled`, `transfer_syntaxes`, `repo_type`, `tls_certfile`, `tls_keyfile`,
-`tls_cafile` and `min_free_mb` (an earlier generation wrote unset values so).
-
-| Field | Type | Default |
-| --- | --- | --- |
-| `enabled` | bool | `false` |
-| `host` | address or name, at most 253 of `A-Za-z0-9._:%-` | `127.0.0.1` |
-| `port` | 1 to 65535 | 11112 (`solitude`), 11113 (`multitude`) |
-| `timeout` | seconds, 1 or more | 30 |
-| `max_pdu_length` | 0 or more (0 is unlimited) | 16382 |
-| `maximum_associations` | 1 or more | 10 |
-| `transfer_syntaxes` | list of UIDs, names or keywords | `[]` (every one) |
-| `repo_type` | `hierarchical`, `filesystem` | `hierarchical` |
-| `tls_certfile`, `tls_keyfile`, `tls_cafile` | path | `""`; the last two need the first |
-| `tls_require_client_cert` | bool | `true` (with `tls_cafile`) |
-| `min_free_mb` | 0 or more (0 is no limit) | 1024 |
-| `ae_titles` | `{ae title: entry}` | one, the app's name in capitals, serving `default`, with no callers |
-
-An AE title is 1 to 16 printable ASCII characters, without `\` or `/`, edge spaces, and not `.` or `..`. Its
-entry:
-
-| Field | Type | Default, and `null` |
-| --- | --- | --- |
-| `profile` | profile name | required |
-| `allowed_callers` | list of `{ae_title, host}`; `host` is an IP address or subnet, `""` or `null` any | `[]`; `null` the same |
-| `allow_any_caller` | bool; not with `allowed_callers` | `false`; `null` the same |
-| `move_destinations` | list of `{ae_title, host, port, tls, transfer_syntaxes}`, each title once; `tls` `false`, `transfer_syntaxes` `[]` (both accept `null`) | `[]`; `null` the same |
-| `transfer_syntaxes` | list | `[]` (the listener's); `null` the same |
-| `repo_type` | layout or `null` | `null` (the listener's) |
-
-**`dicom_scu`** (profile). Seeded from `IAMSUPERCB_DICOM_SCU_<FIELD>`. `null` means the default for
-`transfer_syntaxes` and the four TLS texts.
+**Caller side** — the profile document `dicom_scu` (`ScuSettings`, extra keys refused):
 
 | Field | Default |
 | --- | --- |
-| `ae_title` | `SOLITUDE_SCU` or `MULTITUDE_SCU` |
-| `default_remote_host`, `default_remote_port`, `default_remote_ae` | `localhost`, 104, `REMOTE_SCP` |
-| `timeout`, `max_pdu_length` | 30, 16382 |
-| `transfer_syntaxes` | `[]` |
-| `tls`, `tls_verify` | `false`, `true` |
-| `tls_cafile`, `tls_certfile`, `tls_keyfile`, `tls_server_hostname` | `""`; a key needs a certificate |
+| `ae_title` | `"SOLITUDE_SCU"` / `"MULTITUDE_SCU"` |
+| `default_remote_host`, `default_remote_port`, `default_remote_ae` | `"localhost"`, `104`, `"REMOTE_SCP"` |
+| `timeout` | `30` |
+| `max_pdu_length` | `16382` |
+| `transfer_syntaxes` | `[]` (all) |
+| `tls` | `false` |
+| `tls_verify` | `true` |
+| `tls_cafile`, `tls_certfile`, `tls_keyfile`, `tls_server_hostname` | `""` (a key needs a certificate) |
 
-**`vendors`** (profile): `{"enabled": []}`, names from the registry, each once. Missing means none; reading does
-not create it.
+`null` means the default for `transfer_syntaxes` and the four TLS strings. Seeded from `IAMSUPERCB_DICOM_SCU_<FIELD>`.
 
-**`vendor_sectra`** (profile). Seeded from `IAMSUPERCB_VENDORS_SECTRA_<FIELD>`.
+**A connection to one system** (`connection.ConnectionSettings`, the base of the `informatics` and vendor documents):
+`host="localhost"`, `port=104` (1–65535), `ae_title` (this app's), `remote_ae`, `timeout=30` (≥1). `load(scope)` seeds
+the document from `<PREFIX><FIELD>` variables; `peek(scope)` creates nothing. `check_connection(settings)` sends a
+C-ECHO (never using `dicom_scu`) and returns `Reach{reachable: bool, status_code: int|null, detail: str}`.
 
-| Field | Type | Default |
-| --- | --- | --- |
-| `host`, `port` | text, 1 to 65535 | `localhost`, 104 |
-| `ae_title` | AE title | `SOLITUDE_SECTRA` or `MULTITUDE_SECTRA` |
-| `remote_ae` | AE title | `SECTRA` |
-| `timeout` | 1 or more | 30 |
-| `launch_shared_secret` | secret: base64 of 32 bytes, or `""` | `""` (launching not set up) |
-| `launch_url` | `""` or starts `http://` or `https://` | `""` |
-| `mrn_integration_id`, `acc_no_integration_id` | text | `""` |
-| `max_age_seconds`, `max_skew_seconds` | 0 to 2^31-1 | 300, 60 |
-| `move_destination` | AE title or `""` | `""` (the only one serving the profile) |
-| `issuer_of_patient_id` | at most 64 plain ASCII, no `*?\` | `""` |
+### 8.5 The listener (`scp/server`)
 
-Any other name is free: `config set` stores whatever object it is given.
+One socket; the **called** AE title chooses the profile and its rules. Rejections are permanent: called title unknown
+(reason 7), calling title or host not admitted (3), the number of associations reached (result 2, source 3, reason 2).
 
-### 13.2 Environment variables
+- Presentation contexts: Verification; the find, move and get SOP classes of the Patient Root and Study Root models
+  (`1.2.840.10008.5.1.4.1.2.{1,2}.{1,2,3}`) in uncompressed syntaxes; every storage class, in either role, in the
+  allowed syntaxes preferred as explicit, implicit, RLE, JPEG-LS, JPEG 2000.
+- `maximum_associations` is counted under a lock. Connections not yet associated are capped at
+  `max(32, maximum_associations)` per address and `max(128, maximum_associations)` in all; the oldest is closed, with at
+  most one warning a minute. The TLS handshake runs on the connection's own thread; a bare port check is silent.
+- **C-STORE** keeps the instance byte for byte (preamble, file meta and data set). The SOP class must match the
+  context. Too little free disk answers `0xA700`; other failures `0xC210`.
+- **C-FIND** gives one answer for each distinct unique key at the level (`PATIENT`, `STUDY`, `SERIES`, `IMAGE`; keys
+  `PatientID`, `StudyInstanceUID`, `SeriesInstanceUID`, `SOPInstanceUID`) with `RetrieveAETitle` set. A level the
+  model lacks answers `0xA900`.
+- **C-GET** and **C-MOVE** must name the level's unique key exactly, without wildcards. An instance that can't be sent
+  in any accepted syntax counts as failed.
+- **C-MOVE** to a destination not listed for the called title answers `0xA801`; other refusals `0xC514`. The listener
+  calls the destination as the called title; `destination.tls` uses the listener's TLS files.
+- TLS is version 1.2 or later. With `tls_certfile` set the listener serves TLS. With a CA file it checks the caller's
+  certificate, requiring one when `tls_require_client_cert`. A listener that other machines can reach without TLS logs a
+  warning.
+- `netlog.quiet()` silences `pydicom` and `pynetdicom` logging, whose messages can name patients. This package writes
+  its own messages, without patient data.
 
-| Variable | Effect |
+### 8.6 Following the document (`scp/service`)
+
+`ScpService.start()`, `tend()`, `stop()`, `status()`. `tend()` is run every 3 s (`REFRESH_SECONDS`) by the web server
+and `dicom scp serve`, and at once after a change made through the web. A change applies to new associations. The
+socket is opened again only when `host`, `port`, `timeout`, `tls_require_client_cert` or a TLS file (its mtime, size
+or inode) changes. A disabled or unreadable document stops it; a failed start is retried only when one of those
+changes.
+
+`ScpStatus`:
+
+| Field | Type |
 | --- | --- |
-| `XDG_DATA_HOME` | Where data folders live, when absolute |
-| `IAMSUPERCB_PROFILE` | The profile, like `-p` |
-| `IAMSUPERCB_FASTAPI_*`, `IAMSUPERCB_FASTAPI_AUTH_*`, `IAMSUPERCB_DICOM_SCP_*`, `IAMSUPERCB_DICOM_SCU_*`, `IAMSUPERCB_VENDORS_SECTRA_*` | Seed values; a list is JSON or comma-separated |
-| `VISUAL`, `EDITOR` | The editor `notes edit` opens |
+| `state` | `"disabled"`, `"running"`, `"failed"`, `"no_ae_titles"` |
+| `enabled` | bool |
+| `detail` | str or null |
+| `host`, `port` | str/int or null |
+| `tls` | bool |
+| `started_at` | datetime or null |
+| `active_associations`, `outdated_associations` | int (outdated = open on terms new ones would not get) |
+| `ae_titles` | list of `{ae_title, profile, problem: str or null, received: int, last_activity: datetime or null}` |
 
-## 14. Data shapes
+`problem` is `its profile <name> is gone` or `no caller is allowed, so it refuses everyone`.
 
-`T | null` marks a value that may be absent in that sense; other fields are always present.
-
-### 14.1 Request and response bodies
-
-Request bodies (`?` may be left out, with the default shown if it is not `null` or empty):
-
-```text
-sign-in      {password} | {key_id} | {challenge_id, signature} | exchange {code} | refresh, logout {refresh_token}
-notes        new {path, content?, visibility?}; change {content, revision} (path and visibility in the query);
-             visibility {path, visibility}; checkout, checkin {path, visibility?}
-listener     PATCH any of {enabled, host, port, timeout, max_pdu_length, maximum_associations,
-             transfer_syntaxes, repo_type, tls_require_client_cert, min_free_mb}
-AE title     add {ae_title, profile} and any field of its entry (§13.1); serve {profile}; allow-any {allow};
-             caller {ae_title, host?}; destination {ae_title, host, port, tls?, transfer_syntaxes?}
-launch       {user_id?, patient_id?, mrn_integration_id?, accession_number?, acc_no_integration_id?,
-              fallback_url?}
-study lists  new list or teaching file {name}; study {patient_id?, mrn_integration_id?, accession_number?,
-              acc_no_integration_id?, user_id?}; case (add or change) Case without id, created, updated
-Sectra       search {patient_id?, patient_name?, accession_number?, study_date?, modality?}; retrieve {study_uid}
-archive      search {patient_name?, patient_id?, accession_number?, modality?, date?, sort?=study_date,
-              descending?=true, page?=1, size?=25}
-transfer     {destination, study_uid, series_uid?, move?=false, overwrite?=false}
+```mermaid
+sequenceDiagram
+    participant M as Modality (SCU)
+    participant L as ScpListener
+    participant D as dicom_scp document
+    participant A as Profile archive
+    M->>L: A-ASSOCIATE (calling, called)
+    L->>D: entry of the called AE title
+    alt unknown title or caller not admitted
+        L-->>M: A-ASSOCIATE-RJ
+    else admitted
+        L-->>M: A-ASSOCIATE-AC
+        M->>L: C-STORE
+        L->>L: free space, SOP class matches context
+        L->>A: store the bytes as received (atomic)
+        L-->>M: 0x0000 (or 0xA700, 0xC210)
+    end
+    M->>L: C-MOVE (study UID, destination)
+    L->>A: find the instances
+    L->>M: C-MOVE pending responses
+    Note over L: sends C-STOREs to the listed destination
+    L-->>M: final status and counts
 ```
 
-Response bodies, sign-in and core:
+### 8.7 Calling other systems (`scu/`)
 
-```text
-TokenPair    {access_token, refresh_token, expires_in: int, token_type: "bearer"}
-Challenge    {challenge_id, nonce, issuer}
-MethodInfo   {id: "os_user"|"ed25519"|"msal", enabled: bool, available: bool, username: str|null, reason: str|null}
-principal    {subject, method, display}
-health       {status: "ok", version, app}
-OSInfo       {family, version, distro: str|null, is_wsl2: bool, username}
-settings     {fastapi: {...}, fastapi_auth: {...}}                secrets "<redacted>"
-paths        {app_root, config_dir, ephemeral_dir}                 a profile's: {config_dir, ephemeral_dir}
-names        {names: [str]}                                        profiles and documents
-```
+`open_association(settings, remote, contexts, calling=None)` uses `Remote(host, port, ae_title)` and `timeout` for
+every timer, TLS when `settings.tls` (the server name is `tls_server_hostname` or the host), and explains a refusal
+("refused the association: …", "accepts none of what was asked of it", "no association with …").
 
-Notes:
+- `c_echo` → status or `None`.
+- `c_store` → `Stored{sent, total, failures: [(path, reason)], error: str|None}`; printed `sent= failed= total=`. A
+  file that can't be read or sent never stops the others; a dropped association ends the run with `error`. A warning
+  status (`0xBxxx`) counts as sent. At most 128 presentation contexts are asked for: one convertible context per SOP
+  class plus one per (class, syntax).
+- `c_find` → `(status, matches, unreadable)`; the level's `LEVEL_KEYS` are asked for empty so they come back.
+- `c_get` → `Outcome{status, completed, failed, warning}`; it offers every storage class in the SCP role and keeps
+  what arrives in the profile's archive.
+- `c_move` → `Outcome`; the destination is an AE title the remote knows.
 
-```text
-locations    {locations: [{id, writeable: bool, has_visibility: bool}]}
-Listing      {notes: [{path, visibility: "private"|"shared"|null, size: int, modified: float, lock: Lock|null}],
-              truncated: bool, writeable: bool, has_visibility: bool}
-Note         {path, visibility, content, revision: sha256 hex, modified: float, lock: Lock|null}
-Lock         {user, expires: float, mine: bool}                    times are Unix seconds
-Picture      {link: "![stem](<note>.assets/<name>)", path}
-```
+`get` and `move` refuse an identifier that does not name the level's unique key exactly.
 
-`visibility` is `null` where a location has none.
+### 8.8 How the web answers refusals
 
-DICOM listener:
+`DicomNotFoundError` → 404, `DicomConflictError` → 409, `InvalidValueError` → 422, `ProfileError` → 404
+`No such profile.`
 
-```text
-ScpStatus    {state, enabled: bool, detail: str|null, host: str|null, port: int|null, tls: bool,
-              started_at: datetime|null, active_associations: int, outdated_associations: int,
-              ae_titles: [{ae_title, profile, problem: str|null, received: int, last_activity: datetime|null}]}
-settings     the dicom_scp fields except ae_titles and the TLS files, plus tls_certfile_set,
-             tls_keyfile_set, tls_cafile_set: bool          (no server path is ever answered)
-AE title     {ae_title, profile, allowed_callers, allow_any_caller, move_destinations,
-              transfer_syntaxes, repo_type}                  lists: {ae_titles: [AE title]}
-```
+### 8.9 Listener over the web (`/api/core/dicom/scp`, owner only, `no-store`)
 
-DICOM archive (values are text as stored; an absent attribute is `""`):
-
-```text
-studies      {studies: [{study_uid, patient_name, patient_id, accession_number, study_date, description,
-              modalities: [str], series: int, instances: int}], total, page, all, left_out}
-study        {study, series: [{series_uid, number, modality, description, instances}], total, page}
-series       {study, series, instances: [{instance_uid, number}], total, page}
-tags         {lines: [{depth: int, tag, name, vr, value}], total, page}
-instance     {frames: int}                                     0 when there is no image
-delete       {removed: int, failed: int}
-transfer     {copied, skipped, failed, removed}
-```
-
-`total` counts the rows of the list, `all` every study whatever is searched for, `left_out` the files that
-can't be listed. A page past the end answers the last page.
-
-Vendors:
-
-```text
-vendors      {enabled: [str], owner: bool}
-Connection   {vendor, host, port, ae_title, remote_ae, timeout, move_destination, issuer_of_patient_id}
-status       {vendor, reachable: bool, status_code: int|null, detail}
-LaunchUrl    {url}
-Unsealed     {parameters: {name: value}, sealed_at: datetime, utc_kind: bool}
-Worklist     {id, name, studies: [{id, patient_id|null, mrn_integration_id|null, accession_number|null,
-              acc_no_integration_id|null, user_id|null}]}            GET answers [Worklist]
-Case         {id, title, diagnosis, modality, body_region, subspecialty, difficulty, tags: [str],
-              clinical_history, findings, differential, teaching_points, confirmed_by, references,
-              patient_id, mrn_integration_id, accession_number, acc_no_integration_id,
-              created, updated}                                       blank fields null
-TeachingFile {id, name, author, mine: bool, created, cases: [Case]}   no owner identity
-library      {files: [TeachingFile], unreadable: int}
-options      {modality, body_region, subspecialty, difficulty, confirmed_by: [str]}
-Found        {studies: [{study_uid, patient_id, issuer_of_patient_id, patient_name, accession_number,
-              study_date, study_time, description, modalities: [str], instances: int|null}],
-              more: bool, unreadable: bool}
-Retrieved    {destination, sent: int, failed: int, warning: int, problem: ""|text}
-```
-
-A study of a list with `user_id` `null` launches as whoever launches it; `null` integration ids come from the
-settings.
-
-### 14.2 `overview`
-
-`<app> overview` prints:
-
-```text
-{app, server: {host, port, tls_certfile, error: null} | {error},
- dicom_scp: {enabled, host, port, tls, ae_titles: [{ae_title, profile}], error: null} | {error},
- core: {config_dir, ephemeral_dir, documents: [{name, file}]},
- profiles: [{name, config_dir, ephemeral_dir, documents: [{name, file}]}]}
-```
-
-`tls_certfile` is absolute or `""`. The reserved documents are left out.
-
-### 14.3 Files on disk
-
-Under `<base>/iamsupercb/<app>/` (§4.1):
-
-| File | Content | When missing or empty |
+| Method and path | Request | Response |
 | --- | --- | --- |
-| `<scope>/config/<name>.json` | a settings document (§13.1) | see each document |
-| `core/ephemeral/spent_tokens.json` | `{"<token id>": <expiry>, "ended:<sign-in id>": <until>}`, Unix seconds; entries are dropped once past | missing: nothing used. Unreadable: refreshing fails until it is deleted |
-| `core/ephemeral/{spent_tokens,profiles,dicom_scp}.lock`, `core/config/.fastapi_keys.lock` | lock files | |
-| `<scope>/ephemeral/notes/**` | notes and their `<note>.assets/` | |
-| `<scope>/ephemeral/notes_private/<user>/**` | `multitude` private notes; `<user>` is the subject in `a-z0-9-` (at most 40) + `-` + 12 hex of its SHA-256 | |
-| `<scope>/ephemeral/notes_owners.json` | `{"<note path>": "<subject>"}`, who created each shared note | a note with no record is anyone's to delete; an unreadable file refuses |
-| `<scope>/ephemeral/notes_locks/<sha256 of the file's real path>.json`, `.lock` | `{"subject", "name", "expires": <Unix seconds>}` | missing, broken or expired: not checked out |
-| `<profile>/ephemeral/dicom/archive/**.dcm` | DICOM Part 10 files | |
-| `.../archive/.iamsupercb-repo.json` | `{"type": "hierarchical"` or `"filesystem"}` | the layout is inferred from the files |
-| `.../archive/.iamsupercb-index.sqlite` (mode 0600) | `user_version` 3; `folders(path TEXT PRIMARY KEY, mtime INTEGER)`; `files(folder, name, mtime, size, inode, readable, PatientID, PatientName, StudyInstanceUID, SeriesInstanceUID, SOPInstanceUID, Modality, StudyDate, AccessionNumber, StudyDescription, SeriesDescription, SeriesNumber, InstanceNumber; PRIMARY KEY (folder, name))`, the named attributes `TEXT` | rebuilt |
-| `<profile>/ephemeral/sectra/worklists/<sha256 of owner>.json` (one `.mutex` lock for the folder) | `{"owner", "worklists": [Worklist]}` | missing: no lists; `worklists` and `studies` default `[]` |
-| `<profile>/ephemeral/sectra/teaching/<32 hex>.json` (one `.mutex` lock for the folder) | `{"id", "name", "owner", "author", "created", "cases": [Case]}` | `cases` defaults `[]`; a file whose id is not its name counts as damaged |
+| `GET /scp` | | `ScpStatus` |
+| `GET /scp/settings` | | `ScpSettings` without `ae_titles` and the three TLS paths, plus `tls_certfile_set`, `tls_keyfile_set`, `tls_cafile_set` |
+| `PATCH /scp/settings` | any of `enabled, host, port, timeout, max_pdu_length, maximum_associations, transfer_syntaxes, repo_type, tls_require_client_cert, min_free_mb` | `{settings, restarts_listener}`; 422 when empty or a value is `null` |
+| `GET /scp/ae-titles` | | `{ae_titles: [{ae_title, …AeTitle}]}` |
+| `POST /scp/ae-titles` | `AeTitle` fields plus `ae_title` | 201, the entry; 409 if there is one |
+| `GET`/`PUT`/`DELETE /scp/ae-titles/{ae_title}` | `PUT`: `{profile}` | the entry; `DELETE` is 204 and leaves the archive |
+| `POST`/`DELETE …/callers` | `{ae_title, host}`; `DELETE` query `caller` (repeatable), `host` | the entry |
+| `PUT …/allow-any-caller` | `{allow: bool}` | the entry |
+| `POST`/`DELETE …/destinations` | a destination; `DELETE` query `destination` (repeatable) | the entry |
 
-Files the user asks to be written elsewhere: a private key as unencrypted PKCS#8 PEM (`keys generate --out`), a
-drawn frame as PNG, exported diagrams, and from the browser:
+No answer holds a server path, and TLS files can only be set from the command line. Each change is logged with who
+made it.
 
-- a DICOM file or a zip of `<series uid>/<instance uid>.dcm`;
-- a teaching case as Markdown, PDF or JSON. All three are made from the same fields, which hold no identifiers:
-  `{teaching_file, author, title, diagnosis, modality, body_region, subspecialty, difficulty, confirmed_by,
-  tags, clinical_history, findings, differential, teaching_points, references, created, updated}`. The file
-  name is the title, cleaned and cut to 80 characters.
+### 8.10 Archive over the web (`/api/profiles/{profile}/dicom/archive`, owner only)
 
-## 15. Key flows
+| Method and path | Request | Response |
+| --- | --- | --- |
+| `POST /studies/search` | `{sort="study_date", descending=true, page=1, size=25 (1–200), patient_name, patient_id, accession_number, modality, date}` (strings ≤200) | the `studies` result. A body, so no name is in an address |
+| `GET /studies/{study_uid}` | query `sort` (`number`, `modality`, `description`, `instances`), `descending`, `page`, `size` | the `study` result |
+| `GET /studies/{study_uid}/series/{series_uid}` | `sort` (`number`, `instance_uid`) | the `series` result |
+| `GET …/zip` (study or series) | | `application/zip`, named `<uid>.zip` |
+| `GET /instances/{uid}` | | `{frames}` |
+| `GET /instances/{uid}/tags` | `sort` (`tag`, `name`, `vr`, `value`) | the `tag_lines` result |
+| `GET /instances/{uid}/image` | `frame=0` | `image/png` |
+| `GET /instances/{uid}/file` | | `application/dicom` attachment |
+| `DELETE` study, series or instance | | `{removed, failed}` |
+| `POST /transfer` | `{destination, study_uid, series_uid=null, move=false, overwrite=false}` | the `Transferred` fields; 404 when nothing matched |
 
-### 15.1 Sign-in and renewal
+The sort fields of the study list are `patient_name`, `patient_id`, `accession_number`, `study_date`, `description`,
+`modalities`, `series`, `instances`. UIDs in addresses must be digits and dots. A file that can't be shown is 422; a
+missing one 404. Responses made directly carry `Cache-Control: private, no-store` and
+`X-Content-Type-Options: nosniff`.
 
-```mermaid
-sequenceDiagram
-    participant UI as Web UI
-    participant API as Web server
-    participant PAM
-    participant Spent as spent_tokens.json
-    UI->>API: POST /api/core/auth/methods/os_user/token (password)
-    API->>PAM: authenticate the server's account
-    PAM-->>API: accepted
-    API-->>UI: access token and refresh token
-    UI->>API: any call with the access token
-    API-->>UI: 401 once the token has expired
-    UI->>API: POST /api/core/auth/tokens/refresh
-    API->>Spent: record the refresh token as used
-    API-->>UI: a new pair
-    UI->>API: the call again
-    UI->>API: the same refresh token again (copied or stale)
-    API->>Spent: end that whole sign-in
-    API-->>UI: 401, sign in again
+## 9. Informatics (`informatics/`)
+
+Worklists, teaching files and the study search and retrieval of one archive per profile. Every profile has these;
+nothing has to be switched on. Modules: `_store` (where the stores are, value checks, atomic writes), `worklists`,
+`teaching`, `settings`, `query`, `cli`. Nothing is imported by the package itself, so building the command line loads
+no model library.
+
+### 9.1 The stores
+
+Both live under `profiles/<name>/ephemeral/informatics/`, owner-only. An earlier layout under `ephemeral/sectra/` is
+moved here, whole, the first time it is used. Changes are made under `<store>/.mutex` and each file is replaced whole.
+Deleting or resetting a profile removes them; cloning does not copy them. A deleted profile's folder is never made
+again.
+
+**Identifiers** (in either store) are trimmed, at most 200 characters, and may hold no `&`, `=`, `#`, whitespace or
+control character, because a launch is made from them. Blank means `null`.
+
+**Worklists** — one file per user, `worklists/<sha256 of the owner>.json`:
+
+```text
+{"owner": str, "worklists": [{"id": hex32, "name": str, "studies": [Study]}]}
+Study = {id, patient_id?, mrn_integration_id?, accession_number?, acc_no_integration_id?, user_id?}
 ```
 
-### 15.2 Microsoft sign-in
+Missing lists are empty; missing or `null` study fields are unset (integration ids and the PACS user are filled at
+launch). A study needs a `patient_id` or an `accession_number`. Names are 1–100 characters, unique per owner ignoring
+case. Limits: 100 worklists, 1000 studies each. A damaged file is an error and is never overwritten.
 
-```mermaid
-sequenceDiagram
-    participant UI as Browser
-    participant API as Web server
-    participant MS as Microsoft Entra ID
-    UI->>API: GET /api/core/auth/methods/msal/login
-    API-->>UI: 303 to Microsoft, with a flow cookie
-    UI->>MS: sign in
-    MS-->>UI: redirect to the callback with code and state
-    UI->>API: GET /api/core/auth/methods/msal/callback
-    API->>MS: trade the code for the identity
-    MS-->>API: ID token claims
-    API->>API: check the directory and the allowed list
-    API-->>UI: 303 to /?code=one-time, with a code cookie
-    UI->>API: POST /api/core/auth/tokens/exchange
-    API-->>UI: access token and refresh token
+**Teaching files** — one file each, `teaching/<id>.json`, shared by everyone using the profile:
+
+| Field | Type |
+| --- | --- |
+| `id` | 32 hex digits, equal to the file name |
+| `name` | 1–100 characters, unique in the profile ignoring case |
+| `owner` | the subject that may change it (never sent to a caller) |
+| `author` | the display name of who made it |
+| `created` | datetime (UTC) |
+| `cases` | list, default `[]` |
+
+A case:
+
+| Field | Type, default | Rules |
+| --- | --- | --- |
+| `id`, `created`, `updated` | hex32, datetime | set by the store |
+| `title` | str, required | ≤200 |
+| `diagnosis` | str or null | ≤200 |
+| `modality` | str or null | `CT MR US XR MG NM PT RF XA Other` |
+| `body_region` | str or null | `Head, Neck, Spine, Chest, Heart, Breast, Abdomen, Pelvis, Upper limb, Lower limb, Whole body, Other` |
+| `subspecialty` | str or null | `Neuro, Head and neck, Thoracic, Cardiac, Breast, Abdominal, Genitourinary, Musculoskeletal, Paediatric, Nuclear medicine, Interventional, Emergency, Other` |
+| `difficulty` | str or null | `Basic, Intermediate, Advanced` |
+| `confirmed_by` | str or null | `Pathology, Surgery, Follow-up, Imaging only, Unconfirmed` |
+| `tags` | list, `[]` | at most 20, each ≤50 without a comma, kept once ignoring case |
+| `clinical_history`, `findings`, `differential`, `teaching_points`, `references` | str or null | ≤4000; newlines and tabs allowed |
+| `patient_id`, `mrn_integration_id`, `accession_number`, `acc_no_integration_id` | str or null | identifier rules; one of `patient_id`, `accession_number` is required |
+
+Limits: 100 teaching files a profile, 500 cases each. A damaged file is left, logged and counted as `unreadable`.
+Only the owner adds, changes or removes cases or deletes the file; `update_case` replaces everything but `id`,
+`created` and the case's place.
+
+Errors: `WorklistError` and `TeachingError` (422), with `…NotFoundError` (404), `…ExistsError` (409) and
+`TeachingForbiddenError` (403).
+
+### 9.2 The archive connection
+
+The profile document `informatics` (`InformaticsSettings`): the connection fields of §8.4 with
+`ae_title="SOLITUDE_INFO"` / `"MULTITUDE_INFO"` and `remote_ae="ARCHIVE"`, plus
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `move_destination` | `""` | the AE title of this server the archive is to send to; `""` = the only one serving the profile |
+| `issuer_of_patient_id` | `""` | ≤64 printable ASCII without `* ? \`; sent with a search |
+
+Seeded from `IAMSUPERCB_INFORMATICS_<FIELD>`.
+
+### 9.3 Search
+
+`search(settings, *, patient_id, patient_name, accession_number, study_date, modality)` is a Study Root C-FIND at
+`STUDY` level, calling as `ae_title`. At least one thing must be given (`*` alone counts as nothing). Values are
+printable ASCII without backslash, with limits 64 (patient ID), 64 (name), 16 (accession), 16 (modality). A date is
+`YYYYMMDD` or a range open at one end or neither. The result is newest first, at most 1000:
+
+```text
+Found  = {studies: [Study], more: bool = false, unreadable: bool = false}
+Study  = {study_uid, patient_id, issuer_of_patient_id, patient_name, accession_number, study_date, study_time,
+          description, modalities: [str], instances: int | null}
 ```
 
-### 15.3 Changing a note
+Strings the archive leaves out are `""`; a study without a valid UID is dropped and marks `unreadable`.
+
+### 9.4 Retrieval
+
+`retrieve(settings, study_uid, scope)` asks the archive to C-MOVE one study to this app's own listener. The
+destination is `move_destination`, which must serve the profile, or the only AE title that does; it must let somebody
+call it. Otherwise the request is a conflict that says what to do. The result:
+`Retrieved{destination, sent, failed, warning, problem=""}`. A failure that sent nothing raises; a partial one is
+told in `problem`.
 
 ```mermaid
 sequenceDiagram
-    participant UI as Web UI
-    participant API as Web server
-    participant Files as Note files and locks
-    UI->>API: GET .../note?path=a.md
-    API-->>UI: content and revision
-    UI->>API: POST .../checkout
-    API->>Files: record who holds it, and until when
-    UI->>UI: typing is kept as a draft in the tab
-    UI->>API: PUT .../note (content, revision)
-    API->>Files: compare the revision, then replace the file whole
-    alt the file changed meanwhile
-        API-->>UI: 409
-    else
-        API-->>UI: the note with its new revision
-    end
-    UI->>API: POST .../checkin
+    participant U as Browser
+    participant S as Server
+    participant X as Archive (PACS)
+    participant L as This server's listener
+    U->>S: POST …/informatics/studies/search
+    S->>X: C-FIND (Study Root)
+    X-->>S: matches
+    S-->>U: Found
+    U->>S: POST …/studies/retrieve {study_uid}
+    S->>L: is it running? (else 409)
+    S->>X: C-MOVE, destination = our AE title
+    X->>L: C-STORE each instance
+    L->>L: keep in the profile's archive
+    X-->>S: final status and counts
+    S-->>U: Retrieved
 ```
 
-### 15.4 Receiving images
+### 9.5 Informatics over the web (`/api/profiles/{profile}/informatics`)
 
-```mermaid
-sequenceDiagram
-    participant CLI as dicom scp command or web API
-    participant Doc as dicom_scp.json
-    participant SCP as Listener service
-    participant Peer as Sending system
-    participant Arc as Profile's archive
-    CLI->>Doc: enable, add an AE title and a caller
-    SCP->>Doc: re-read every 3 seconds
-    SCP->>SCP: open the port
-    Peer->>SCP: associate with a called AE title
-    alt not listed
-        SCP-->>Peer: rejected, with a standard reason
-    else
-        SCP-->>Peer: accepted
-        Peer->>SCP: C-STORE
-        SCP->>Arc: check free space, keep the bytes as sent
-        SCP-->>Peer: 0x0000
-    end
+Every route needs sign-in and an existing profile. A settings document that can't be used is 422.
+
+| Method and path | Who | Request | Response |
+| --- | --- | --- | --- |
+| `GET /settings` | all | | `{host, port, ae_title, remote_ae, timeout, move_destination, issuer_of_patient_id}` |
+| `GET /status` | all | | `Reach{reachable, status_code, detail}` |
+| `GET /worklists` | own | | `[Worklist]` |
+| `POST /worklists` | own | `{name}` | 201 `Worklist` |
+| `DELETE /worklists/{id}` | own | | 204 |
+| `POST /worklists/{id}/studies` | own | `{patient_id?, mrn_integration_id?, accession_number?, acc_no_integration_id?, user_id?}` | 201 `Study`; a `user_id` must be one the caller may be (§10.4) |
+| `DELETE /worklists/{id}/studies/{study_id}` | own | | 204 |
+| `GET /teaching` | all | | `{files: [{id, name, author, mine, created, cases}], unreadable}` |
+| `GET /teaching/options` | all | | `{modality, body_region, subspecialty, difficulty, confirmed_by}` (lists) |
+| `POST /teaching` | all | `{name}` | 201, the file |
+| `DELETE /teaching/{file_id}` | author | | 204 |
+| `POST /teaching/{file_id}/cases` | author | case fields | 201 `Case` |
+| `PUT` / `DELETE /teaching/{file_id}/cases/{case_id}` | author | case fields / — | `Case` / 204 |
+| `POST /studies/search` | owner | `{patient_id, patient_name, accession_number, study_date (≤32), modality}`, each default `""` | `Found` |
+| `POST /studies/retrieve` | owner | `{study_uid}` (≤64) | `Retrieved` |
+
+Studies routes answer 409 for a destination problem or a listener that is not running, 422 for an unusable query and
+502 when the archive would not or could not do it. Logs name users and ids, never patient values.
+
+## 10. Vendors: Sectra (`vendors/`)
+
+A vendor is a named integration with one DICOM system. `vendors/registry.py` maps names to settings models
+(`VENDORS = {"sectra": SectraSettings}`); `vendors/base.py` gives every vendor a connection document
+`vendor_<name>` and `check_status(settings)` → `VendorStatus{vendor, reachable, status_code, detail}`.
+
+### 10.1 Switching a vendor on
+
+The profile document `vendors`: `{"enabled": [str]}`, default `[]` (also while the document is missing). Only known
+names, each once; other keys are refused. It is set with `config set vendors` or on the profile's Config page. A
+vendor's web routes are `404` for a profile without it; the command line does not ask.
+
+### 10.2 Sectra settings (`vendor_sectra`)
+
+The connection fields of §8.4 with `ae_title="SOLITUDE_SECTRA"` / `"MULTITUDE_SECTRA"` and `remote_ae="SECTRA"`, plus
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `launch_shared_secret` | `""` | base64 of a 32-byte AES key; `""` = launching not set up. Shown as `***` |
+| `launch_url` | `""` | launch address without `?`, `http://` or `https://` |
+| `mrn_integration_id`, `acc_no_integration_id` | `""` | the site's integration group names |
+| `max_age_seconds` | `300` | 0 … 2³¹−1: how old a sealed query may be when opened here |
+| `max_skew_seconds` | `60` | 0 … 2³¹−1: how far ahead its time may be |
+
+Seeded from `IAMSUPERCB_VENDORS_SECTRA_<FIELD>`. The fields `move_destination` and `issuer_of_patient_id` moved to
+`informatics`: an empty one in an old document is ignored, a filled one is refused. Refusal messages never repeat
+input values.
+
+### 10.3 The launch format (`sectra/launcher/`)
+
+The wire format of the Sectra .NET reference SDK (shared-secret URL launch).
+
+**Plain text** (`LaunchRequest.plain_text`): `name=value` joined by `&`, never escaped, so values with `& = #`,
+whitespace or control characters are refused. In order: `pat_id` and `mrn_integration_id` (only as a pair), `acc_no`
+and `acc_no_integration_id` (only as a pair), `user_id`, `time` (Unix seconds). At least one complete pair and a
+`user_id` are needed. A blank integration id comes from the settings.
+
+**Sealing:**
+
+```text
+query   = "sharedSecretEncryptedUrlQuery=" + urlencode(base64(N ‖ signed))
+N       = 12 random bytes
+cipherKey    = HKDF-SHA256(secret, info = "sectra/encryptedonetimesignature/cipherkey" ‖ N, 32)
+signatureKey = HKDF-SHA256(secret, info = "sectra/encryptedonetimesignature/signaturekey" ‖ N, 32)
+encrypted    = 0x02 ‖ iv(12) ‖ tag(16) ‖ ciphertext          (AES-256-GCM, cipherKey)
+packed       = ticks(8, little endian) ‖ nonce(32) ‖ encrypted
+signed       = HMAC-SHA256(signatureKey, packed) ‖ packed
+ticks        = .NET ticks of now, to the millisecond, with the DateTimeKind.Utc bit 0x4000000000000000
 ```
 
-### 15.5 Search Sectra and retrieve a study
+The launch URL is `launch_url` (or, when it is blank, the request's `fallback_url`: an absolute http(s) address
+without a query) + `?` + query.
+
+**Opening** (`unseal`) accepts a whole URL, `name=value` or the bare value, percent-decoded only. It verifies the
+signature first (constant time), then the age, then decrypts. Failures name a stage: `input`, `encoding`, `length`,
+`signature`, `expired`, `version`, `decrypt`, `text`. A query is not single-use: it can be replayed inside the time
+window.
+
+**Validating** (`validate_launch_query`) runs, and reports each as `pass`, `fail` or `skipped`: `input`, `encoding`,
+`length`, `signature`, `age`, `version`, `decrypt`, `text`, then on the text `format`, `user_id`, `time`,
+`identifiers`. An expired query is still decrypted so the content checks run. The result:
+`{valid, checks: [{name, result, detail}], parameters|null, sealed_at|null, utc_kind|null}`; `parameters` only for an
+authentic query in time.
+
+### 10.4 Who you may launch as
+
+The PACS user of a sign-in:
+
+| Signed in with | PACS user |
+| --- | --- |
+| password (`os_user`) | the account name |
+| key (`ed25519`) | the key's label; a key without one has none |
+| Microsoft (`msal`) | the user principal name that admitted you; one admitted by object ID has none |
+
+The owner (§5.5) may name any PACS user, and without one gets their own (422 if they have none). Anyone else may only
+be themselves: 403 for another name or when they have none.
+
+### 10.5 Command line
+
+`vendors sectra settings|status|launch|unseal` (§14). `unseal` takes `--max-age SECONDS` or `--any-age`.
+
+### 10.6 Over the web
+
+`GET /api/profiles/{profile}/vendors` → `{enabled: [str], owner: bool}`.
+
+Under `/api/profiles/{profile}/vendors/sectra` (sign-in; 404 unless enabled):
+
+| Method and path | Request | Response |
+| --- | --- | --- |
+| `GET /settings` | | `{vendor, host, port, ae_title, remote_ae, timeout}` (nothing of the launch settings) |
+| `GET /status` | | `VendorStatus` |
+| `POST /launch` | `{user_id?, patient_id?, mrn_integration_id?, accession_number?, acc_no_integration_id?, fallback_url?}` | `{url}`; 403 per §10.4; 422 for bad values or missing settings |
+| `POST /validate` | `{query}` (1–8192) | the validation result, `sealed_at` a datetime; 422 without a secret |
+
+**The one route without sign-in:** `GET …/vendors/sectra/unseal?sharedSecretEncryptedUrlQuery=<value>` →
+`{parameters: {str: str}, sealed_at: datetime, utc_kind: bool}`. Any problem with the profile or its opt-in is the
+same `404`; a query that can't be opened is 422 `[stage] …`; a problem on this side is 422 with a fixed message. It
+creates nothing, is `no-store`, and logs the PACS user only.
 
 ```mermaid
 sequenceDiagram
-    participant UI as Find studies (owner)
-    participant API as Web server
-    participant SCP as This server's listener
-    participant S as Sectra
-    UI->>API: POST .../vendors/sectra/studies/search
-    API->>S: C-FIND, study root, study level
-    S-->>API: matching studies
-    API-->>UI: newest first
-    UI->>API: POST .../vendors/sectra/studies/retrieve
-    API->>SCP: is it running?
-    alt no listener, or no AE title that fits
-        API-->>UI: 409
-    else
-        API->>S: C-MOVE to an AE title of this server
-        S->>SCP: C-STORE of each instance
-        SCP->>SCP: keep it in the profile's archive
-        S-->>API: final status and counts
-        API-->>UI: sent, failed, warning, problem
-    end
-```
-
-### 15.6 Launch Uniview, and open a sealed query
-
-```mermaid
-sequenceDiagram
-    participant UI as Web UI
-    participant API as Web server
+    participant U as Browser
+    participant S as Server
     participant V as Uniview
-    participant Who as Anyone with the URL
-    UI->>UI: open the viewer tab in the click
-    UI->>API: POST .../vendors/sectra/launch
-    API->>API: settle the PACS user, seal the query
-    API-->>UI: the launch URL
-    UI->>V: load the URL in that tab
-    V->>V: check the signature and time, sign the user in
-    Who->>API: GET .../vendors/sectra/unseal (no token)
-    API->>API: check the signature, then the age, then decrypt
-    API-->>Who: the parameters, or 422
+    U->>S: POST …/sectra/launch {patient_id, user_id?}
+    S->>S: may this caller be that PACS user?
+    S->>S: build plain text, encrypt, sign
+    S-->>U: {url}
+    U->>V: open the URL
+    V->>V: verify signature and time, decrypt
+    V-->>U: the images, signed in as user_id
 ```
 
-## 16. Deployment topology
+## 11. Web UI (`react/`)
 
-Everything runs on one machine, as one operating system account. There is no container, service unit or CI
-configuration in the repository (`docker/` holds only a README).
+Vite, React 19 and TypeScript, with no router, state or component library. `npm run build` type-checks and writes
+`react/dist/`, which the server serves at `/` (§6.3); `npm run dev` proxies `/api` and `/openapi.json` to
+`127.0.0.1:8000` (`dev:multitude` to `8001`). The build writes `THIRD-PARTY-LICENSES.md`, and `public/LICENSE.txt` is a
+copy of the repository's licence. Dependencies beyond React: `@milkdown/crepe` and `@milkdown/kit` (the Rich editor),
+`react-markdown` with `remark-gfm` (preview), `mermaid`, and `pdfmake` (loaded only when a PDF is asked for).
 
-```mermaid
-flowchart LR
-    B["Browser"]
-    E["VS Code with Workbench"]
-    subgraph HOST["One Linux host or WSL, one account"]
-        S["solitude serve: port 8000, listener port 11112"]
-        M["multitude serve: port 8001, listener port 11113"]
-        D[("Data folders, one per app")]
-    end
-    P["DICOM systems and Sectra"]
-    B -->|"HTTP on loopback by default, HTTPS with TLS files"| S
-    B --> M
-    E --> S
-    E --> M
-    S --> D
-    M --> D
-    P <-->|"DICOM, when enabled and bound to a reachable address"| S
-    P <--> M
-```
+`node --test` runs `.ts` files but not `.tsx`, so logic that is tested lives in `.ts` files.
 
-- Both apps listen on `127.0.0.1` by default, and their DICOM listeners are off. Reaching other machines means
-  setting `host` (with TLS files for the web server, and a listed caller or a client CA for DICOM). Under WSL2,
-  Windows must pass the port through.
-- The DICOM listener runs inside the web server, or alone with `dicom scp serve`. Not both: one port.
-- **Platforms.** File locking uses `fcntl`, so Linux or macOS. Password sign-in needs Linux PAM. The installer
-  covers Ubuntu and Debian.
-- An installed package has no `react/dist` beside it, so `spa_dist_dir` must be set.
+### 11.1 Code layout (`src/`)
 
-## 17. Development workflow
-
-| Project | Checks |
+| Part | What |
 | --- | --- |
-| `python/` | `uv run pytest` (with branch coverage), `uv run ruff check .`, `uv run ruff format --check .`, `uv lock --check` |
-| `react/`, `chromium/`, `workbench/` | `npm test`, `npm run typecheck`, `npm run build` |
+| `contract.json`, `contract.ts` | Every endpoint the UI calls, by name: `{method, path}`. No path is written elsewhere; `python/tests/api/test_contract.py` checks the server has each |
+| `auth.ts`, `api.ts` | The session, and calls with its token |
+| `sync.ts`, `createSyncStore.ts`, `useSyncStatus.ts`, `Sync*.tsx` | Telling a tab it has fallen behind |
+| `route.ts`, `useRoute.ts` | The page, named after `#` in the address |
+| `App.tsx` | Sign-in gate, header, sidebar and page switch |
+| `useApiResource.ts`, `useAction.ts`, `download.ts` | Reading, changing, saving a file |
+| `pages/core`, `pages/profiles`, `pages/vendors` | Pages |
+| `notes/`, `dicom/scp/`, `dicom/archives/`, `informatics/`, `vendors/sectra/` | Their parts |
+| `theme.ts`, `profile.ts`, `styles.css` | Dark (default), light or system; the chosen profile |
+| `dom.ts`, `served.ts`, `fakes.ts` | Stand-ins for tests |
 
-`.dotfiles/install-ubuntu.sh [--check] [--no-project]` installs `git`, `curl`, `uv`, Python 3.12+, Node 22.18+
-and each project's dependencies. The Python tests never touch the real data folder (`HOME` and `XDG_DATA_HOME`
-are replaced), stand in for Sectra with this app's own listener, and also check the repository: every copy of the
-version agrees and every project carries the licence.
+### 11.2 Session and calls
 
-**Branches.** `funday` takes one commit per piece of work, each bumping the patch version. `evolution` takes one
-commit per minor release, tagged `v<x.y.0>`. `main` takes one commit per closed generation. Releases are made by
-the skills under `.claude/skills/` with the scripts under `.claude/scripts/` (`bump-version.sh`, `docs-stale.sh`,
-`release.sh`, `scan-secrets.sh`, `reset-check.sh`); nothing pushes on its own. The version lives in twelve
-files, listed by `bump-version.sh --files`. `docs-stale.sh` refuses a release when anything but `docs/` and the
-version changed after the commit these two documents are stamped with.
+- `Login` offers the server account's password when `os_user` is enabled and available, and **Sign in with Microsoft**
+  when `msal` is. The return from Microsoft carries `?code=` (exchanged for tokens) or `?auth_error=forbidden|failed`.
+- Tokens are `{access_token, refresh_token}`, in memory and `sessionStorage`. On a 401 the refresh token is traded
+  once for however many requests wait on it; a refused renewal ends the session and the sign-in page says so.
+- `ApiError(status, message)` carries the server's `detail` (a list of validation problems is joined as
+  `field: message`); status `0` means the server could not be reached. A 204 gives no value.
+- **Behind the server:** every 60 s while the tab is visible it compares `contract.json` with `/openapi.json`, and the
+  `/assets/…` names in `/` with those it was loaded with. A banner says when an endpoint is missing or a new build is
+  served.
 
-## 18. Known gaps
+### 11.3 Routes and sidebar
 
-- **Skeletons.** `chromium/` only shows its name; `docker/` is empty. There is no CI.
-- **Sectra** is built from the 27.1 conformance statement and tested against this app's own listener; no test
-  contacts a real Sectra system or Uniview. Retrieval is C-MOVE of one study; nothing is sent to Sectra, and
-  `vendors` has no commands for study lists or teaching files.
-- **DICOM.** Queries have no date ranges, and the listener answers no `ModalitiesInStudy`; no lossy, big endian
-  or deflated output; retired storage classes are refused; one `get` association covers about 120 storage
-  classes; browsing reads the whole index for every page.
-- **Encryption at rest.** None: notes, archives, study lists, teaching files and `fastapi_auth`'s secret are
-  plain files protected by permissions only.
-- **Sessions.** An access token outlives sign-out until it expires; changing the password ends nothing; there is
-  no list of sessions and no roles beyond owner and signed in. Lockout counts are kept in memory.
-- **Notes.** No search; private notes are private on the web only; the web can't force a check-in.
-- **The `unseal` route** is anonymous by design, and a sealed URL can be opened again until it is too old.
-- **Web UI.** Downloads are held in memory before being saved; English only; the key sign-in is not offered.
-- **Teaching text** is not checked for patient details.
-- **Workbench.** If VS Code is killed, what it started keeps running.
+Addresses are `#/<section>/<page>[/<sub>][?params]`; anything unknown is `core/health`.
+
+| Section | Pages (sub-pages) |
+| --- | --- |
+| `core` | `health`, `settings`, `os`, `paths`, `config`, `notes`, `dicom` (`scp`, `archives`), `informatics` (`worklists`, `teaching`, `studies`) |
+| `profile` | `paths`, `config`, `notes` |
+| `vendors` | `sectra` (`launch`, `validate`) |
+
+Pages of one profile (the profile and vendor sections, Informatics, DICOM Archives) take `?profile=`, else the
+remembered one, else `default`, else the first. Changing profile drops what belonged to the other. **Vendors** appears
+when the profile has one on. `studies` is offered to the owner only; in `multitude` the server also refuses others
+Settings, Paths, Config, DICOM, the profile's configuration and external note folders.
+
+### 11.4 Notes
+
+A list of notes per location, and one note: preview, plain text editor, and for `.md` the **Rich editor**
+(remembered choice). The plain editor and Rich editor both save with the revision they started from and check the note
+out while editing. The Rich editor keeps the exact text of what is not changed (`notes/rich.ts`), has a format bar
+(`FormatBar.tsx`, `format.ts`) with block styles, marks, lists, tasks, quote, link, table, code block and divider, a
+language box in a code block, block handles (`+` and drag), a `/` menu, and picture paste and drag (`arrivals.ts`).
+
+Safety: HTML in a note stays text; pictures from other sites are not fetched (pictures are read through the API and
+shown from blobs); Mermaid runs with `securityLevel: strict` and locked keys, and the result is shown as a `data:` SVG
+image, so it can run and load nothing.
+
+Unsaved text is kept per tab until saved or discarded, the browser asks before the tab closes, and signing out asks
+before discarding it.
+
+### 11.5 DICOM
+
+- **SCP** (`/api/core/dicom/scp`): status, settings form (only changed values are sent; TLS files are shown as set or
+  not), AE titles with callers, destinations and their profile. Removing a caller without a host says how many
+  host-bound ones go with it.
+- **Archives**: studies → series → instances → one instance (image with frames, tags). Columns sort and page on the
+  server (25, 50 or 100 rows); search boxes (patient name, ID, accession, modality, date) stay out of the address.
+  Download (zip or file, held in the browser before saving), delete (with a confirmation), copy or move to a profile.
+
+### 11.6 Informatics and Sectra
+
+- **Informatics** page: the profile's archive connection and a C-ECHO, leading to **Worklists**, **Teaching files** and,
+  for the owner, **Find studies** (search, retrieve one study at a time, then open it in Archives). The last search
+  stays until sign-out or reload.
+- **Teaching files** filter and show cases, edit them as their author, and export a case as Markdown, PDF or JSON
+  **without its identifiers** (`caseExport.ts` names every field that leaves; nothing checks free text).
+  The JSON export is one object, `{teaching_file, author, title, diagnosis, modality, body_region, subspecialty,
+  difficulty, confirmed_by, tags, clinical_history, findings, differential, teaching_points, references, created,
+  updated}`; an unfilled field is `null`, `tags` a list.
+- **Sectra** status, **Launch** (make a URL; copy, open or unseal it; the fallback address is this server's unseal
+  route) and **Validate** (every check of a pasted URL). Launch from a worklist or a case opens the viewer in a tab,
+  by default one reused tab (window name `iamsupercb-sectra-viewer`, keeping `opener`), else a new tab with the link
+  cut. The tab is opened inside the click and closed again if nothing was made.
+
+Identifiers typed in these pages are held in memory only: not in storage, the address or autocomplete.
+
+### 11.7 What the browser keeps
+
+| Where | Key | Value |
+| --- | --- | --- |
+| `sessionStorage` | `iamsupercb.session` | `{access_token, refresh_token}`; anything else counts as signed out |
+| `sessionStorage` | `iamsupercb.draft:["<user>","<scope>","<visibility or empty>","<path>"]` | `{content: str, revision: str}` |
+| `localStorage` | `iamsupercb.profile` | a profile name |
+| `localStorage` | `iamsupercb.theme` | `light` or `system`; anything else is dark |
+| `localStorage` | `iamsupercb.editor` | `rich`; anything else is plain |
+
+## 12. Workbench (`workbench/`)
+
+A VS Code extension (engine `^1.146.0`, Node ≥22.18, `extensionKind: workspace`, untrusted workspaces not supported)
+that adds an activity bar view titled `Workbench (<version>)`. It activates on `workspaceContains:fortress.code-workspace`
+and shows only when an open folder holds that file. `core/` is plain TypeScript with no `vscode` import; `vscode/` is
+the thin layer; `testing/` stands in for the `vscode` module. `npm run package` makes
+`iamsupercb-workbench-<version>.vsix`.
+
+| Tab | Content |
+| --- | --- |
+| Solitude, Multitude | Start, stop, restart the server; open the UI and `/docs`; its log; whether the DICOM port answers; config documents and folders |
+| Dev | Each project's checks, one or all; terminals; dev servers and watch builds; Setup |
+| Settings | Copy the workspace's colour theme to the user's own settings |
+
+### 12.1 What it reads and runs
+
+- It never signs in. Every 30 s while visible it runs `uv run --no-sync <app> overview` (§3.6) and checks the shape; every
+  5 s it asks the ports. Without `python/.venv` it says to use Dev, then Setup.
+- A server is identified by `GET /api/core/health` (`{app}`), over TLS only when the certificate shown is the one the
+  overview names. States: `stopped`, `up`, `other` (with why). The DICOM port is checked with a bare TCP connect.
+- **Server start:** probe first; run `uv run --no-sync <app> serve` in `python/`, wait up to 60 s for health.
+- **Processes** are started in their own group with the login shell's `PATH` and `PYTHONUNBUFFERED=1`. It stops only
+  what it started: `SIGTERM`, then `SIGKILL` after 5 s (2 s as the window closes). A server started elsewhere is shown
+  and left alone.
+
+| Kind | Commands |
+| --- | --- |
+| Checks | `uv run --no-sync pytest -q`, `… ruff check .`, `… ruff format --check .`, `uv lock --check`; `npm test`, `npm run typecheck`, `npm run build` in `react`, `chromium`, `workbench` |
+| Dev | `npm run dev`, `npm run dev:multitude` (react); `npm run build -- --watch` (chromium, workbench) |
+| Setup | `bash .dotfiles/install-ubuntu.sh --check`, the same without `--check` (after a dialog), `npm run package` and install the `.vsix` (after a dialog) |
+
+Checks run as VS Code tasks, keeping a pass or fail mark. Nothing is installed except from Setup.
+
+### 12.2 The page
+
+A webview with a nonce-only content security policy (`default-src 'none'`). The extension renders the HTML and posts it;
+the page sends back messages, which are accepted only when `parseMessage` recognizes them: `ready`, `refresh`,
+`checkAll`, `theme`, `server{app, action: start|stop|restart|log|web|docs}`, `document{app, profile, name}`,
+`folder{app, profile, kind: config|ephemeral}`, `check{id}`, `dev{id, action}`, `setup{id}`, `terminal{project}`. Only
+documents the overview listed are opened. `http` pages open in VS Code's simple browser, `https` ones outside. The one
+thing kept is the chosen tab (webview state).
+
+The **theme copy** changes only these user settings, after a dialog that lists each change: `workbench.colorTheme`,
+`workbench.preferredDarkColorTheme`, `workbench.preferredLightColorTheme`,
+`workbench.preferredHighContrastColorTheme`, `workbench.preferredHighContrastLightColorTheme`,
+`window.autoDetectColorScheme`.
+
+It works on your real data folder: the servers it starts read and write your data.
+
+## 13. Browser extension (`chromium/`)
+
+A Manifest V3 extension built with Vite and React: `manifest.json` (`manifest_version: 3`, `name: iamsupercb`,
+`version`, `action.default_popup: popup.html`) and a popup that shows its name. It asks for no permissions. `npm run
+build` writes `chromium/dist` (with `THIRD-PARTY-LICENSES.md` and the licence), loaded unpacked in `chrome://extensions`.
+It is a skeleton: it does not talk to the server.
+
+## 14. Command trees
+
+`solitude` and `multitude` have the same commands. The root takes `--profile`/`-p` (`IAMSUPERCB_PROFILE`, default
+`default`).
+
+```text
+<app> [-p PROFILE]
+├── status                     show the operating system
+├── paths                      show where data is kept
+├── overview                   JSON summary (§3.6)
+├── serve                      run the web server
+├── fastapi
+│   ├── settings
+│   └── auth
+│       ├── settings
+│       └── keys  generate --out FILE [--label] | add FILE [--label] | list | remove KEY_ID
+├── core
+│   └── config  list | show NAME | set NAME (--json TEXT | --json-file FILE)
+├── config      list | show NAME | set NAME (--json TEXT | --json-file FILE)
+├── profile     list | current | create NAME | clone SOURCE NEW_NAME | delete NAME [--yes] | reset NAME [--yes]
+├── notes                      every one takes --location/-l (default core)
+│   ├── list
+│   ├── show PATH [--visibility]
+│   ├── write PATH (--text TEXT | --file FILE) [--visibility]
+│   ├── edit PATH [--visibility]
+│   ├── checkout PATH [--visibility]
+│   ├── checkin PATH [--visibility] [--force]
+│   ├── delete PATH [--visibility] [--yes]
+│   ├── image PATH FILE [--visibility]
+│   ├── export PATH [--visibility] [--format svg|png] [--out DIR]
+│   ├── visibility PATH TO
+│   └── locations  list | add NAME FOLDER [--writeable] | remove NAME
+├── dicom
+│   ├── syntaxes
+│   ├── render FILE [--out PNG] [--frame N] [--center C --width W]
+│   ├── archive
+│   │   ├── copy SOURCE DESTINATION [filters] [--dry-run] [--overwrite]
+│   │   └── move SOURCE DESTINATION [filters] [--dry-run] [--overwrite] [--yes]
+│   ├── scp
+│   │   ├── serve | enable | disable
+│   │   ├── settings                      shows them
+│   │   │   └── set [--host] [--port] [--timeout] [--max-pdu-length] [--maximum-associations]
+│   │   │           [--transfer-syntax UID ...] [--repo-type] [--tls-certfile] [--tls-keyfile] [--tls-cafile]
+│   │   │           [--tls-require-client-cert | --no-tls-require-client-cert] [--min-free-mb]
+│   │   └── ae
+│   │       ├── list
+│   │       ├── add AE_TITLE [PROFILE] [--transfer-syntax ...] [--repo-type]
+│   │       ├── remove AE_TITLE
+│   │       ├── callers       list AE_TITLE | add AE_TITLE [CALLER ...] [--host] [--allow-any]
+│   │       │                 | remove AE_TITLE [CALLER ...] [--host] [--allow-any]
+│   │       └── destinations  list AE_TITLE | add AE_TITLE DESTINATION HOST PORT [--tls] [--transfer-syntax ...]
+│   │                         | remove AE_TITLE DESTINATION ...
+│   └── scu                    each takes [--host] [--port] [--remote-ae-title] [--local-ae-title]
+│       ├── echo
+│       ├── store PATH ... [--transfer-syntax ...]
+│       ├── find [filters] [--query-model] [--query-retrieve-level]
+│       ├── get  [filters] [--query-model] [--query-retrieve-level] [--transfer-syntax ...]
+│       └── move --destination AE [filters] [--query-model] [--query-retrieve-level]
+├── informatics
+│   ├── settings | status
+│   ├── find [--patient-id] [--patient-name] [--accession] [--study-date] [--modality]
+│   └── retrieve --study-instance-uid UID
+└── vendors
+    └── sectra
+        ├── settings | status
+        ├── launch --user-id U [--patient-id] [--accession] [--mrn-integration-id] [--acc-no-integration-id]
+        └── unseal QUERY [--max-age SECONDS] [--any-age]
+```
+
+`[filters]` are `--patient-id`, `--patient-name`, `--study-instance-uid`, `--series-instance-uid`,
+`--sop-instance-uid`, `--modality` and `--study-date`. Worklists and teaching files have no commands.
+
+## 15. Development, tests and release tooling
+
+### 15.1 Checks
+
+| Project | Commands |
+| --- | --- |
+| `python/` | `uv run --no-sync pytest -q`, `uv run --no-sync ruff check .`, `uv run --no-sync ruff format --check .`, `uv lock --check` |
+| `react/` | `npm test`, `npm run typecheck`, `npm run build` |
+| `chromium/`, `workbench/` | the same three |
+
+`pytest` measures line and branch coverage and fails a test when a thread dies with an exception; ruff's line length is
+100. Node tests are `node --test` over `.ts` files, with `jsdom` (web UI) or a stand-in `vscode` module (Workbench).
+
+| Tests | What they cover |
+| --- | --- |
+| `tests/test_*.py` | core, notes, sign-in methods and tokens, server, commands, packages, licences, versions, release scripts and installer |
+| `tests/api/` | every group of routes, a live server, the UI's page, and `contract.json` against the app |
+| `tests/dicom/` | the archive, index, matching, transcoding, drawing, TLS, the listener and caller over loopback, commands |
+| `tests/informatics/` | stores, search and retrieval against a stand-in archive, commands |
+| `tests/vendors/` | sealing, opening, URLs, validation, settings, commands |
+
+### 15.2 Claude Code setup and releases
+
+`.claude/CLAUDE.md`: keep notebook cells clean; never commit unless asked. Skills (each run only when asked, none
+pushes): `commit-funday-session`, `squash-funday-to-evolution`, `squash-evolution-to-main`, `plan-generation`,
+`reverse-engineer-repo`, `review-repo`, `save-session-memories`, `hard-reset-git-repo`.
+
+| Branch | Role | Receives |
+| --- | --- | --- |
+| `funday` | working branch | one commit per piece of work, each bumping the patch |
+| `evolution` | the current generation | one tagged commit per minor release |
+| `main` | closed generations | one tagged commit per generation |
+
+| Script (`.claude/scripts/`) | What it does |
+| --- | --- |
+| `bump-version.sh <patch\|minor\|major\|x.y.z> [--dry-run]`, `--files` | The one list of version files |
+| `docs-stale.sh <base> <tip>` | Exits 1 when the generated documents' stamped commit is older than the code (anything outside `docs/` other than the project's own version) |
+| `release.sh squash\|backup\|reset\|check-remote` | The branch-changing steps of a release, stopping at the first failure |
+| `reset-check.sh` | What deleting `.git` would destroy: stashes, worktrees, tags |
+| `scan-secrets.sh --cached\|<from> <to>` | Key files and added lines that look like secrets; exit 1 on hits, 2 when it could not run |
+
+## 16. Known gaps
+
+- **Platform:** password sign-in needs Linux PAM; the installer covers only Ubuntu and Debian. No containers, service
+  units or CI; `docker/` is empty.
+- **Browser extension:** a skeleton that shows its name and does not talk to the server.
+- **Data at rest:** archives, indexes, worklists and teaching files are not encrypted. Private notes are private only in
+  the web app, as they are the server account's files.
+- **DICOM:** Verification, Storage and Query/Retrieve only (no Storage Commitment, Modality Worklist or MPPS). DICOM has
+  no access control by user, so the archive and the study search are all or nothing (owner only).
+- **Web UI and API:** profiles can't be created, cloned or deleted, settings documents can't be written (the DICOM
+  listener's can be changed), note folders can't be registered and sign-in keys can't be managed from the web; those
+  are command line only. The web UI offers no
+  Ed25519 sign-in. A download from the archive is held in the browser before it is saved. One study is retrieved at a
+  time.
+- **Command line:** no commands for worklists or teaching files.
+- **Sign-in:** an access token keeps working until it expires after signing out; challenges, one-time codes and
+  Microsoft flows are held in memory, so a restart drops them.
+- **Sectra:** a launch query can be replayed within its time window, and the unseal route opens it without sign-in.
+- **Teaching files:** nothing checks free text for patient details.
+- **Workbench:** if VS Code is killed or crashes, what it started keeps running.

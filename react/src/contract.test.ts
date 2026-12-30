@@ -29,8 +29,9 @@ test('a name left out is a fault', () => {
 })
 
 test('every endpoint is used, and no path is written outside the contract', () => {
+  // The made-up server of the tests answers at paths, so it is not one of the app's sources.
   const sources = readdirSync(import.meta.dirname, { recursive: true, encoding: 'utf8' })
-    .filter((name) => /\.tsx?$/.test(name) && !name.endsWith('.test.ts'))
+    .filter((name) => /\.tsx?$/.test(name) && !name.endsWith('.test.ts') && name !== 'served.ts')
     .map((name) => readFileSync(`${import.meta.dirname}/${name}`, 'utf8'))
     .join('\n')
   // Those of the notes are named from their parts.

@@ -2,10 +2,9 @@
 
 from typing import Any
 
-from pydantic import ConfigDict, Field, SecretStr, field_validator
+from pydantic import ConfigDict, Field, SecretStr, field_validator, model_validator
 
 from iamsupercb import paths
-from iamsupercb.dicom.remote import validate_ae_title
 from iamsupercb.vendors.base import VendorSettings
 from iamsupercb.vendors.sectra.launcher.errors import LauncherError
 from iamsupercb.vendors.sectra.launcher.keys import decode_key
@@ -13,6 +12,8 @@ from iamsupercb.vendors.sectra.launcher.shared_secret import MAX_AGE_SECONDS, MA
 
 #: An absurd number must be a settings error, not an overflow.
 _LARGEST_SECONDS = 2**31 - 1
+#: Now of the `informatics` document. Versions up to 0.3.2 wrote them, empty, into every new one.
+_MOVED = ("move_destination", "issuer_of_patient_id")
 
 
 def _default_title() -> str:
@@ -21,8 +22,7 @@ def _default_title() -> str:
 
 
 class SectraSettings(VendorSettings):
-    """The connection fields of `VendorSettings`, what a Uniview URL launch needs, and what a
-    search and retrieval need."""
+    """The connection fields of `VendorSettings`, and what a Uniview URL launch needs."""
 
     # `hide_input_in_errors`: a refused shared secret must not be repeated by its error.
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
@@ -45,11 +45,17 @@ class SectraSettings(VendorSettings):
     #: Neither changes how long Sectra itself accepts one.
     max_age_seconds: int = Field(MAX_AGE_SECONDS, ge=0, le=_LARGEST_SECONDS)
     max_skew_seconds: int = Field(MAX_SKEW_SECONDS, ge=0, le=_LARGEST_SECONDS)
-    #: The AE title of this server that Sectra sends a retrieved study to: one that serves the
-    #: profile. Empty means the only one there is.
-    move_destination: str = ""
-    #: For a site whose Sectra knows patients by several issuers: the one to search with.
-    issuer_of_patient_id: str = Field("", max_length=64)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _without_what_moved(cls, data: Any) -> Any:
+        """Ignore an empty field that moved, and refuse a set one, so it is not lost unnoticed."""
+        if not isinstance(data, dict):
+            return data
+        held = [name for name in _MOVED if data.get(name)]
+        if held:
+            raise ValueError(f"{' and '.join(held)} moved to the informatics document")
+        return {name: value for name, value in data.items() if name not in _MOVED}
 
     @field_validator("launch_shared_secret")
     @classmethod
@@ -68,21 +74,6 @@ class SectraSettings(VendorSettings):
         """Empty, or a web address."""
         if value and not value.lower().startswith(("http://", "https://")):
             raise ValueError("launch_url must start with http:// or https://")
-        return value
-
-    @field_validator("move_destination")
-    @classmethod
-    def _destination_is_a_title(cls, value: str) -> str:
-        """Empty, or an AE title."""
-        return validate_ae_title(value) if value else value
-
-    @field_validator("issuer_of_patient_id")
-    @classmethod
-    def _issuer_is_plain_text(cls, value: str) -> str:
-        """What Sectra can be searched with."""
-        value = value.strip()
-        if not (value.isascii() and value.isprintable()) or set(value) & set("*?\\"):
-            raise ValueError("issuer_of_patient_id is plain ASCII without *, ? or \\")
         return value
 
     def document_values(self) -> dict[str, Any]:

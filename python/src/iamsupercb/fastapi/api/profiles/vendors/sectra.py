@@ -1,20 +1,20 @@
-"""`/api/profiles/{profile}/vendors/sectra`: the settings, the C-ECHO, the launch URLs, the study
-lists and teaching files, and searching and retrieving studies.
+"""`/api/profiles/{profile}/vendors/sectra`: the settings, the C-ECHO, and making and validating
+launch URLs.
 
 `unseal_router` holds the one route that needs no session, `GET .../unseal`: a sealed query is
 its own proof, since none can be made without the shared secret, so it can be opened from a link.
 """
 
+import contextlib
 from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from iamsupercb import profiles
 from iamsupercb.errors import CoreError
 from iamsupercb.fastapi.api.profiles.scope import Profile
-from iamsupercb.fastapi.api.profiles.vendors import studies, teaching, worklists
 from iamsupercb.fastapi.api.profiles.vendors.common import (
     Who,
     only_if_enabled,
@@ -27,23 +27,24 @@ from iamsupercb.vendors.base import VendorStatus, check_status
 from iamsupercb.vendors.registry import enabled_vendors
 from iamsupercb.vendors.sectra.launcher import (
     QUERY_NAME,
+    Check,
     LauncherError,
     UnsealError,
     build_launch_url,
     make_request,
     open_launch_query,
+    validate_launch_query,
 )
 from iamsupercb.vendors.sectra.settings import SectraSettings
 
 VENDOR = SectraSettings.vendor
 #: All an anonymous caller is told of what is wrong on this side; the log has the rest.
 _UNUSABLE = "Sealed queries can't be opened here: check this profile's Sectra settings."
+#: The most of a launch URL or sealed value that is read.
+_LONGEST_QUERY = 8192
 
 logger = get_logger(__name__)
 router = APIRouter(dependencies=[Depends(only_if_enabled(VENDOR))])
-router.include_router(worklists.router, prefix="/worklists")
-router.include_router(teaching.router, prefix="/teaching")
-router.include_router(studies.router, prefix="/studies")
 unseal_router = APIRouter()
 
 
@@ -56,8 +57,6 @@ class Connection(BaseModel):
     ae_title: str
     remote_ae: str
     timeout: int
-    move_destination: str
-    issuer_of_patient_id: str
 
 
 class LaunchBody(BaseModel):
@@ -87,6 +86,25 @@ class Unsealed(BaseModel):
     sealed_at: datetime
     #: Whether the timestamp carried the .NET `DateTimeKind.Utc` bits.
     utc_kind: bool
+
+
+class ValidateBody(BaseModel):
+    """A launch URL or sealed value to judge."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    query: str = Field(min_length=1, max_length=_LONGEST_QUERY)
+
+
+class Validation(BaseModel):
+    """How a launch query did, check by check."""
+
+    valid: bool
+    checks: list[Check]
+    #: What was sealed, which is patient data: only of a query that is authentic and in time.
+    parameters: dict[str, str] | None
+    sealed_at: datetime | None
+    utc_kind: bool | None
 
 
 def _settings(profile: str) -> SectraSettings:
@@ -125,6 +143,35 @@ def launch(profile: Profile, body: LaunchBody, who: Who, request: Request) -> La
     return LaunchUrl(url=url)
 
 
+@router.post("/validate")
+def validate(profile: Profile, body: ValidateBody, who: Who) -> Validation:
+    """Judge a launch URL or sealed value check by check, with the profile's secret and time
+    limits, to test whatever made it. It is posted, so that no URL is in a log of addresses."""
+    found = _settings(profile)
+    try:
+        report = validate_launch_query(found, body.query)
+    except LauncherError as error:
+        raise HTTPException(422, str(error)) from None
+    logger.info(
+        "Sectra launch query of profile %s validated by %s: %s",
+        profile,
+        who.subject,
+        "valid" if report.valid else "not valid",
+    )
+    sealed_at = None
+    if report.sealed_at is not None:
+        # A wrong tick count can name a year no calendar has; `age` still says how far off it is.
+        with contextlib.suppress(ValueError, OverflowError):
+            sealed_at = datetime.fromtimestamp(report.sealed_at, UTC)
+    return Validation(
+        valid=report.valid,
+        checks=report.checks,
+        parameters=report.parameters,
+        sealed_at=sealed_at,
+        utc_kind=report.utc_kind,
+    )
+
+
 def _open_to_unseal(profile: str) -> str:
     """The folder name of a profile that has Sectra on. Anyone can ask, so whatever is wrong
     with the name, the profile or its opt-in is the same `404`."""
@@ -140,7 +187,7 @@ def _open_to_unseal(profile: str) -> str:
 @unseal_router.get("/unseal", dependencies=[Depends(no_store)])
 def unseal(
     profile: Annotated[str, Depends(_open_to_unseal)],
-    sealed: Annotated[str, Query(alias=QUERY_NAME, min_length=1, max_length=8192)],
+    sealed: Annotated[str, Query(alias=QUERY_NAME, min_length=1, max_length=_LONGEST_QUERY)],
 ) -> Unsealed:
     """Verify and decrypt a sealed query, as `vendors sectra unseal` does, within the settings'
     time limits. It reads only, and needs no session."""

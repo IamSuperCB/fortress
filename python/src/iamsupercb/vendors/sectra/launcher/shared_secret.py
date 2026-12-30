@@ -47,7 +47,7 @@ class Unsealed:
         return {name: value for name, _, value in pairs}
 
 
-def _sealed_bytes(query: str) -> bytes:
+def sealed_bytes(query: str) -> bytes:
     """Return the raw bytes of a launch URL, `name=value` query or bare value.
 
     The parameter is found by name, because a launch address keeps its query inside the `#`
@@ -90,6 +90,51 @@ def _check_time_limits(max_age: float | None, max_skew: float, now: float | None
         raise LauncherError("now must be a finite number of Unix seconds.")
 
 
+def verify_sealed(message: bytes, raw_key: bytes) -> tuple[bytes, signature.Verified]:
+    """The nonce of a sealed message and, once the signature is good, what it covers.
+
+    Raises:
+        UnsealError: `length` or `signature`.
+    """
+    if len(message) < NONCE_BYTE_LENGTH:
+        raise UnsealError("length", "The message is too short to hold its nonce.")
+    nonce, signed = message[:NONCE_BYTE_LENGTH], message[NONCE_BYTE_LENGTH:]
+    signature_key = derive_key(raw_key, KEY_BYTE_LENGTH, SIGNATURE_KEY_DOMAIN + nonce)
+    return nonce, signature.verify(signed, signature_key)
+
+
+def check_age(sealed_at: float, max_age: float, max_skew: float, now: float | None = None) -> None:
+    """Refuse a sealed time that is too old or too far ahead.
+
+    Raises:
+        ExpiredError: If it is outside the window.
+    """
+    age = (time.time() if now is None else now) - sealed_at
+    if not age <= max_age:
+        raise ExpiredError(
+            f"Sealed {age:.0f} seconds ago; at most {max_age:.0f} are accepted.", sealed_at
+        )
+    if not -age <= max_skew:
+        raise ExpiredError(
+            f"Sealed {-age:.0f} seconds in the future; at most {max_skew:.0f} are accepted.",
+            sealed_at,
+        )
+
+
+def open_verified(data: bytes, nonce: bytes, raw_key: bytes) -> str:
+    """Decrypt what a good signature covered.
+
+    Raises:
+        UnsealError: `length`, `version`, `decrypt` or `text`.
+    """
+    cipher_key = derive_key(raw_key, KEY_BYTE_LENGTH, CIPHER_KEY_DOMAIN + nonce)
+    plain = encryption.decrypt(data, cipher_key)
+    try:
+        return plain.decode("utf-8")
+    except UnicodeDecodeError:
+        raise UnsealError("text", "The decrypted bytes are not UTF-8 text.") from None
+
+
 def unseal(
     query: str,
     key: str | bytes,
@@ -114,33 +159,11 @@ def unseal(
     """
     _check_time_limits(max_age, max_skew, now)
     raw_key = decode_key(key)
-    message = _sealed_bytes(query)
-    if len(message) < NONCE_BYTE_LENGTH:
-        raise UnsealError("length", "The message is too short to hold its nonce.")
-    nonce, signed = message[:NONCE_BYTE_LENGTH], message[NONCE_BYTE_LENGTH:]
-    signature_key = derive_key(raw_key, KEY_BYTE_LENGTH, SIGNATURE_KEY_DOMAIN + nonce)
-    verified = signature.verify(signed, signature_key)
-
+    nonce, verified = verify_sealed(sealed_bytes(query), raw_key)
     if max_age is not None:
-        age = (time.time() if now is None else now) - verified.sealed_at
-        if not age <= max_age:
-            raise ExpiredError(
-                f"Sealed {age:.0f} seconds ago; at most {max_age:.0f} are accepted.",
-                verified.sealed_at,
-            )
-        if not -age <= max_skew:
-            raise ExpiredError(
-                f"Sealed {-age:.0f} seconds in the future; at most {max_skew:.0f} are accepted.",
-                verified.sealed_at,
-            )
-
-    cipher_key = derive_key(raw_key, KEY_BYTE_LENGTH, CIPHER_KEY_DOMAIN + nonce)
-    plain = encryption.decrypt(verified.data, cipher_key)
-    try:
-        text = plain.decode("utf-8")
-    except UnicodeDecodeError:
-        raise UnsealError("text", "The decrypted bytes are not UTF-8 text.") from None
-    return Unsealed(text, verified.sealed_at, verified.utc_kind)
+        check_age(verified.sealed_at, max_age, max_skew, now)
+    plain_text = open_verified(verified.data, nonce, raw_key)
+    return Unsealed(plain_text, verified.sealed_at, verified.utc_kind)
 
 
 def secure(

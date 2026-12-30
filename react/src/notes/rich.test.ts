@@ -283,12 +283,7 @@ function give(how: 'paste' | 'drop', files: File[]) {
   }
   for (const [name, value] of Object.entries(under))
     Object.defineProperty(document, name, { configurable: true, value })
-  const range = window.Range.prototype as unknown as Record<string, unknown>
-  range.getClientRects = () => []
-  range.getBoundingClientRect = () => new window.DOMRect()
   editorOf().dispatchEvent(event)
-  delete range.getClientRects
-  delete range.getBoundingClientRect
   for (const name of Object.keys(under)) delete (document as unknown as Record<string, unknown>)[name]
 }
 

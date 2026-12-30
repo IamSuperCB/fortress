@@ -1,4 +1,4 @@
-/** Launching from a list into the viewer tab, for the study lists and the teaching files, which
+/** Launching from a list into the viewer tab, for the worklists and the teaching files, which
  * share the tab and the choice to reuse it. Both outlive the page. */
 import { useState } from 'react'
 

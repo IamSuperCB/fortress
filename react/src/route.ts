@@ -1,7 +1,7 @@
 /** Which page is shown, kept in the address after `#`, so that a reload comes back to it. */
 
 export const PAGES = {
-  core: ['health', 'settings', 'os', 'paths', 'config', 'notes', 'dicom'],
+  core: ['health', 'settings', 'os', 'paths', 'config', 'notes', 'dicom', 'informatics'],
   profile: ['paths', 'config', 'notes'],
   /** One page for each vendor, which the server offers by the same name. */
   vendors: ['sectra'],
@@ -10,7 +10,8 @@ export const PAGES = {
 /** The pages under a page, which has one of its own that leads to them. */
 export const SUBPAGES: Partial<Record<string, readonly string[]>> = {
   dicom: ['scp', 'archives'],
-  sectra: ['launch', 'studies', 'teaching', 'find'],
+  informatics: ['worklists', 'teaching', 'studies'],
+  sectra: ['launch', 'validate'],
 }
 
 export type Section = keyof typeof PAGES

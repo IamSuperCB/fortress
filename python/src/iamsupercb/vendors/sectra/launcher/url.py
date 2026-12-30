@@ -24,7 +24,7 @@ FROM_SETTINGS = _FromSettings()  # not None, which means "skip the time checks"
 _FALLBACK_URL = re.compile(r"https?://[^\s?\x00-\x1f\x7f\ud800-\udfff]+", re.IGNORECASE)
 
 
-def _require_secret(settings: "SectraSettings") -> str:
+def require_secret(settings: "SectraSettings") -> str:
     """The configured shared secret, or how to set it."""
     secret = settings.launch_shared_secret.get_secret_value()
     if not secret:
@@ -95,7 +95,7 @@ def build_launch_url(
             bad value shows whatever the settings are); if there is neither a `launch_url` nor a
             `fallback_url`; or if sealing fails.
     """
-    secret = _require_secret(settings)
+    secret = require_secret(settings)
     fallback = None if fallback_url is None else _check_fallback_url(fallback_url)
     address = settings.launch_url or fallback
     if not address:
@@ -124,7 +124,7 @@ def open_launch_query(
         max_age = settings.max_age_seconds
     return unseal(
         query,
-        _require_secret(settings),
+        require_secret(settings),
         max_age=max_age,
         max_skew=settings.max_skew_seconds,
         now=now,

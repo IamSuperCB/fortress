@@ -13,12 +13,15 @@ from iamsupercb.vendors.sectra.launcher.url import (
     make_request,
     open_launch_query,
 )
+from iamsupercb.vendors.sectra.launcher.validate import Check, Report, validate_launch_query
 
 __all__ = [
     "QUERY_NAME",
+    "Check",
     "ExpiredError",
     "LaunchRequest",
     "LauncherError",
+    "Report",
     "UnsealError",
     "Unsealed",
     "build_launch_url",
@@ -26,4 +29,5 @@ __all__ = [
     "open_launch_query",
     "secure",
     "unseal",
+    "validate_launch_query",
 ]

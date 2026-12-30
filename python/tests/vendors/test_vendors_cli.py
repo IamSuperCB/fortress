@@ -1,4 +1,4 @@
-"""`vendors sectra settings`, `status`, `launch`, `unseal`, `find` and `retrieve`."""
+"""`vendors sectra settings`, `status`, `launch` and `unseal`."""
 
 import json
 import logging
@@ -6,19 +6,13 @@ import time
 from collections.abc import Iterator
 
 import pytest
-from dicom.network import free_port
 from typer.testing import CliRunner
 
 from iamsupercb import config, paths, profiles
-from iamsupercb.dicom.scp.server import start_scp
-from iamsupercb.dicom.scp.settings import load_scp_settings
-from iamsupercb.vendors import base
+from iamsupercb.dicom import connection
 from iamsupercb.vendors.sectra import cli
-from iamsupercb.vendors.sectra import query as sectra_query
 from iamsupercb.vendors.sectra.launcher import LaunchRequest, secure
-from iamsupercb.vendors.sectra.query import Found
 from solitude.cli import app
-from vendors import standin
 from vendors.launcher_helpers import KEY_B64, unseal
 from vendors.test_launcher_unseal import implementation
 
@@ -117,9 +111,9 @@ def test_the_commands_act_on_the_profile_named():
 @pytest.mark.parametrize(("reachable", "word"), [(True, "PASS"), (False, "FAIL")])
 def test_status_exit_code_follows_reachability(monkeypatch, reachable, word):
     monkeypatch.setattr(
-        base,
-        "check_status",
-        lambda settings: base.VendorStatus(settings.vendor, reachable, None, "detail"),
+        connection,
+        "check_connection",
+        lambda settings: connection.Reach(reachable, None, "detail"),
     )
     result = Result(*sectra("status"))
     assert result.code == (0 if reachable else 1)
@@ -244,80 +238,3 @@ def test_unseal_notes_what_another_implementation_got_wrong():
 
 def test_a_nonsensical_sealed_time_is_shown_as_seconds():
     assert cli._shown_time(1e20) == "100000000000000000000 seconds from the Unix epoch"
-
-
-@pytest.fixture
-def stand_in() -> Iterator[None]:
-    """A stand-in for Sectra that is listening, with made-up studies."""
-    standin.configure(free_port())
-    listener = start_scp(load_scp_settings())
-    yield
-    listener.stop()
-
-
-def test_find_prints_each_study_and_how_many(stand_in: None):
-    lines = run(*sectra("find", "--patient-name", "Zzpatient*")).splitlines()
-    assert lines[-1] == "found=2"
-    assert lines[0].startswith("StudyDate=20260304 ")
-    assert lines[1] == (
-        "StudyDate=20260102 StudyTime=090000 ModalitiesInStudy=CT AccessionNumber=ZZACC-1 "
-        "PatientID=ZZMRN-1 IssuerOfPatientID= PatientName=Zzpatient^Jane "
-        "StudyDescription=Made-up chest Instances= StudyInstanceUID=2.1"
-    )
-
-
-def test_find_by_each_option(stand_in: None):
-    for option, value in (
-        ("--patient-id", "ZZMRN-2"),
-        ("--accession", "ZZACC-2"),
-        ("--study-date", "20260304"),
-        ("--modality", "MR"),
-    ):
-        assert run(*sectra("find", option, value)).endswith("found=1\n"), option
-
-
-def test_nothing_found_says_that_too_much_also_finds_nothing(stand_in: None):
-    result = Result(*sectra("find", "--patient-id", "nobody"))
-    assert (result.code, result.out) == (0, "found=0\n")
-    assert "more studies match than its limit" in result.err
-
-
-def test_find_says_when_more_matched_than_it_shows(stand_in: None, monkeypatch):
-    monkeypatch.setattr(sectra_query, "MOST_STUDIES", 1)
-    result = Result(*sectra("find", "--patient-name", "Zzpatient*"))
-    assert (result.code, result.out.splitlines()[-1]) == (0, "found=1")
-    assert "only the newest 1 are shown" in result.err
-
-
-def test_find_needs_something_to_search_by():
-    assert "at least one of" in refused(*sectra("find"))
-
-
-def test_retrieve_brings_a_study_into_the_profiles_archive(stand_in: None):
-    out = run(*sectra("retrieve", "--study-instance-uid", "2.1"))
-    assert out == "destination=SOLITUDE completed=2 failed=0 warning=0\n"
-    assert standin.received() == ["2.1.1.1", "2.1.1.2"]
-
-
-def test_retrieve_of_a_study_that_is_not_there_is_a_failure(stand_in: None):
-    result = Result(*sectra("retrieve", "--study-instance-uid", "9.9"))
-    assert (result.code, result.out) == (1, "destination=SOLITUDE completed=0 failed=0 warning=0\n")
-    assert result.err == "[FAIL] Sectra sent nothing: it may not have this study.\n"
-
-
-def test_retrieve_needs_a_study_uid():
-    assert "Study Instance UID" in refused(*sectra("retrieve", "--study-instance-uid", "2.*"))
-
-
-def test_retrieve_uses_the_profile_of_the_command(stand_in: None):
-    profiles.create_profile("work")
-    config.save_config("vendor_sectra", config.load_config("vendor_sectra"), "work")
-    line = refused("-p", "work", *sectra("retrieve", "--study-instance-uid", "2.1"))
-    assert "no AE title of this server serves the profile work" in line
-
-
-def test_find_says_when_some_of_an_answer_cannot_be_read(monkeypatch):
-    monkeypatch.setattr(sectra_query, "search", lambda *given, **more: Found([], unreadable=True))
-    result = Result(*sectra("find", "--patient-id", "1"))
-    assert (result.code, result.out) == (1, "found=0\n")
-    assert "[FAIL] some of what Sectra sent can't be read" in result.err

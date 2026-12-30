@@ -14,6 +14,16 @@ for (const name of Object.getOwnPropertyNames(window)) {
   })
 }
 
+// Node has its own of these, which the page's `addEventListener` does not take as a signal.
+for (const name of ['AbortController', 'AbortSignal'] as const) {
+  Object.defineProperty(globalThis, name, { configurable: true, value: window[name] })
+}
+
+// The page lays nothing out, so a range has nowhere to be. The editor asks as it scrolls to the
+// cursor.
+window.Range.prototype.getClientRects = () => [] as unknown as DOMRectList
+window.Range.prototype.getBoundingClientRect = () => new window.DOMRect()
+
 /** What the clipboard or a drag holds, as far as the tests make it. */
 class Carried extends window.Event {
   readonly clipboardData: unknown

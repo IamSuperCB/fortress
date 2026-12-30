@@ -52,6 +52,13 @@ def _vendors_settings() -> Any:
     return VendorsSettings
 
 
+def _informatics_settings() -> Any:
+    """The informatics settings model."""
+    from iamsupercb.informatics.settings import InformaticsSettings
+
+    return InformaticsSettings
+
+
 def _sectra_settings() -> Any:
     """The Sectra settings model."""
     from iamsupercb.vendors.sectra.settings import SectraSettings
@@ -67,6 +74,7 @@ MODELS: dict[tuple[bool, str], Callable[[], Any]] = {
     (True, "notes"): _notes_settings,
     (True, "dicom_scp"): _scp_settings,
     (False, "dicom_scu"): _scu_settings,
+    (False, "informatics"): _informatics_settings,
     (False, "vendors"): _vendors_settings,
     (False, "vendor_sectra"): _sectra_settings,
 }
