@@ -263,6 +263,53 @@ test('studies are searched for, retrieved, and linked to in the archive', async 
   await page.until(() => page.field('Patient ID')?.value === '')
 })
 
+test('Echo asks the archive only when pressed, and shows that attempt’s answer', async (context) => {
+  let answer = (_: Response) => {}
+  const echo = () => new Promise<Response>((resolve) => (answer = resolve))
+  const page = await opened(context, at('/studies'), { echo })
+  await page.until(() => page.button('Echo') !== undefined)
+  const asked = () => page.sent.filter((each) => each.path === `${BASE}/status`).length
+  await page.pause()
+  assert.equal(asked(), 0, 'nothing is sent on opening the page')
+
+  const said = () => page.texts('main [role=status]').join()
+  const sending = () => page.texts('main').join().includes('Sending a C-ECHO…')
+  /** Press it, and wait until the echo is out. */
+  async function press() {
+    const before = asked()
+    await page.press('Echo')
+    await page.until(() => asked() === before + 1 && page.button('Echo')!.disabled)
+    assert.ok(sending())
+    // Nothing of an earlier attempt is left standing.
+    assert.ok(!said().includes('achable'))
+    assert.equal(page.alerts().length, 0)
+  }
+  const found = { reachable: true, detail: 'ARCHIVE answered the C-ECHO' }
+
+  await press()
+  answer(Response.json(found))
+  await page.until(() => said().includes('Reachable: ARCHIVE answered'))
+  assert.ok(!page.button('Echo')!.disabled && !sending())
+
+  await press()
+  answer(Response.json({ reachable: false, detail: 'ARCHIVE did not answer the C-ECHO' }))
+  await page.until(() => said().includes('Not reachable: ARCHIVE did not answer'))
+  assert.equal(page.all('main .notice.warning').length, 1)
+
+  await press()
+  answer(Response.json({ detail: 'informatics can’t be used.' }, { status: 422 }))
+  await page.until(() => page.alerts().join().includes('informatics can’t be used'))
+  assert.ok(!page.button('Echo')!.disabled && !sending())
+
+  // Another profile's archive has not been asked.
+  await press()
+  answer(Response.json(found))
+  await page.until(() => said().includes('Reachable'))
+  fill(page.all('nav select')[0]!, 'research')
+  await page.until(() => window.location.hash.includes('research') && !said().includes('achable'))
+  assert.equal(asked(), 4)
+})
+
 test('only the server’s account is offered the search', async (context) => {
   const page = await opened(context, at('/studies'), { owner: false })
   await page.until(() => page.texts('main [role=status]').length === 1)
@@ -270,4 +317,144 @@ test('only the server’s account is offered the search', async (context) => {
   assert.ok(page.field('Patient ID') === null)
   assert.ok(!page.texts('nav a').includes('Find studies'))
   assert.ok(!page.sent.some((each) => each.path.includes('/studies/')))
+})
+
+const ADDING = 'form[aria-label="Add case"]'
+const CHANGING = 'form[aria-label="Save case"]'
+
+/** Whether closing or reloading the tab would be asked about. */
+function asksBeforeClosing(): boolean {
+  const event = new window.Event('beforeunload', { cancelable: true })
+  window.dispatchEvent(event)
+  return event.defaultPrevented
+}
+
+/** A teaching file of one's own, with the fields for a case in it typed into. */
+async function writing(page: Awaited<ReturnType<typeof opened>>, title: string) {
+  await page.press('Manage files')
+  fill(page.field('New teaching file'), 'Mine')
+  await page.press('Create file')
+  await page.press('Add a case')
+  fill(page.field('Title', ADDING), title)
+  fill(page.field('Patient ID', ADDING), 'PAT-9')
+}
+
+/** Leave the page for another of Informatics, and come back. */
+async function away(page: Awaited<ReturnType<typeof opened>>) {
+  window.location.hash = at('/worklists')
+  await page.until(() => page.heading() !== 'Teaching files')
+  window.location.hash = at('/teaching')
+  await page.until(() => page.field('Teaching file') !== null)
+}
+
+test('a case being written is there on the way back, and closing the tab asks', async (context) => {
+  const page = await opened(context, at('/teaching'))
+  await page.until(() => page.rows().length === 1)
+  assert.ok(!asksBeforeClosing())
+  await writing(page, 'Kept')
+  assert.ok(asksBeforeClosing())
+
+  await away(page)
+  await page.until(() => page.field('Title', ADDING)?.value === 'Kept')
+  assert.equal(page.field('Patient ID', ADDING)!.value, 'PAT-9')
+  // Another profile has its own, and this one's waits.
+  window.location.hash = '#/core/informatics/teaching?profile=research'
+  await page.until(() => page.texts('main [role=status]').join().includes('research'))
+  assert.equal(page.field('Title', ADDING), null)
+  window.location.hash = at('/teaching')
+  await page.until(() => page.field('Title', ADDING)?.value === 'Kept')
+  // Its identifiers are in memory and nowhere else.
+  const stored = JSON.stringify([{ ...localStorage }, { ...sessionStorage }])
+  assert.ok(!stored.includes('PAT-9') && !stored.includes('Kept'))
+
+  // Emptied, there is nothing left to lose.
+  fill(page.field('Title', ADDING), '')
+  fill(page.field('Patient ID', ADDING), '')
+  assert.ok(!asksBeforeClosing())
+})
+
+test('signing out asks about a case being written, and drops it', async (context) => {
+  const page = await opened(context, at('/teaching'))
+  let answer = false
+  const asked: string[] = []
+  context.mock.method(window, 'confirm', (question: string) => {
+    asked.push(question)
+    return answer
+  })
+  await writing(page, 'Secret')
+  await page.press('Sign out', 'header')
+  await page.pause()
+  assert.deepEqual(asked, ['You have an unsaved teaching case. Sign out and discard it?'])
+  assert.equal(page.field('Title', ADDING)!.value, 'Secret')
+
+  answer = true
+  await page.press('Sign out', 'header')
+  await page.until(() => page.host.querySelector('.login') !== null)
+  assert.ok(!asksBeforeClosing())
+})
+
+test('what was typed into a case is dropped by Cancel only when agreed', async (context) => {
+  const page = await opened(context, at('/teaching'))
+  let answer = false
+  const asked: string[] = []
+  context.mock.method(window, 'confirm', (question: string) => {
+    asked.push(question)
+    return answer
+  })
+  await writing(page, 'First')
+  await page.press('Add case', ADDING)
+  await page.until(() => page.rows().some((row) => row.includes('First')))
+  await page.until(() => asked.length === 1)
+  const open = async () => {
+    const row = () => page.all('main tbody tr').find((each) => each.textContent?.includes('First'))
+    await page.until(() => row() !== undefined)
+    row()!.querySelector('button')!.click()
+  }
+  await open()
+  await page.press('Edit')
+  // Untouched, it closes at once.
+  await page.press('Cancel', CHANGING)
+  await page.press('Edit')
+  assert.equal(asked.length, 1)
+
+  fill(page.field('Title', CHANGING), 'Changed')
+  await page.press('Cancel', CHANGING)
+  assert.equal(asked.at(-1), 'Discard what you have typed into this case?')
+  assert.equal(page.field('Title', CHANGING)!.value, 'Changed')
+
+  // Left, it is marked in the list, and opening it goes back to the typing.
+  await away(page)
+  await page.until(() => page.rows().some((row) => row.includes('Firstunsaved')))
+  await open()
+  await page.until(() => page.field('Title', CHANGING)?.value === 'Changed')
+  answer = true
+  await page.press('Cancel', CHANGING)
+  await page.press('Edit')
+  assert.equal(page.field('Title', CHANGING)!.value, 'First')
+  assert.ok(!asksBeforeClosing())
+})
+
+test('a case is locked while it is saved, also for who left and came back', async (context) => {
+  let answer = () => {}
+  const saving = new Promise<void>((resolve) => (answer = resolve))
+  const page = await opened(context, at('/teaching'), { saving })
+  await writing(page, 'Once')
+  await page.press('Add case', ADDING)
+  const locked = () => {
+    const title = page.field('Title', ADDING) as HTMLInputElement
+    const modality = page.field('Modality', ADDING) as unknown as HTMLSelectElement
+    const notes = page.field('Teaching points', ADDING) as unknown as HTMLTextAreaElement
+    return title.readOnly && modality.disabled && notes.readOnly
+  }
+  await page.until(locked)
+
+  await away(page)
+  await page.until(() => page.field('Title', ADDING)?.value === 'Once')
+  assert.ok(locked(), 'could be added twice')
+  assert.equal(page.button('Add case', ADDING)!.disabled, true)
+
+  answer()
+  await page.until(() => page.field('Title', ADDING)?.value === '')
+  assert.ok(!locked() && !asksBeforeClosing())
+  assert.equal(page.changes().filter((each) => each.path.endsWith('/cases')).length, 1)
 })

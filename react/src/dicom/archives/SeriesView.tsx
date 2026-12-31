@@ -31,10 +31,10 @@ export function SeriesView({
   table: Table
 }) {
   const params = { profile, study_uid: study, series_uid: uid }
-  const { sort, descending, page, size } = table
+  const { sort, descending, page, size, late } = table
   const query = { sort, descending, page, size }
   const found = useApiResource(
-    `series ${profile} ${study} ${uid} ${JSON.stringify(query)}`,
+    `series ${profile} ${study} ${uid} ${JSON.stringify(query)} ${late}`,
     () => api<SeriesDetail>('archiveSeries', { params, query }),
     `series ${profile} ${study} ${uid}`,
   )

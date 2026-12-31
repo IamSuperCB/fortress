@@ -63,12 +63,12 @@ The version guard in `commit-funday-session`, `squash-funday-to-evolution` and `
 `__version__` in each Python package, `python/uv.lock`, `react/package.json` and its lockfile, `chromium/package.json`,
 its lockfile and `chromium/public/manifest.json`, and `workbench/package.json` (its sidebar title too) and its lockfile.
 All of them are written by `scripts/bump-version.sh`: the commit skill bumps the patch on every commit, the first squash
-skill bumps the minor (or releases `X.0.0` after a major start), and the second bumps the minor for the closing commit on
-`main` and sets the next major. The commit and `squash-funday-to-evolution` run the tests, `ruff check`,
+skill bumps the minor (or releases `X.0.0` after a major start), and the second bumps the minor for the closing commit
+on `main` and sets the next major. The commit and `squash-funday-to-evolution` run the tests, `ruff check`,
 `ruff format --check` and `uv lock --check` for whichever of `python/`, `react/`, `chromium/` and `workbench/` changed;
 `squash-evolution-to-main` runs them for all four.
 
-`squash-funday-to-evolution` also checks that the generated docs are not older than the code: each doc carries the commit it was
-generated from, and after that commit only `docs/**` and the project's version in the version files may have changed. Anything else
-(including `.claude/` and the READMEs, which the docs are written from) means running `/reverse-engineer-repo`
-and committing the docs again before the squash.
+`squash-funday-to-evolution` also checks that the generated docs are not older than the code: each doc carries the
+commit it was generated from, and after that commit only `docs/**` and the project's version in the version files may
+have changed. Anything else (including `.claude/` and the READMEs, which the docs are written from) means running
+`/reverse-engineer-repo` and committing the docs again before the squash.

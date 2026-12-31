@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { api } from '../../../api.ts'
 import { KeyValues } from '../../../KeyValues.tsx'
 import { Loadable } from '../../../Loadable.tsx'
-import { Notice } from '../../../Notice.tsx'
+import { ReachNotice } from '../../../ReachNotice.tsx'
 import { formatRoute } from '../../../route.ts'
 import { useApiResource } from '../../../useApiResource.ts'
 import type { Connection, Reach } from '../../../vendors/sectra/types.ts'
@@ -37,13 +37,7 @@ export function Status({ profile, owner }: { profile: string; owner: boolean }) 
       {!reach.data && !reach.error ? (
         <p className="muted">Sending a C-ECHO…</p>
       ) : (
-        <Loadable resource={reach}>
-          {({ reachable, detail }) => (
-            <Notice kind={reachable ? 'info' : 'warning'}>
-              {reachable ? 'Reachable' : 'Not reachable'}: {detail}
-            </Notice>
-          )}
-        </Loadable>
+        <Loadable resource={reach}>{(found) => <ReachNotice {...found} />}</Loadable>
       )}
       <Loadable resource={settings}>{(values) => <KeyValues values={values} />}</Loadable>
       <button onClick={() => setTurn(turn + 1)}>Check again</button>

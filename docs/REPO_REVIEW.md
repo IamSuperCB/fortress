@@ -36,6 +36,17 @@ folder. *Read*: confirmed in the source, not run (where a review agent did run i
   L35 is left as it is, by decision. Each code fix has tests that fail on the old code. Baseline: Python 1397 tests at
   99%, `react` 108; ruff, format, lock and the web build clean. `chromium` and `workbench` are unchanged. No new sweep
   was made. Open: none.
+- **2026-12-30, third review, at `e1b089f` (`v0.4.0`).** Baseline, from the release run on the same code: Python 2104
+  tests pass at 99% coverage, ruff check and format and lock clean; `react` 210, `chromium` 1 and `workbench` 63 tests
+  pass, types and builds clean. `npm audit`: 4 low in `react`, 2 moderate in `workbench` (development only), none in
+  `chromium`. Nothing was open to re-check. Five review agents swept the tree, mostly what is new since `v0.2.0`: DICOM
+  sending and the archive pages, Informatics, Sectra and the Rich editor's bar. New: 0 Critical, 0 High, 9 Medium,
+  28 Low, 6 documentation, 6 efficiency or simplification, 6 test gaps. No regression of an earlier finding was seen;
+  M25 comes of the fix for L31.
+- **2026-12-30, fixes on top of `e1b089f`.** Fixed: M25 to M33, T11 and T12; T13 and T14 are partly done. Each code fix
+  has tests that fail on the old code. Baseline: Python 2137 tests at 99% coverage, `react` 220; ruff, format, lock,
+  types and the web build clean. `chromium` and `workbench` are unchanged. No new sweep was made. Open: 28 Low, 6
+  documentation, 6 efficiency or simplification, 4 test gaps.
 
 ## Critical
 
@@ -220,6 +231,77 @@ folder. *Read*: confirmed in the source, not run (where a review agent did run i
   backup lack. *Read.*
   *Fixed:* `release.sh check-remote` stops when `origin` holds a commit that neither the branch nor a backup of it
   holds. Both squash skills run it, and the force-push it prints names the commit it expects to replace.
+- **M25 [FIXED 2026-12-30] Notes can't be saved when the data folder is reached through a link.**
+  `python/src/iamsupercb/notes/store.py:273`, `python/src/iamsupercb/permissions.py:36`. The file's folder is resolved
+  and `within` is not, so `chain.index(within)` raises. With `$HOME`, `XDG_DATA_HOME`, a profile folder or the notes
+  folder a link, every note save and picture upload ends in a `500`, or a traceback on the command line. Nothing is
+  overwritten, and registered folders are not affected. In `v0.3.0` and `v0.4.0`, from the fix for L31. Fix: resolve
+  both before comparing. The reviewer rated it High; nothing is lost, so it is Medium here. *Reproduced with a linked
+  `XDG_DATA_HOME`.*
+  *Fixed:* The folder a file goes in and the one that must exist are compared with links followed in both, for a save
+  and for a move between private and shared.
+- **M26 [FIXED 2026-12-30] A `scu` filter outside Latin-1 is sent as `?`, which matches anything.**
+  `python/src/iamsupercb/dicom/filter_options.py:41`. No character set is named, so `山田` goes as `??` and `ID-Ł` as
+  `ID-?`. `scu find --patient-name 山田` also lists a patient `Li` (the reviewer's run against the listener). With
+  `get` or `move`, a system that honours wildcards there would fetch or move other patients; raise to High if one is
+  found. Fix: name `ISO_IR 192`, or refuse the value, as `python/src/iamsupercb/informatics/query.py:91` does.
+  *Reproduced: the bytes sent.*
+  *Fixed:* A query that holds more than ASCII names its character set, `ISO_IR 100` where that will do and else `ISO_IR
+  192`. A filter that is not text is refused before anything is sent. Not tried against a system that lacks UTF-8.
+- **M27 [FIXED 2026-12-30] `scu store` skips linked subfolders and reports success.** `python/src/iamsupercb/dicom/scu/cli.py:165`.
+  `os.walk` does not follow a link to a folder, so its files are never sent and nothing is counted as failed. Fix:
+  follow it, guarding against loops, or count it as failed. *Reproduced on the walk.*
+  *Fixed:* A linked folder is named and counted as failed, unless what it leads to is sent anyway. It is not followed,
+  as it may lead to other patients' files (`DECISIONS.md`).
+- **M28 [FIXED 2026-12-30] An enhanced multi-frame image is drawn without its window and rescale.**
+  `python/src/iamsupercb/dicom/render.py:80`. Only top-level tags are read; Enhanced CT and MR keep these in the
+  functional groups. The picture is stretched from its lowest to its highest value instead, and `--center` and
+  `--width` are read against stored values, not Hounsfield units (read, not run). Fix: take them from the frame's
+  shared or per-frame groups. *Reproduced.*
+  *Fixed:* The rescale and window of the shared and then the frame's own group are used where the image has them there.
+- **M29 [FIXED 2026-12-30] A launch drops a patient ID when its integration id is blank.**
+  `python/src/iamsupercb/vendors/sectra/launcher/request.py:74`, `python/src/iamsupercb/vendors/sectra/launcher/url.py:55`.
+  With only the accession group configured, a launch given both opens by accession alone, so a mistyped accession is not
+  caught by the patient. A body whose `mrn_integration_id` is spaces does the same. A test
+  (`python/tests/vendors/test_launcher_url.py`) asserts the drop, so it may be meant; `DECISIONS.md` does not say. Fix:
+  refuse an identifier that has no integration id. *Reproduced.*
+  *Fixed:* An identifier with no integration id, from the launch or the settings, is refused, and a blank id takes the
+  one in the settings. So a site with one group set can no longer launch a worklist or teaching entry that holds both
+  identifiers (`DECISIONS.md`).
+- **M30 [FIXED 2026-12-30] One signed-in request can stall the server and take gigabytes of memory.**
+  `python/src/iamsupercb/fastapi/app.py:37`, `python/src/iamsupercb/informatics/teaching.py:112`. A `422` lists every
+  error, and `tags` has no limit: a 2 MB body of wrong tags gave a 91 MB answer, 1.1 GB more memory and `/health`
+  silent for 2.6 s. A body with many unknown keys does the same. In `multitude` anyone signed in can send it. Fix: cap
+  the errors answered, give `tags` a `max_length`, and set a small body limit that the note routes raise. *Read; the
+  reviewer reproduced it.*
+  *Fixed:* A body is at most 512 KiB, but for a note (6 MiB, what 1 MiB of text can be as JSON) and a picture (11 MiB).
+  A refusal lists at most 20 problems, `tags` takes at most 100 items, and a note route says once that there are too
+  many keys. Validating the worst bodies still taken costs at most 0.3 s and 50 MiB (measured in Pydantic, without
+  FastAPI's copy of each error: 512 KiB of unknown keys, or a 6 MiB note body).
+- **M31 [FIXED 2026-12-30] A delete, copy or move that ends late takes the user back and drops what they typed.**
+  `react/src/pages/core/dicom/Archives.tsx:43`, `react/src/dicom/archives/Actions.tsx:41`, `:87`. The address is set
+  even if the page was left for another page or profile. Deleting or sharing a note does the same
+  (`react/src/notes/NoteView.tsx:259`, `:267`). Fix: go there only if the view is still up. *Read; the reviewer
+  reproduced it.*
+  *Fixed:* Only a user still where they asked is taken on. What ends later is said where they now are, and the archive
+  list shown is read again. A new note is opened on the same rule.
+- **M32 [FIXED 2026-12-30] A teaching case being written is lost without asking.**
+  `react/src/pages/core/informatics/Teaching.tsx:181`, `:303`, `react/src/App.tsx:84`. Leaving the page, switching
+  profile, Cancel or closing the tab drops the form: only note drafts are asked about. Fields also stay editable during
+  a save, and what is typed then is discarded. Fix: ask, and disable the fields while busy. *Read; the reviewer
+  reproduced it.*
+  *Fixed:* A case being written is kept in memory while the app is open, so leaving the page or changing profile loses
+  nothing and asks nothing. Cancel, Sign out and closing or reloading the tab ask. The fields are locked while it is
+  saved, also in a view made after leaving.
+- **M33 [FIXED 2026-12-30] The commit and release checks miss the tests that guard a change.**
+  `.claude/skills/commit-funday-session/SKILL.md:84`, `:90`, `.claude/skills/squash-funday-to-evolution/SKILL.md:119`,
+  `:122`. Checks are picked by folder. A change to `react/src/contract.json` runs only the web tests, which passed with
+  a broken path that `python/tests/api/test_contract.py` catches. A change to `.claude/` or `.dotfiles/` counts as
+  having no test, though `python/tests/test_release_scripts.py` covers both and a release then runs `release.sh`; a
+  `LICENSE` copy skips `test_licenses.py` (read). Fix: name these paths and their tests. *Read; the reviewer reproduced
+  the contract case.*
+  *Fixed:* Both skills name these paths and their tests, and `react/index.html` with `test_spa.py`;
+  `test_release_scripts.py` checks that they do.
 
 ## Low/Informational
 
@@ -397,6 +479,91 @@ folder. *Read*: confirmed in the source, not run (where a review agent did run i
   the tag in the preview; neither was tried. *Reproduced in headless Chrome.*
   *Fixed:* The preview shows a `<br />` that stands alone as an empty line; other HTML stays text. The Rich editor
   still writes it. Tried in headless Chrome.
+- **L45 [OPEN]** Nothing limits the size of an image before it is drawn. `python/src/iamsupercb/dicom/render.py:124`. A
+  1.1 MB RLE file of 6000 by 6000 took 945 MB; one that claims far more could end the server when its owner opens it.
+  Fix: cap rows times columns times samples. *Read; the reviewer measured it.*
+- **L46 [OPEN]** Deleting a study whose file was added by hand under another name answers success and removes nothing.
+  `python/src/iamsupercb/dicom/repo/browse.py:323`. The README says such a file can't be deleted; the answer
+  (`removed: 0, failed: 0`) does not. Fix: count it as failed. *Read; the reviewer reproduced it.*
+- **L47 [OPEN]** A `NumberOfFrames` that is not a number answers `500`, not `422`.
+  `python/src/iamsupercb/dicom/render.py:112`. *Reproduced.*
+- **L48 [OPEN]** `scu get` and `move` send filters a system may ignore, such as `--modality`, so more can come than was
+  asked. `python/src/iamsupercb/dicom/scu/cli.py:248`, `:288`. Not tried against another PACS. Fix: refuse them, or say
+  so in the help. *Read.*
+- **L49 [OPEN]** A profile's connections (Informatics, Sectra) have no TLS, so a search sends patient names and IDs in
+  clear text, and no document says so. `python/src/iamsupercb/dicom/connection.py:87`,
+  `python/src/iamsupercb/informatics/query.py:177`. *Read.*
+- **L50 [OPEN]** Validate passes a wrong `time`: milliseconds, `0` or a year old.
+  `python/src/iamsupercb/vendors/sectra/launcher/validate.py:105`, against `python/src/iamsupercb/vendors/README.md:86`.
+  Fix: compare it with the signed time. *Read; the reviewer reproduced it.*
+- **L51 [OPEN]** `launch_url` takes values that build a broken URL: `https://`, one ending in `?` (which gives `??`), or
+  one with spaces. `python/src/iamsupercb/vendors/sectra/settings.py:73`. The integration ids take `&` and spaces too,
+  and every launch then fails (read). Fix: check them as `fallback_url` and identifiers are checked. *Reproduced.*
+- **L52 [OPEN]** C1 control characters are taken as identifiers, though control characters are said to be refused.
+  `python/src/iamsupercb/vendors/sectra/launcher/request.py:10`. *Reproduced.*
+- **L53 [OPEN]** A list or case that an older version writes after the stores moved is ignored without a word.
+  `python/src/iamsupercb/informatics/_store.py:29`. It takes a 0.3.2 or earlier process run after the move; the files
+  stay on disk. Fix: log a warning. *Read; the reviewer reproduced it.*
+- **L54 [OPEN]** A damaged worklist or teaching file answers `422` with the file's name, and worklists log nothing.
+  `python/src/iamsupercb/informatics/worklists.py:91`,
+  `python/src/iamsupercb/fastapi/api/profiles/informatics/worklists.py:39`. `DECISIONS.md` says a failure of the
+  server's own data answers `500` and is logged. *Read; the reviewer reproduced it for worklists.*
+- **L55 [OPEN]** One user can take all 100 teaching-file places, and the server's account can't remove any.
+  `python/src/iamsupercb/informatics/teaching.py:175`, `:298`. The same holds for a departed user's cases, which hold
+  patient IDs. Fix: let the server's account delete any. *Read; the reviewer reproduced it.*
+- **L56 [OPEN]** Launch fields have no length limit: 5,000,000 characters gave a 7 MB URL.
+  `python/src/iamsupercb/vendors/sectra/launcher/request.py:35`. *Read; the reviewer reproduced it.*
+- **L57 [OPEN]** `%` and `+` are sealed as typed. `python/src/iamsupercb/vendors/sectra/launcher/request.py:10`. **Not
+  confirmed:** if Sectra decodes the text before splitting it, `1%26user_id%3Dboss` as a patient ID would add a second
+  user and get round the own-user rule, which would be High. The Sectra SDK or a real system would settle it; refusing
+  `%` costs little. *Read.*
+- **L58 [OPEN]** A Microsoft user listed by object ID and by principal name still can't launch as themselves.
+  `python/src/iamsupercb/fastapi/auth/methods/msal.py:27`. The ID matches first and only a name with `@` names a PACS
+  user, so adding the name, as the refusal suggests, changes nothing. Fix: try `upn` first. *Read; the reviewer
+  reproduced it.*
+- **L59 [OPEN]** Status checks of an archive that accepts and never answers can hold every worker thread.
+  `python/src/iamsupercb/fastapi/api/profiles/informatics/__init__.py:51`,
+  `python/src/iamsupercb/fastapi/api/profiles/vendors/sectra.py:126`. Each waits up to `timeout`, which has no upper
+  bound, and anyone signed in may ask. Fix: one C-ECHO at a time per profile, or keep the answer a few seconds. *Read;
+  the reviewer reproduced it.*
+- **L60 [OPEN]** A slow launch can offer "Open the viewer" beside another case, and it opens the earlier patient.
+  `react/src/vendors/sectra/useViewerLaunch.ts:28`. It needs blocked pop-ups. Fix: drop answers older than the last
+  launch or dismissal. *Read; the reviewer reproduced it.*
+- **L61 [OPEN]** The Code block button throws away link addresses. `react/src/notes/format.ts:204`.
+  `See [the spec](https://…)` becomes `See the spec`; pressing it again does not bring the address back, Undo does. Fix:
+  grey it out there, or write `text (address)`. *Read; the reviewer reproduced it.*
+- **L62 [OPEN]** Heading 3 to 6 mangles a block of several lines: a code block becomes `### line one line two`, and a
+  wrapped paragraph gets `&#xA;` in the file. `react/src/notes/format.ts:137`. *Read; the reviewer reproduced it.*
+- **L63 [OPEN]** Searching again during a retrieval disables every Retrieve button with nothing saying why.
+  `react/src/pages/core/informatics/Studies.tsx:42`. *Read.*
+- **L64 [OPEN]** The block style box may be unusable from the keyboard: where arrow keys change a closed box at once,
+  the first press sends the cursor back to the text. `react/src/notes/FormatBar.tsx:107`. **Not confirmed** in a
+  browser. *Read.*
+- **L65 [OPEN]** A case exported as Markdown keeps markup that is glued to a web address, so
+  `https://a.test/![x](https://evil.test/p.png)` shows a remote picture in a plain CommonMark reader.
+  `react/src/informatics/caseExport.ts:77`. Fix: end the address at `[` and `]`. *Read; the reviewer reproduced it.*
+- **L66 [OPEN]** A fresh clone has no local `main` now that GitHub's default branch is `evolution`, so both releases
+  stop, the first with the wrong reason. `.claude/skills/squash-funday-to-evolution/SKILL.md:54`,
+  `.claude/skills/squash-evolution-to-main/SKILL.md:44`. Nothing is changed. Fix: create `main` from `origin/main`, as
+  is done for `evolution`. *Read; the reviewer reproduced it on a copy.*
+- **L67 [OPEN]** After a generation is closed, and before `evolution` is force-pushed, a release says to update
+  `evolution` first, which would bring the closed history back (not run).
+  `.claude/skills/squash-funday-to-evolution/SKILL.md:96`. `evolution-backup` holds those commits. Fix: count backups,
+  as `check-remote` does. *Read; the reviewer reproduced the message.*
+- **L68 [OPEN]** The installer's check, and so Workbench Setup, misses an upgrade that only the lockfile records:
+  `npm ls --depth=0` passes with the older version installed. `.dotfiles/install-ubuntu.sh:108`. Fix: compare the
+  versions in `node_modules/.package-lock.json` with the lockfile. *Read; the reviewer reproduced it.*
+- **L69 [OPEN]** `docs-stale.sh` exits 128 with no message when a generated doc is missing, not 1 with `STALE`.
+  `.claude/scripts/docs-stale.sh:48`. *Read; the reviewer reproduced it.*
+- **L70 [OPEN]** Workbench's "API docs" button is on for a server not on loopback, where `/docs` is off and answers
+  `404`. `workbench/src/core/render.ts:107`, `python/src/iamsupercb/fastapi/app.py:70`. *Read; the reviewer reproduced
+  the server's side.*
+- **L71 [OPEN]** The secret scan passes a PGP private key block, an `ASIA…` AWS key, a `ghr_` token and an unquoted
+  `ANTHROPIC_API_KEY=sk-ant-…`. `.claude/scripts/scan-secrets.sh:39`. *Read; the reviewer reproduced it.*
+- **L72 [OPEN]** A hard reset would commit a file that only `.git/info/exclude` keeps out, and a later push publishes
+  it; hooks and local git settings are lost without a word. `.claude/scripts/reset-check.sh:16`. This repository has
+  neither today. Fix: stop on such entries, and name hooks and settings. *Read; the reviewer reproduced the staging on
+  a copy, without running a reset.*
 
 ## Architecture/Doc Consistency
 
@@ -425,6 +592,22 @@ folder. *Read*: confirmed in the source, not run (where a review agent did run i
 - **A10 [FIXED 2026-12-27]** `python/src/solitude/README.md:150` says requests wait while "Stop?" is open. Since L10
   they are answered. *Read; the reviewer reproduced it.*
   *Fixed:* The line says they are still answered.
+- **A11 [OPEN]** `react/README.md:28` says how each list was left is kept until a reload or another profile; it is lost
+  on leaving the Archives page. *Read; the reviewer reproduced it.*
+- **A12 [OPEN]** `python/src/multitude/README.md:52` says others get `403` for settings, but everyone signed in reads the
+  Informatics and Sectra connection settings. `DECISIONS.md` records neither that nor the open `unseal` route. *Read.*
+- **A13 [OPEN]** `docs/DECISIONS.md:119` says the Rich editor has no slash menu; it has one
+  (`react/src/notes/rich.ts:283`). *Read.*
+- **A14 [OPEN]** `DECISIONS.md` and `REQUIREMENTS.md` have nothing on the Sectra or Informatics work of `v0.3.0` and
+  `v0.4.0`. `pdfmake` is missing from the list of dependencies and licences (`docs/DECISIONS.md:182`), and the build
+  ships its Roboto font, which `dist/THIRD-PARTY-LICENSES.md` does not mention. *Read.*
+- **A15 [OPEN]** In the generated documents: `docs/ARCHITECTURE.md:1070` says vendors are set on the profile's Config
+  page, which is read-only; `:790` calls every rejection permanent, though the association limit's is transient
+  (`python/src/iamsupercb/dicom/scp/server.py:480`); `docs/IMPLEMENTATION_PROMPTS.md:96` makes profile names the
+  owner's, and everyone signed in can list them. Fix at the next `/reverse-engineer-repo`. *Read.*
+- **A16 [OPEN]** With `evolution` as the default branch, pull requests and web edits land there, while
+  `.claude/skills/squash-evolution-to-main/SKILL.md:56` counts on nothing reaching it but the release, and no skill
+  brings such a commit back to `funday`. The guards stop safely. *Read.*
 
 ## Simplification/Efficiency
 
@@ -449,6 +632,22 @@ folder. *Read*: confirmed in the source, not run (where a review agent did run i
 - **E6 [FIXED 2026-12-26]** Two upload paths with different guarantees (`richPicture`, `addPictures`); sending the Rich one through
   `arrivals.ts` too would fix M10.
   *Fixed:* Both paths now keep a picture's link when its editor is gone. They are still two paths.
+- **E7 [OPEN]** Code that serves no vendor takes things from vendor modules: `python/src/iamsupercb/informatics/_store.py:12`
+  the Sectra character rule, and the Informatics routes `Who`, `readable_settings` and `pacs_user` from
+  `python/src/iamsupercb/fastapi/api/profiles/vendors/common.py`. `Who` is also declared again in three route files. *Read.*
+- **E8 [OPEN]** Written twice or more: the sender and remote of a connection
+  (`python/src/iamsupercb/dicom/connection.py:87`, `python/src/iamsupercb/informatics/query.py:177`), the seven `scu`
+  filters (five times, the reviewer's count), `_value` and `_identifier` in the two Informatics stores, and
+  `KEY_BYTE_LENGTH`. *Read.*
+- **E9 [OPEN]** In `react/`: the Informatics and Sectra status pages have the same shape, `useSettled` is written twice,
+  and two pages count late answers by hand. A shared counter would also serve L60. *Read.*
+- **E10 [OPEN]** A web delete or move looks for each instance through every series folder, in one request: with 2,000
+  other series, moving 100 took 6.8 s. `python/src/iamsupercb/dicom/repo/transfer.py:47`. E3 rejected a stored record of
+  where instances are; the listing already holds the paths. *Read; the reviewer measured it.*
+- **E11 [OPEN]** Each frame drawn and each download reads the whole file into memory.
+  `python/src/iamsupercb/fastapi/api/profiles/dicom.py:242`, `:251`. *Read.*
+- **E12 [OPEN]** A search holds every match before cutting to 1,000, and each teaching list or new file parses all of
+  them. `python/src/iamsupercb/dicom/scu/find.py:46`, `python/src/iamsupercb/informatics/teaching.py:265`. *Read.*
 
 ## Test Coverage Gaps
 
@@ -481,3 +680,15 @@ folder. *Read*: confirmed in the source, not run (where a review agent did run i
 - **T10 [FIXED 2026-12-27]** No test signs in again after building the Microsoft client failed, so nothing would catch a lock left
   held (`python/src/iamsupercb/fastapi/auth/methods/msal.py:97`). *Read.*
   *Fixed:* A test signs in again after a failed connection; it fails when the lock is left held.
+- **T11 [FIXED 2026-12-30]** No notes test uses a data folder reached through a link. This hid M25.
+  *Fixed:* Notes are saved through a linked data folder and a linked notes folder, and shared through one.
+- **T12 [FIXED 2026-12-30]** No test sends a non-ASCII `scu` filter, stores from a folder with a linked subfolder, or
+  draws an image whose window is in its functional groups. This hid M26 to M28.
+  *Fixed:* Each of the three has a test.
+- **T13 [OPEN]** The listener settings components and teaching delete have no component test. (Late deletes, moves and
+  note changes, and a changed case form, are tested since 2026-12-30.)
+- **T14 [OPEN]** No test signs in a user listed by both claims (L58), or holds which routes are the owner's in one table,
+  so a new profile route could miss its check. (A long list and many unknown keys are tested since 2026-12-30.)
+- **T15 [OPEN]** Closing a generation with a reset to the skeletons deletes `python/tests/test_release_scripts.py`, which
+  the `skeleton` tag lacks: the only test of `.claude/scripts` and `.dotfiles`, both kept.
+- **T16 [OPEN]** No test runs what `bump-version.sh` writes, or the close of a generation in `release.sh`.

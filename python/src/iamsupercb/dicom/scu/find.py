@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 from iamsupercb.dicom import status
 from iamsupercb.dicom.repo import files
-from iamsupercb.dicom.scu.association import Remote, open_association
+from iamsupercb.dicom.scu.association import Remote, declare_characters, open_association
 from iamsupercb.dicom.scu.settings import ScuSettings
 from iamsupercb.dicom.sop_classes import LEVEL_KEYS, check_level, resolve_query_uid
 
@@ -33,6 +33,7 @@ def c_find(
         if keyword not in identifier:
             setattr(identifier, keyword, "")
     identifier.QueryRetrieveLevel = level
+    declare_characters(identifier)
     found, code, unreadable = [], None, False
     with open_association(settings, remote, [build_context(sop_class)], calling) as association:
         for response, match in association.send_c_find(identifier, sop_class):

@@ -45,10 +45,10 @@ export function Studies({
   onSearch: (search: Search) => void
   table: Table
 }) {
-  const { sort, descending, page, size } = table
+  const { sort, descending, page, size, late } = table
   const body = { ...useSettled(search), sort, descending, page, size }
   const found = useApiResource(
-    `studies ${profile} ${JSON.stringify(body)}`,
+    `studies ${profile} ${JSON.stringify(body)} ${late}`,
     // In the body: a patient's name in an address would be kept by logs.
     () => api<Found>('archiveStudies', { params: { profile }, body }),
     `studies ${profile}`,

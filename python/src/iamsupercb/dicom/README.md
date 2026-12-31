@@ -13,7 +13,7 @@ DICOM: one archive per profile, lossless conversion, drawing, and asking and bei
 | `render` | A frame as an image (needs the `imaging` extra) |
 | `tls` | Server and client contexts, TLS 1.2 or later |
 | `remote` | AE titles, allowed callers and destinations |
-| `connection`, `connection_cli` | A profile's connection to another system, as informatics and each vendor keep one: its settings and C-ECHO, and their `settings` and `status` commands |
+| `connection`, `connection_cli` | A profile's connection to another system, as informatics and Sectra keep one: its settings and C-ECHO, and their `settings` and `status` commands |
 | `sop_classes`, `status`, `transfer_syntaxes` | The constants of the standard, and naming a transfer syntax |
 | `errors` | What these modules raise, with messages that hold no patient data or path |
 | `netlog` | Stops `pydicom` and `pynetdicom` from logging, as their messages can name a patient |
@@ -241,8 +241,8 @@ end is the last one. Each list is sorted by:
 | Tags | `tag`, `name`, `vr`, `value` |
 
 Rows with no value come last either way. `total` counts the rows of the list, `all` every study whatever is searched
-for, and `left_out` the files that can't be listed. A page costs what the whole list does: the index is read and checked against
-the files each time.
+for, and `left_out` the files that can't be listed. A page costs what the whole list does: the index is read and checked
+against the files each time.
 
 A study, series or instance is named by its UID and nothing else: anything but digits and dots is refused, so no
 address is a wildcard. Deleting can't be undone. Deletes, copies and moves are logged with who, the profile and how

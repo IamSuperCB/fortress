@@ -19,9 +19,13 @@ ENV = "IAMSUPERCB_VENDORS_SECTRA_"
 
 
 def test_each_vendor_names_itself_and_its_document():
-    assert list(VENDORS) == ["sectra"]
-    for name, settings in VENDORS.items():
-        assert (settings.vendor, settings.document) == (name, f"vendor_{name}")
+    documents_of = {name: settings.document for name, settings in VENDORS.items()}
+    assert documents_of == {
+        "sectra": "vendor_sectra",
+        "philips": "vendor_philips_hue",
+        "lutron": "vendor_lutron_caseta",
+    }
+    assert all(settings.vendor == name for name, settings in VENDORS.items())
 
 
 def test_no_vendor_is_on_until_a_profile_says_so_and_asking_creates_nothing():
@@ -40,7 +44,10 @@ def test_each_profile_switches_its_own_vendors_on():
 @pytest.mark.parametrize(
     ("value", "problem"),
     [
-        ({"enabled": ["secret-name"]}, "names a vendor there isn't: they are sectra"),
+        (
+            {"enabled": ["secret-name"]},
+            "names a vendor there isn't: they are sectra, philips, lutron",
+        ),
         ({"enabled": ["sectra", "sectra"]}, "lists a vendor twice"),
         ({"enabled": "sectra"}, "enabled"),
         ({"vendors": []}, "vendors"),

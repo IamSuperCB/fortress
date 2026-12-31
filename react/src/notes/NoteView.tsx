@@ -11,6 +11,7 @@ import type { ClipboardEvent, KeyboardEvent } from 'react'
 
 import { api, ApiError, messageOf } from '../api.ts'
 import { Notice } from '../Notice.tsx'
+import { useUp } from '../useUp.ts'
 import {
   arrived,
   isUploading,
@@ -193,14 +194,8 @@ export function NoteView({
     run(async () => setNote(await call<Note>('Checkout', { body: asked })))
   const checkIn = () => run(async () => setNote(await call<Note>('Checkin', { body: asked })))
 
-  /** Whether this view is still on the page. A save it asked for can end after it has left. */
-  const up = useRef(false)
-  useEffect(() => {
-    up.current = true
-    return () => {
-      up.current = false
-    }
-  }, [])
+  // What this view asks of the server can end after it has left.
+  const up = useUp()
 
   /** What a save stored takes the place of the text that was sent. What was typed since stays. */
   function settle(saved: Note, sent: Draft) {
@@ -256,7 +251,7 @@ export function NoteView({
     void run(async () => {
       await call('Delete', { query })
       forget()
-      onMoved(null)
+      if (up.current) onMoved(null)
     })
   }
 
@@ -264,7 +259,7 @@ export function NoteView({
     const next = visibility === 'private' ? 'shared' : 'private'
     void run(async () => {
       await call('Visibility', { body: { path, visibility: next } })
-      onMoved({ path, visibility: next })
+      if (up.current) onMoved({ path, visibility: next })
     })
   }
 

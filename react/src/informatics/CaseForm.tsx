@@ -1,8 +1,16 @@
-import { useState, type ChangeEvent, type FormEvent } from 'react'
+import { useState, useSyncExternalStore, type ChangeEvent, type FormEvent } from 'react'
 
 import { Notice } from '../Notice.tsx'
 import { DEFAULTS } from '../vendors/sectra/launch.ts'
-import { canSaveCase, IDENTIFIERS, PICK_LISTS, WRITE_UP, type CaseValues } from './teaching.ts'
+import { caseDrafts } from './caseDrafts.ts'
+import {
+  canSaveCase,
+  DISCARD_CASE,
+  IDENTIFIERS,
+  PICK_LISTS,
+  WRITE_UP,
+  type CaseValues,
+} from './teaching.ts'
 import { Toggle } from './Toggle.tsx'
 import type { TeachingOptions } from './types.ts'
 
@@ -12,6 +20,7 @@ const HINTS: Partial<Record<keyof CaseValues, string>> = DEFAULTS
 export function CaseForm({
   label,
   options,
+  draft,
   initial,
   busy,
   hideIdentifiers,
@@ -22,6 +31,8 @@ export function CaseForm({
   /** What the form does, which is also its button. */
   label: string
   options: TeachingOptions
+  /** Where what is typed is kept while the case isn't saved. */
+  draft: string
   initial: CaseValues
   busy: boolean
   /** Behind a button, when changing a case that has them. */
@@ -31,7 +42,10 @@ export function CaseForm({
   onSave: (values: CaseValues) => void
   onCancel?: () => void
 }) {
-  const [values, setValues] = useState(initial)
+  const kept = useSyncExternalStore(caseDrafts.subscribe, () => caseDrafts.get(draft))
+  const values = kept?.values ?? initial
+  // What is typed during a save is not in it, and is dropped with the rest when it ends.
+  const locked = busy || kept?.saving === true
   const [identifiers, setIdentifiers] = useState(!hideIdentifiers)
   const identifiersId = onCancel ? 'edit-identifiers' : 'add-identifiers'
 
@@ -39,12 +53,20 @@ export function CaseForm({
     name,
     value: values[name],
     onChange: (event: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
-      setValues({ ...values, [name]: event.target.value }),
+      caseDrafts.type(draft, { ...values, [name]: event.target.value }, initial),
   })
+  // Read-only and not disabled, so that the cursor stays where it is.
+  const typed = (name: keyof CaseValues) => ({ ...field(name), readOnly: locked })
 
   function submit(event: FormEvent) {
     event.preventDefault()
     onSave(values)
+  }
+
+  function cancel() {
+    if (kept && !window.confirm(DISCARD_CASE)) return
+    caseDrafts.forget(draft)
+    onCancel?.()
   }
 
   return (
@@ -55,16 +77,16 @@ export function CaseForm({
       </p>
       <label>
         Title
-        <input required maxLength={200} {...field('title')} />
+        <input required maxLength={200} {...typed('title')} />
       </label>
       <label>
         Diagnosis
-        <input maxLength={200} {...field('diagnosis')} />
+        <input maxLength={200} {...typed('diagnosis')} />
       </label>
       {PICK_LISTS.map(([name, text]) => (
         <label key={name}>
           {text}
-          <select {...field(name)}>
+          <select {...field(name)} disabled={locked}>
             <option value="">Not given</option>
             {options[name].map((choice) => (
               <option key={choice} value={choice}>
@@ -76,12 +98,12 @@ export function CaseForm({
       ))}
       <label>
         Tags
-        <input placeholder="separated by commas" {...field('tags')} />
+        <input placeholder="separated by commas" {...typed('tags')} />
       </label>
       {WRITE_UP.map(([name, text]) => (
         <label key={name}>
           {text}
-          <textarea rows={3} maxLength={4000} {...field(name)} />
+          <textarea rows={3} maxLength={4000} {...typed(name)} />
         </label>
       ))}
       <fieldset>
@@ -99,7 +121,7 @@ export function CaseForm({
           {IDENTIFIERS.map(([name, text]) => (
             <label key={name}>
               {text}
-              <input autoComplete="off" placeholder={HINTS[name]} {...field(name)} />
+              <input autoComplete="off" placeholder={HINTS[name]} {...typed(name)} />
             </label>
           ))}
           <p className="muted">
@@ -109,11 +131,11 @@ export function CaseForm({
       </fieldset>
       {problem && <Notice kind="error">{problem}</Notice>}
       <div className="actions">
-        <button type="submit" disabled={busy || !canSaveCase(values)}>
+        <button type="submit" disabled={locked || !canSaveCase(values)}>
           {label}
         </button>
         {onCancel && (
-          <button type="button" onClick={onCancel}>
+          <button type="button" disabled={locked} onClick={cancel}>
             Cancel
           </button>
         )}

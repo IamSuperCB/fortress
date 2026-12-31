@@ -219,7 +219,7 @@ button.link {
 .body {
   grid-row: 3;
   display: grid;
-  grid-template-columns: 12rem minmax(0, 1fr);
+  grid-template-columns: 15rem minmax(0, 1fr);
 }
 
 nav {
@@ -721,6 +721,52 @@ label.check {
   margin: 0;
 }
 
+/* A line of Home Automation: the name of a room, light, fan or shade, and what sets it. */
+.lamp {
+  display: flex;
+  flex-wrap: wrap;
+  flex: 1;
+  align-items: center;
+  gap: 0.4rem 0.75rem;
+  /* As tall with no button, so the lines of a list are even. */
+  min-height: 2.25rem;
+}
+
+.lamp > :first-child {
+  flex: 1 1 8rem;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.lamp input[type='range'] {
+  flex: 0 1 12rem;
+  padding: 0;
+  background: none;
+  border: 0;
+  accent-color: var(--accent);
+}
+
+.lamp .percent {
+  min-width: 3rem;
+  text-align: right;
+  color: var(--muted);
+}
+
+.lamp .buttons {
+  display: flex;
+  gap: 0.3rem;
+}
+
+button[role='switch'] {
+  min-width: 3.5rem;
+}
+
+button[role='switch'][aria-checked='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
 /* A button that shows and hides what follows it. */
 .disclosure {
   margin-bottom: 0.6rem;
@@ -838,5 +884,15 @@ dialog::backdrop {
 
   .rich .milkdown .ProseMirror {
     padding-right: 1rem;
+  }
+
+  /* The name and the switch stay together, and the slider goes under them. */
+  .lamp input[type='range'] {
+    order: 1;
+    flex: 1 1 calc(100% - 5rem);
+  }
+
+  .lamp .percent {
+    order: 1;
   }
 }

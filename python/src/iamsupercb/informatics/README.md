@@ -116,7 +116,9 @@ studies**. What is typed there stays in the page: it is not put in the browser's
 browser is asked not to remember it.
 
 **Find studies** searches, has the archive send a study, and links to it in **DICOM Archives**. The last search and
-its results are still there on the way back, until you sign out or reload. One study is retrieved at a time.
+its results are still there on the way back, until you sign out or reload. One study is retrieved at a time. **Echo**
+there sends the archive a C-ECHO and says whether it answered: not that it allows a search, or that a retrieval will
+arrive.
 
 **Launch**, from a worklist or a case, is there when the profile has [Sectra](../vendors/README.md) switched on: it
 opens the viewer in a tab. With **Reuse the viewer tab** every launch goes to the same tab. A browser allows that

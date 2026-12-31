@@ -6,9 +6,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from iamsupercb.dicom import status
-from iamsupercb.dicom.errors import DicomError, InvalidValueError
+from iamsupercb.dicom.errors import DicomError, InvalidQueryError, InvalidValueError
 from iamsupercb.dicom.netlog import quiet
 from iamsupercb.dicom.remote import validate_ae_title
+from iamsupercb.dicom.repo import matching
 from iamsupercb.dicom.scu.settings import ScuSettings
 from iamsupercb.dicom.tls import build_client_context
 
@@ -55,6 +56,28 @@ def resolve_remote(
     if not host or not 1 <= port <= 65535:
         raise InvalidValueError("a remote needs a host and a port from 1 to 65535")
     return Remote(host, port, title)
+
+
+def declare_characters(identifier: "Dataset") -> None:
+    """Name the character set of a query that holds more than ASCII, so that it arrives as typed
+    and not with a `?` for each letter, which would be matched as any one."""
+    if "SpecificCharacterSet" in identifier:
+        return
+    text = "".join(
+        value
+        for element in identifier.iterall()
+        if element.VR != "SQ"
+        for value in matching.values(element.value)
+    )
+    if text.isascii():
+        return
+    try:
+        text.encode()
+    except UnicodeEncodeError:  # such as an argument whose bytes are not UTF-8
+        raise InvalidQueryError("a filter holds what is not text") from None
+    # Latin-1 where it will do, which more systems know than UTF-8.
+    latin = all(ord(letter) < 256 for letter in text)
+    identifier.SpecificCharacterSet = "ISO_IR 100" if latin else "ISO_IR 192"
 
 
 def _explain(association: "Association", remote: Remote) -> DicomError:

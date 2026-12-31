@@ -41,6 +41,12 @@ change the listener.
 [As in `solitude`](../solitude/README.md#informatics). Over the web everyone signed in has worklists of their own and
 shares the teaching files, but only the server's own account may search the archive and retrieve from it.
 
+## Home Automation
+
+[As in `solitude`](../solitude/README.md#home-automation). Over the web everyone signed in may see, switch and move
+what a profile's hubs have. Pairing and changing a hub's settings are done on the command line, which is the server's
+own account. The server's log says who changed which ID.
+
 ## Vendors
 
 [As in `solitude`](../solitude/README.md#vendors). Over the web everyone signed in may use a vendor the profile has

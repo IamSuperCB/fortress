@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from datetime import datetime
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from iamsupercb.fastapi.api.profiles.scope import Profile
 from iamsupercb.fastapi.api.profiles.vendors.common import Who
@@ -58,6 +58,10 @@ class CaseBody(CaseFields):
     """A case as its author gives it: a title, a patient and/or an accession, and the write-up."""
 
     model_config = ConfigDict(extra="forbid")
+
+    #: Room for more than a case keeps, so that the refusal of those names that limit. A list
+    #: without one is checked item by item, with a problem for each that is wrong.
+    tags: list[str] = Field([], max_length=100)
 
 
 class TeachingFileView(BaseModel):

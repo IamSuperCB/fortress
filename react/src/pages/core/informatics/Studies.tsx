@@ -1,4 +1,4 @@
-import { Fragment, useSyncExternalStore, type FormEvent } from 'react'
+import { Fragment, useState, useSyncExternalStore, type FormEvent } from 'react'
 
 import { api } from '../../../api.ts'
 import { session } from '../../../auth.ts'
@@ -10,7 +10,9 @@ import {
   type Retrieval,
   type SearchForm,
 } from '../../../informatics/find.ts'
-import type { Found, FoundStudy } from '../../../informatics/types.ts'
+import type { Found, FoundStudy, Reach } from '../../../informatics/types.ts'
+import { ReachNotice } from '../../../ReachNotice.tsx'
+import { useAction } from '../../../useAction.ts'
 
 const finder = createFinder(api)
 // What was found is for who searched: it goes with the session.
@@ -31,6 +33,31 @@ const DATES: Box[] = [
   ['from', 'Study date from', ''],
   ['to', 'to', ''],
 ]
+
+/** Whether the archive answers now, which is asked only when the button is pressed. */
+function Echo({ profile }: { profile: string }) {
+  const [reach, setReach] = useState<Reach>()
+  const { busy, problem, run } = useAction(() => {})
+
+  function echo() {
+    // The answer of before is not this attempt's.
+    setReach(undefined)
+    void run(async () => setReach(await api<Reach>('informaticsStatus', { params: { profile } })))
+  }
+
+  return (
+    <>
+      <div className="adding">
+        <button type="button" disabled={busy} onClick={echo}>
+          Echo
+        </button>
+        {busy && <span className="muted">Sending a C-ECHO…</span>}
+      </div>
+      {problem && <Notice kind="error">{problem}</Notice>}
+      {reach && <ReachNotice {...reach} />}
+    </>
+  )
+}
 
 /** Search the archive a profile names, and have it send a study into the profile's own. */
 export function Studies({ profile }: { profile: string }) {
@@ -177,6 +204,7 @@ export function Studies({ profile }: { profile: string }) {
         Searches the archive that {profile} names under Informatics. Retrieve has it send a study
         into this profile’s DICOM archive, which needs this server’s DICOM listener running.
       </p>
+      <Echo profile={profile} />
       <form className="card" aria-label="Find studies" onSubmit={search}>
         {boxes('text', TYPED)}
         {boxes('date', DATES)}

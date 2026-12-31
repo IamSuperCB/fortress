@@ -5,16 +5,17 @@ The single-user app. It has the same commands as `multitude` and keeps its own d
 Run these from `python/`:
 
 ```bash
-uv run solitude status            # the operating system and account
-uv run solitude paths             # where the data is
-uv run solitude overview          # folders and document names, as JSON
-uv run solitude profile list      # also: current, create, clone, delete, reset
-uv run solitude config list       # the profile's documents; also: show NAME, set NAME
-uv run solitude core config list  # the documents shared by every profile
-uv run solitude notes list        # see Notes below
-uv run solitude dicom syntaxes    # see DICOM below
-uv run solitude informatics status      # see Informatics below
-uv run solitude vendors sectra status   # see the vendors README
+uv run solitude status                 # the operating system and account
+uv run solitude paths                  # where the data is
+uv run solitude overview               # folders and document names, as JSON
+uv run solitude profile list           # also: current, create, clone, delete, reset
+uv run solitude config list            # the profile's documents; also: show NAME, set NAME
+uv run solitude core config list       # the documents shared by every profile
+uv run solitude notes list             # see Notes below
+uv run solitude dicom syntaxes         # see DICOM below
+uv run solitude informatics status     # see Informatics below
+uv run solitude home show              # see Home Automation below
+uv run solitude vendors sectra status  # see Vendors below
 ```
 
 `--profile NAME` (`-p`) goes before the command and picks the profile; `IAMSUPERCB_PROFILE` does the same.
@@ -110,6 +111,10 @@ uv run solitude config set dicom_scu --json '{"default_remote_host": "pacs.examp
 `completed= failed= warning=`. Each exits 1, with a `[FAIL]` line saying why, unless it succeeded. `get` and `move`
 need what they fetch named exactly (a study, series or instance UID, or a patient ID), without `*` or `?`.
 
+`store` does not go into a folder that is a link: it names it and counts it as failed, unless what it leads to is
+sent anyway. Name the link itself to send it. A filter beyond ASCII goes with its character set, Latin-1 where that
+will do and else UTF-8.
+
 ### Being called
 
 The listener is off until you turn it on, and then refuses everyone until you list who may call. `solitude serve`
@@ -136,11 +141,35 @@ while `solitude serve` runs with the listener on: they want the same port. The
 server offers this, with worklists and teaching files, to every profile. See the
 [informatics README](../iamsupercb/informatics/README.md).
 
+## Home Automation
+
+`home` switches and moves what a profile's Philips Hue bridge and Lutron Caséta hub have, once each is paired and the
+profile has its vendor on:
+
+```bash
+uv run solitude vendors philips hue pair --host 192.168.1.20    # then press the button on the bridge
+uv run solitude vendors lutron caseta pair --host 192.168.1.30  # then press the button on the back of the hub
+uv run solitude config set vendors --json '{"enabled": ["philips", "lutron"]}'  # keep any other vendor listed
+uv run solitude home show                                       # rooms and what is in them
+uv run solitude home set --room Kitchen --off                   # or --light NAME, --on, --brightness 1..100
+uv run solitude home scene Relax                                # --room where several rooms have one
+uv run solitude home fan "Ceiling fan" low                      # off, low, medium, medium-high or high
+uv run solitude home shade Blind 40                             # open, close, stop, or 0 (closed) to 100 (open)
+```
+
+The web server offers the same to everyone signed in, under `/api/profiles/{profile}/home` and on the web UI's **Home
+Automation** pages. See the [home README](../iamsupercb/home/README.md).
+
 ## Vendors
 
-`vendors sectra` checks the connection to a Sectra system and makes its Uniview launch URLs, from the profile's
-settings. The web server offers these to a profile that switches Sectra on, which also lets its worklists and
-teaching files launch studies. See the [vendors README](../iamsupercb/vendors/README.md).
+A profile's `vendors` document says which of the three it has on.
+
+- `vendors sectra` checks the connection to a Sectra system and makes its Uniview launch URLs, from the profile's
+  settings. The web server offers these to a profile that has Sectra on, which also lets its worklists and teaching
+  files launch studies.
+- `vendors philips hue` and `vendors lutron caseta` pair with a home's bridge or hub, for Home Automation.
+
+See the [vendors README](../iamsupercb/vendors/README.md).
 
 ## Web server
 
@@ -160,6 +189,8 @@ uv run solitude core config set fastapi --json '{"port": 9000}'
 Before the document exists, `IAMSUPERCB_FASTAPI_<SETTING>` chooses a value; after that only the document counts.
 `set` replaces the whole document, so give every setting that should differ from its default. To let other
 machines in, set `host` and both TLS files: without TLS, passwords and tokens travel in clear text.
+
+A request body is at most 512 KiB, except one that holds a note (about 6 MiB) or a picture (11 MiB).
 
 While the `Stop the solitude server?` question is open, requests are still answered. `SIGTERM` stops the server
 without asking, and so does `kill -INT` on a server in the background. On loopback, the API is described at `/docs`.

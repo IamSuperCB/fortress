@@ -3,6 +3,8 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { api } from './api.ts'
 import { session } from './auth.ts'
 import { ErrorBoundary } from './ErrorBoundary.tsx'
+import { SYSTEMS } from './home/systems.ts'
+import { caseDrafts } from './informatics/caseDrafts.ts'
 import { Loadable } from './Loadable.tsx'
 import { Notice } from './Notice.tsx'
 import { clearDrafts, hasDrafts, LEAVING, userDrafts } from './notes/drafts.ts'
@@ -12,6 +14,8 @@ import { Archives } from './pages/core/dicom/Archives.tsx'
 import { Scp } from './pages/core/dicom/Scp.tsx'
 import { Dicom } from './pages/core/Dicom.tsx'
 import { Health } from './pages/core/Health.tsx'
+import { Rooms } from './pages/core/home/Rooms.tsx'
+import { Home } from './pages/core/Home.tsx'
 import { Studies } from './pages/core/informatics/Studies.tsx'
 import { Teaching } from './pages/core/informatics/Teaching.tsx'
 import { Worklists } from './pages/core/informatics/Worklists.tsx'
@@ -23,6 +27,8 @@ import { Settings } from './pages/core/Settings.tsx'
 import { Config as ProfileConfig } from './pages/profiles/Config.tsx'
 import { Notes as ProfileNotes } from './pages/profiles/Notes.tsx'
 import { Paths as ProfilePaths } from './pages/profiles/Paths.tsx'
+import { Caseta } from './pages/vendors/lutron/Caseta.tsx'
+import { Hue } from './pages/vendors/philips/Hue.tsx'
 import { Launch } from './pages/vendors/sectra/Launch.tsx'
 import { Status } from './pages/vendors/sectra/Status.tsx'
 import { Validate } from './pages/vendors/sectra/Validate.tsx'
@@ -35,8 +41,8 @@ import { ThemeSwitch } from './ThemeSwitch.tsx'
 import { pageTitle } from './title.ts'
 import { useApiResource, type Resource } from './useApiResource.ts'
 import { goTo, useRoute } from './useRoute.ts'
-import { SectraOff } from './vendors/sectra/SectraOff.tsx'
 import type { Vendors } from './vendors/types.ts'
+import { VendorOff } from './vendors/VendorOff.tsx'
 
 interface Principal {
   subject: string
@@ -58,6 +64,10 @@ const NAMES: Record<string, string> = {
   worklists: 'Worklists',
   teaching: 'Teaching files',
   studies: 'Find studies',
+  home: 'Home Automation',
+  ...Object.fromEntries(Object.entries(SYSTEMS).map(([page, { title }]) => [page, title])),
+  lutron: 'Lutron Caséta',
+  philips: 'Philips Hue',
   sectra: 'Sectra',
   launch: 'Launch',
   validate: 'Validate',
@@ -69,7 +79,7 @@ const OWNER_ONLY = ['studies']
 /** Whether a page is of one profile: the one in its address, else the one picked. */
 function ofProfile({ section, page, sub }: Omit<Route, 'params'>): boolean {
   if (section === 'profile' || section === 'vendors') return true
-  return page === 'informatics' || sub === 'archives'
+  return page === 'informatics' || page === 'home' || sub === 'archives'
 }
 
 export function App() {
@@ -81,7 +91,7 @@ export function App() {
     const ask = (event: BeforeUnloadEvent) => {
       // Told from here: an editor's own `beforeunload` listener would be called after this one.
       window.dispatchEvent(new window.Event(LEAVING))
-      if (hasDrafts(sessionStorage)) event.preventDefault()
+      if (hasDrafts(sessionStorage) || caseDrafts.any()) event.preventDefault()
     }
     window.addEventListener('beforeunload', ask)
     return () => window.removeEventListener('beforeunload', ask)
@@ -92,9 +102,17 @@ export function App() {
 
 /** End the session, asking first if that would lose text. */
 async function signOut(user: string | undefined) {
-  if (user && userDrafts(sessionStorage, user).length) {
-    if (!window.confirm('You have unsaved text in notes. Sign out and discard it?')) return
+  const notes = user !== undefined && userDrafts(sessionStorage, user).length > 0
+  const cases = user !== undefined && caseDrafts.any(user)
+  if (user && (notes || cases)) {
+    const what = !cases
+      ? 'unsaved text in notes'
+      : notes
+        ? 'unsaved text in notes and in a teaching case'
+        : 'an unsaved teaching case'
+    if (!window.confirm(`You have ${what}. Sign out and discard it?`)) return
     clearDrafts(sessionStorage, user)
+    caseDrafts.forgetUser(user)
   }
   const tokens = session.get().tokens
   session.clear()
@@ -245,7 +263,14 @@ function Page({
     return (
       <Loadable resource={vendors}>
         {(found) => (
-          <Sectra key={profile} app={app} profile={profile} sub={route.sub} vendors={found} />
+          <OfVendor
+            key={profile}
+            app={app}
+            profile={profile}
+            page={route.page}
+            sub={route.sub}
+            vendors={found}
+          />
         )}
       </Loadable>
     )
@@ -280,11 +305,23 @@ function Page({
             <OfInformatics
               key={profile}
               app={app}
+              user={user}
               profile={profile}
               sub={route.sub}
               vendors={found}
             />
           )}
+        </Loadable>
+      )
+    case 'home':
+      if (!profile) return <p className="muted">Loading the profiles…</p>
+      return (
+        <Loadable resource={vendors}>
+          {({ enabled }) => {
+            if (!route.sub) return <Home key={profile} profile={profile} enabled={enabled} />
+            const at = { app, profile, enabled, system: SYSTEMS[route.sub]! }
+            return <Rooms key={`${profile}/${route.sub}`} {...at} />
+          }}
         </Loadable>
       )
     default:
@@ -296,23 +333,23 @@ function Page({
  * over. */
 function OfInformatics({
   app,
+  user,
   profile,
   sub,
   vendors: { enabled, owner },
 }: {
   app: string
+  user: string
   profile: string
   sub: string | undefined
   vendors: Vendors
 }) {
-  // Launching is Sectra's, so it needs the profile to have that on.
-  const launches = enabled.includes('sectra')
   if (sub === 'worklists') {
-    return (
-      <Worklists app={app} profile={profile} owner={owner} launches={launches} />
-    )
+    return <Worklists app={app} profile={profile} owner={owner} enabled={enabled} />
   }
-  if (sub === 'teaching') return <Teaching app={app} profile={profile} launches={launches} />
+  if (sub === 'teaching') {
+    return <Teaching app={app} user={user} profile={profile} enabled={enabled} />
+  }
   if (sub === 'studies') {
     // The server refuses anyone else; this says so before a form is filled in.
     if (!owner) return <Notice>Only the server’s own account can search the archive.</Notice>
@@ -321,20 +358,26 @@ function OfInformatics({
   return <Informatics profile={profile} owner={owner} />
 }
 
-/** A Sectra page, made anew for another profile, as those of Informatics are. */
-function Sectra({
+/** A vendor's page, made anew for another profile, as those of Informatics are. */
+function OfVendor({
   app,
   profile,
+  page,
   sub,
   vendors: { enabled, owner },
 }: {
   /** The command that switches it on. */
   app: string
   profile: string
+  page: string
   sub: string | undefined
   vendors: Vendors
 }) {
-  if (!enabled.includes('sectra')) return <SectraOff app={app} profile={profile} />
+  if (!enabled.includes(page)) {
+    return <VendorOff app={app} profile={profile} vendor={page} enabled={enabled} />
+  }
+  if (page === 'lutron') return <Caseta profile={profile} owner={owner} />
+  if (page === 'philips') return <Hue profile={profile} owner={owner} />
   if (sub === 'launch') return <Launch profile={profile} owner={owner} />
   if (sub === 'validate') return <Validate profile={profile} />
   return <Status profile={profile} owner={owner} />

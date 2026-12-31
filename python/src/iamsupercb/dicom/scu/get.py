@@ -7,6 +7,7 @@ from iamsupercb.dicom import receive
 from iamsupercb.dicom.scu.association import (
     Outcome,
     Remote,
+    declare_characters,
     open_association,
     tally_suboperations,
 )
@@ -48,6 +49,7 @@ def c_get(
     sop_class = resolve_query_uid(model, "get")
     identifier = deepcopy(query)
     identifier.QueryRetrieveLevel = check_level(level, model)
+    declare_characters(identifier)
     contexts, roles = _storage_contexts(resolve_transfer_syntaxes(settings.transfer_syntaxes))
     with open_association(
         settings,

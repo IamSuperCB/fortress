@@ -71,6 +71,52 @@ def _voi_table(dataset: "Dataset", values: Any) -> Any:
     return numpy.clip(apply_voi(within, holder) / (2**bits - 1), 0, 1)
 
 
+#: What a functional group may hold in place of the image's own tags, by its sequence.
+_FRAME_GROUPS = {
+    "PixelValueTransformationSequence": ("RescaleSlope", "RescaleIntercept"),
+    "FrameVOILUTSequence": ("WindowCenter", "WindowWidth", "VOILUTFunction"),
+}
+#: The image's own tags that say how its values are shown.
+_SHOWN_BY = (
+    "ModalityLUTSequence",
+    "RescaleSlope",
+    "RescaleIntercept",
+    "VOILUTSequence",
+    "WindowCenter",
+    "WindowWidth",
+    "VOILUTFunction",
+)
+
+
+def _for_frame(dataset: "Dataset", frame: int) -> "Dataset":
+    """What says how a frame's values are shown. An enhanced image keeps its rescale and window in
+    functional groups, one shared by all frames and one of each frame, and not at the top."""
+    from pydicom.dataset import Dataset
+
+    found = []
+    for keyword, index in (
+        ("SharedFunctionalGroupsSequence", 0),
+        ("PerFrameFunctionalGroupsSequence", frame),
+    ):
+        groups = dataset.get(keyword) or []
+        if index < len(groups):
+            for sequence, keywords in _FRAME_GROUPS.items():
+                if items := groups[index].get(sequence):
+                    found.append((items[0], keywords))
+    if not found:
+        return dataset
+    holder = Dataset()
+    holder.file_meta = dataset.file_meta
+    for keyword in _SHOWN_BY:
+        if keyword in dataset:
+            holder[keyword] = dataset[keyword]
+    for item, keywords in found:  # the frame's own comes after the shared one, so it wins
+        for keyword in keywords:
+            if keyword in item:
+                holder[keyword] = item[keyword]
+    return holder
+
+
 def _gray(dataset: "Dataset", array: Any, window: tuple[float, float] | None) -> Any:
     """A grayscale frame as 0 to 1: the modality LUT, then a window."""
     from pydicom.pixels import apply_modality_lut
@@ -135,7 +181,7 @@ def render_frame(
             return images.fromarray((array >> shift).astype("uint8"))
         if photometric not in _GRAY:
             raise DicomError(f"{photometric} images can't be drawn")
-        shade = _gray(dataset, array, window)
+        shade = _gray(_for_frame(dataset, frame), array, window)
         if photometric == "MONOCHROME1":
             shade = 1 - shade
         return images.fromarray(numpy.round(shade * 255).astype("uint8"))

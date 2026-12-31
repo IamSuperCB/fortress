@@ -16,8 +16,8 @@ The development server needs its app running (`uv run solitude serve` in `python
 
 ## What it shows
 
-- **Core:** Health, Settings, OS, Paths, Config, Notes, DICOM and Informatics. DICOM leads to its own pages: **SCP**,
-  the listener with its settings and AE titles, and **Archives**.
+- **Core:** Health, Settings, OS, Paths, Config, Notes, DICOM, Informatics and Home Automation. DICOM leads to its own
+  pages: **SCP**, the listener with its settings and AE titles, and **Archives**.
 - **DICOM Archives**, of the profile picked in the sidebar: its studies, their series and instances, an instance's
   image and tags. A study, series or instance can be downloaded or deleted, and a study or series copied or moved to
   another profile. The boxes above the studies (patient name and ID, accession number, modality and date) match part
@@ -29,13 +29,24 @@ The development server needs its app running (`uv run solitude serve` in `python
 - **Informatics**, of the profile picked in the sidebar: it shows the archive studies are found in and whether it
   answers, and has **Worklists** (your own lists of studies), **Teaching files** (cases shared by everyone using the
   profile, exported as Markdown, PDF or JSON without their identifiers) and **Find studies** (search the archive and
-  retrieve a study into the profile's DICOM archive). See
+  retrieve a study into the profile's DICOM archive). **Echo** on Find studies sends the archive a C-ECHO and says
+  whether it answered, which does not show that a retrieval will arrive. See
   [In the web UI](../python/src/iamsupercb/informatics/README.md#in-the-web-ui).
+- A teaching case being written is kept while the app is open, also on another page or profile: its fields are
+  there on the way back, and a changed case is marked **unsaved** in the list. It holds identifiers, so it is kept in
+  memory only. Cancel, Sign out and closing or reloading the tab ask before dropping it, and the fields are locked
+  while it is saved.
+- **Home Automation**, of the profile picked in the sidebar, for everyone signed in: an overview of the rooms of its
+  home systems, each with a switch. **Philips Hue rooms** and **Lutron Caséta rooms** under it dim, recall scenes and
+  switch single lights; Caséta's also sets fans and moves shades. See
+  [In the web UI](../python/src/iamsupercb/home/README.md#in-the-web-ui).
+- What ends after you have moved on, such as a long delete or move, is told where you now are and takes you nowhere.
 - **Profile**, for the one chosen: Paths, Config and Notes.
 - **Vendors**, shown when the chosen profile has one switched on. **Sectra** shows what it is set to and whether it
   answers, and has **Launch** (a sealed URL to copy, open or unseal) and **Validate** (every check of a pasted
   launch URL). With Sectra on, worklists and teaching files can launch a study too. See
-  [In the web UI](../python/src/iamsupercb/vendors/README.md#in-the-web-ui).
+  [In the web UI](../python/src/iamsupercb/vendors/README.md#in-the-web-ui). **Philips Hue** and **Lutron Caséta**
+  show what the bridge or hub is set to and whether it answers.
 
 In `multitude`, only the server's own account sees Settings, Paths, Config, DICOM and Find studies, and the folders
 registered for notes.
@@ -78,10 +89,10 @@ registered for notes.
 | `auth.ts`, `api.ts` | The session, and calls with its token, renewed when it runs out |
 | `sync.ts` and `Sync*.tsx` | Telling a tab that it has fallen behind the server |
 | `route.ts` | The page shown, named after `#` in the address |
-| `pages/`, `notes/`, `dicom/`, `informatics/`, `vendors/` | The pages and their parts. A page under DICOM has its own folder in `dicom/`, a vendor in `vendors/` |
+| `pages/`, `notes/`, `dicom/`, `informatics/`, `home/`, `vendors/` | The pages and their parts. A page under DICOM has its own folder in `dicom/`, a vendor in `vendors/` |
 | `useApiResource.ts`, `useAction.ts`, `download.ts` | Reading from the server, changing it, and saving a file |
 | `dom.ts` | A stand-in page for the tests that need a browser's |
-| `served.ts` | The app against a made-up server, for the tests of the pages of Sectra and Informatics |
+| `served.ts` | The app against a made-up server, for the tests of the pages of Sectra, Informatics and Home Automation |
 
 `node --test` runs `.ts` files as they are, but not `.tsx`. So logic that is tested lives in `.ts` files.
 

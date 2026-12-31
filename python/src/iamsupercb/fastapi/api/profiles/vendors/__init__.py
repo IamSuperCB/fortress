@@ -5,12 +5,14 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from iamsupercb.fastapi.api.profiles.scope import Profile
-from iamsupercb.fastapi.api.profiles.vendors import sectra
+from iamsupercb.fastapi.api.profiles.vendors import lutron, philips, sectra
 from iamsupercb.fastapi.api.profiles.vendors.common import Who, readable_settings
 from iamsupercb.fastapi.auth.dependencies import acts_as_owner
 from iamsupercb.vendors.registry import enabled_vendors
 
 router = APIRouter()
+router.include_router(lutron.router, prefix=f"/{lutron.VENDOR}/caseta")
+router.include_router(philips.router, prefix=f"/{philips.VENDOR}/hue")
 router.include_router(sectra.router, prefix=f"/{sectra.VENDOR}")
 
 #: The routes that need no session, to be mounted outside what asks for one.

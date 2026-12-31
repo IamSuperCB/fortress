@@ -155,8 +155,17 @@ def echo(
     typer.echo("[PASS] status=0x0000")
 
 
-def _walk(folder: Path) -> Iterator[Path]:
-    """Every file in a folder, hidden ones aside."""
+def _sent_anyway(link: Path, folder: Path) -> bool:
+    """Whether what a link leads to is in the folder, where the walk finds it without the link."""
+    target, real = Path(os.path.realpath(link)), Path(os.path.realpath(folder))
+    if not target.is_relative_to(real):
+        return False
+    return not any(part.startswith(".") for part in target.relative_to(real).parts)
+
+
+def _walk(folder: Path, unfollowed: list[Path]) -> Iterator[Path]:
+    """Every file in a folder, hidden ones aside. A link to a folder is not gone into, as it may
+    lead anywhere: it is added to `unfollowed`, unless what it leads to is found anyway."""
 
     def refuse(error: OSError) -> None:
         # Skipping it would report success for files that were never sent.
@@ -164,6 +173,8 @@ def _walk(folder: Path) -> Iterator[Path]:
 
     for root, folders, names in os.walk(folder, onerror=refuse):
         folders[:] = sorted(name for name in folders if not name.startswith("."))
+        links = (Path(root, name) for name in folders if os.path.islink(os.path.join(root, name)))
+        unfollowed.extend(link for link in links if not _sent_anyway(link, folder))
         yield from (Path(root, name) for name in sorted(names) if not name.startswith("."))
 
 
@@ -181,10 +192,17 @@ def store(
     with _failures():
         settings, remote = _setup(host, port, remote_ae_title, transfer_syntax)
         wanted: list[Path] = []
+        unfollowed: list[Path] = []
         for path in paths:
             # Not `path.is_dir()`, which raises for a path in a folder that can't be entered.
-            wanted += _walk(path) if os.path.isdir(path) else [path]
+            wanted += _walk(path, unfollowed) if os.path.isdir(path) else [path]
         done = c_store(settings, remote, wanted, local_ae_title)
+    # Counted as failed: what is behind them was not sent.
+    done.total += len(unfollowed)
+    done.failures += [
+        (link, "a link to a folder, which is not followed: name it to send it")
+        for link in unfollowed
+    ]
     for path, reason in done.failures:
         typer.echo(f"[FAIL] {path}: {reason}", err=True)
     if done.error:

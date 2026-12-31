@@ -468,3 +468,11 @@ def test_the_validate_log_says_who_and_how_it_went_but_nothing_of_the_query(capl
     ours = [record.getMessage() for record in caplog.records if record.name.startswith("iamsuper")]
     said = "\n".join(ours)
     assert "P-123" not in said and "ACC-7" not in said and query.partition("=")[2] not in said
+
+
+def test_an_accession_without_its_group_is_refused_beside_a_patient() -> None:
+    client = browser()
+    enable(launch_shared_secret=KEY_B64, launch_url=LAUNCH_URL, mrn_integration_id="MRN_GRP")
+    response = post(client, {**PATIENT, "accession_number": "A-1"})
+    assert response.status_code == 422
+    assert "accession_number is given without acc_no_integration_id" in response.json()["detail"]

@@ -59,6 +59,20 @@ def _informatics_settings() -> Any:
     return InformaticsSettings
 
 
+def _hue_settings() -> Any:
+    """The Philips Hue settings model."""
+    from iamsupercb.vendors.philips.hue.settings import HueSettings
+
+    return HueSettings
+
+
+def _caseta_settings() -> Any:
+    """The Lutron Caséta settings model."""
+    from iamsupercb.vendors.lutron.caseta.settings import CasetaSettings
+
+    return CasetaSettings
+
+
 def _sectra_settings() -> Any:
     """The Sectra settings model."""
     from iamsupercb.vendors.sectra.settings import SectraSettings
@@ -76,6 +90,8 @@ MODELS: dict[tuple[bool, str], Callable[[], Any]] = {
     (False, "dicom_scu"): _scu_settings,
     (False, "informatics"): _informatics_settings,
     (False, "vendors"): _vendors_settings,
+    (False, "vendor_lutron_caseta"): _caseta_settings,
+    (False, "vendor_philips_hue"): _hue_settings,
     (False, "vendor_sectra"): _sectra_settings,
 }
 

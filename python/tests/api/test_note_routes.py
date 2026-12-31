@@ -10,7 +10,7 @@ from api.webapp import make_app, signed_in
 from iamsupercb import config, paths, profiles
 from iamsupercb.fastapi.auth.principal import Principal
 from iamsupercb.notes.locations import add_external, core_location
-from iamsupercb.notes.store import Notes, User
+from iamsupercb.notes.store import MAX_NOTE_BYTES, Notes, User
 
 PNG = b"\x89PNG\r\n\x1a\nx"
 CORE = "/api/core/notes/core"
@@ -322,3 +322,26 @@ def test_a_broken_settings_document(owner: TestClient, tmp_path: Path) -> None:
         500,
         {"detail": "The server can't use its data."},
     )
+
+
+def test_the_largest_note_and_a_large_picture_are_taken(owner: TestClient) -> None:
+    """Their routes allow what the others don't, also for text that JSON must escape."""
+    content = "\x01" * MAX_NOTE_BYTES  # six bytes each as JSON, the longest there is
+    make(owner, "big.md", content)
+    taken = take(owner, "big.md")
+    saved = owner.put(
+        f"{CORE}/note?path=big.md", json={"content": content, "revision": taken["revision"]}
+    )
+    assert saved.status_code == 200, saved.text
+    picture = PNG + b"x" * (2 * 1024 * 1024)
+    added = owner.post(f"{CORE}/image?path=big.md&name=big.png", content=picture)
+    assert added.status_code == 201, added.text
+
+
+@pytest.mark.parametrize("route", ["note", "checkout", "checkin", "visibility"])
+def test_many_unknown_keys_are_one_problem_not_one_each(owner: TestClient, route: str) -> None:
+    """Two of these routes read a large body, so each error must not cost memory."""
+    body = {"path": "a.md", **{f"k{n}": 1 for n in range(1000)}}
+    response = owner.post(f"{CORE}/{route}", json=body)
+    assert response.status_code == 422
+    assert [error["type"] for error in response.json()["detail"]] == ["value_error"]

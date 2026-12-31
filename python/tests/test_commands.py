@@ -138,11 +138,17 @@ def test_both_apps_have_the_same_commands() -> None:
         "notes",
         "dicom",
         "informatics",
+        "home",
         "vendors",
     }
-    assert set(tree["vendors"]) == {"sectra"}
+    assert set(tree["vendors"]) == {"lutron", "philips", "sectra"}
+    assert set(tree["vendors"]["lutron"]) == {"caseta"}
+    assert set(tree["vendors"]["lutron"]["caseta"]) == {"settings", "status", "pair", "devices"}
+    assert set(tree["vendors"]["philips"]) == {"hue"}
+    assert set(tree["vendors"]["philips"]["hue"]) == {"settings", "status", "pair"}
     assert set(tree["vendors"]["sectra"]) == {"settings", "status", "launch", "unseal"}
     assert set(tree["informatics"]) == {"settings", "status", "find", "retrieve"}
+    assert set(tree["home"]) == {"show", "set", "scene", "fan", "shade"}
     assert set(tree["notes"]) == {
         "list",
         "show",
@@ -418,7 +424,7 @@ def test_building_the_command_lines_does_nothing(data_home: Path) -> None:
         "import solitude.cli, multitude.cli\n"
         "from iamsupercb import overview\n"
         "heavy = {'cryptography', 'fastapi', 'jwt', 'msal', 'pam', 'pydantic', 'uvicorn',\n"
-        "         'numpy', 'PIL', 'pydicom', 'pynetdicom'}\n"
+        "         'numpy', 'PIL', 'pydicom', 'pynetdicom', 'pylutron_caseta'}\n"
         "assert not heavy & set(sys.modules), heavy & set(sys.modules)\n"
     )
     subprocess.run([sys.executable, "-c", code], check=True)

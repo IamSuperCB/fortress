@@ -57,6 +57,17 @@ def test_a_body_over_the_limit_is_refused(client: TestClient, passwords: list) -
     assert passwords == []
 
 
+def test_only_a_note_or_a_picture_may_be_large(client: TestClient, passwords: list) -> None:
+    """A megabyte is over the limit of every other route."""
+    response = client.post(
+        f"{AUTH}/methods/os_user/token",
+        content=b" " * (1024 * 1024),
+        headers={"content-type": "application/json"},
+    )
+    assert response.status_code == 413
+    assert passwords == []
+
+
 @pytest.mark.parametrize(
     "body",
     [{"password": ["hunter2"]}, {"password": "hunter2" * 200}, {"secret": "hunter2"}, ["hunter2"]],
@@ -150,6 +161,14 @@ def test_the_apps_publish_their_routes(client: TestClient) -> None:
         "/api/profiles/{profile}/dicom/archive/studies/{study_uid}/series/{series_uid}/zip",
         "/api/profiles/{profile}/dicom/archive/studies/{study_uid}/zip",
         "/api/profiles/{profile}/dicom/archive/transfer",
+        "/api/profiles/{profile}/home",
+        "/api/profiles/{profile}/home/{vendor}",
+        "/api/profiles/{profile}/home/{vendor}/fans/{fan_id}",
+        "/api/profiles/{profile}/home/{vendor}/lights/{light_id}",
+        "/api/profiles/{profile}/home/{vendor}/rooms/{room_id}",
+        "/api/profiles/{profile}/home/{vendor}/scenes/{scene_id}/recall",
+        "/api/profiles/{profile}/home/{vendor}/shades/{shade_id}",
+        "/api/profiles/{profile}/home/{vendor}/shades/{shade_id}/stop",
         "/api/profiles/{profile}/informatics/settings",
         "/api/profiles/{profile}/informatics/status",
         "/api/profiles/{profile}/informatics/studies/retrieve",
@@ -171,6 +190,10 @@ def test_the_apps_publish_their_routes(client: TestClient) -> None:
         "/api/profiles/{profile}/notes/visibility",
         "/api/profiles/{profile}/paths",
         "/api/profiles/{profile}/vendors",
+        "/api/profiles/{profile}/vendors/lutron/caseta/settings",
+        "/api/profiles/{profile}/vendors/lutron/caseta/status",
+        "/api/profiles/{profile}/vendors/philips/hue/settings",
+        "/api/profiles/{profile}/vendors/philips/hue/status",
         "/api/profiles/{profile}/vendors/sectra/launch",
         "/api/profiles/{profile}/vendors/sectra/settings",
         "/api/profiles/{profile}/vendors/sectra/status",

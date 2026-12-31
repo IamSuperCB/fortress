@@ -53,8 +53,8 @@ The transition from `v1.x` to `v2.0.0` is a greenfield regeneration. Changes wit
 | Branch or reference | Role |
 | --- | --- |
 | `funday` | The working branch: one commit per piece of work, each bumping the patch version. |
-| `evolution` | Brownfield development of the active generation: one squashed commit per minor release, tagged. |
-| `main` | One squashed commit per closed generation, tagged. It never receives a minor release. |
+| `evolution` | Set as GitHub default branch. Brownfield development of the active generation: one squashed commit per minor release, tagged.  |
+| `main` | GreenField history branch. One squashed commit per closed generation, tagged. It never receives a minor release.  |
 | `experiment/*` | Optional isolated AI-generated architectural explorations. |
 | `vMAJOR.MINOR.PATCH` tags | Immutable references to specific releases. |
 | `skeleton` tag | The empty projects of the current generation, which closing a generation can reset to. |

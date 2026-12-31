@@ -10,7 +10,7 @@ import { LaunchFields } from '../../../vendors/sectra/LaunchFields.tsx'
 import { Toggle } from '../../../informatics/Toggle.tsx'
 import type { Study, Worklist } from '../../../informatics/types.ts'
 import { useViewerLaunch } from '../../../vendors/sectra/useViewerLaunch.ts'
-import { SectraOff } from '../../../vendors/sectra/SectraOff.tsx'
+import { VendorOff } from '../../../vendors/VendorOff.tsx'
 import { ViewerControls } from '../../../vendors/sectra/ViewerControls.tsx'
 import {
   confirmDeleteWorklist,
@@ -33,14 +33,16 @@ export function Worklists({
   app,
   profile,
   owner,
-  launches,
+  enabled,
 }: {
   app: string
   profile: string
   owner: boolean
-  /** Whether a study can be launched, which needs the profile to have Sectra on. */
-  launches: boolean
+  /** The vendors the profile has on. */
+  enabled: string[]
 }) {
+  // Launching is Sectra's, so it needs the profile to have that on.
+  const launches = enabled.includes('sectra')
   const lists = useApiResource(`informaticsWorklists:${profile}`, () =>
     api<Worklist[]>('informaticsWorklists', { params: { profile } }),
   )
@@ -220,7 +222,13 @@ export function Worklists({
         {launches && ' Launch opens a study in the viewer.'}
       </p>
       {!launches && (
-        <SectraOff app={app} profile={profile} so=", so studies can’t be launched" />
+        <VendorOff
+          app={app}
+          profile={profile}
+          vendor="sectra"
+          enabled={enabled}
+          so=", so studies can’t be launched"
+        />
       )}
       <Loadable resource={lists}>{view}</Loadable>
     </section>

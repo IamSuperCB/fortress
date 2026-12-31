@@ -23,6 +23,7 @@ const vite = await createServer({
   optimizeDeps: { noDiscovery: true },
 })
 const { NoteView } = await vite.ssrLoadModule('/src/notes/NoteView.tsx')
+const { NotesBrowser } = await vite.ssrLoadModule('/src/notes/NotesBrowser.tsx')
 test.after(() => vite.close())
 
 const notes: Record<string, string> = {}
@@ -40,6 +41,8 @@ let saves: string[] = []
 let fetched: string[] = []
 /** The note links followed, each with the number of the render whose `onOpen` took it. */
 let followed: [string, number][] = []
+/** Where a view asked to be taken after its note was deleted or moved. */
+let moved: unknown[] = []
 
 globalThis.fetch = async (address, init = {}) => {
   const asked = new URL(String(address), 'http://localhost/')
@@ -53,6 +56,16 @@ globalThis.fetch = async (address, init = {}) => {
     if (failUploads) return Response.json({ detail: 'no room' }, { status: 507 })
     const name = asked.searchParams.get('name')
     return Response.json({ link: `![](${path}.assets/${name})` })
+  }
+  if (asked.pathname.endsWith('/files')) {
+    return Response.json({ notes: [], truncated: false, writeable: true, has_visibility: false })
+  }
+  // Deleting, sharing and making a note wait until the test lets them end.
+  const made = init.method === 'POST' && asked.pathname.endsWith('/note')
+  if (made || init.method === 'DELETE' || asked.pathname.endsWith('/visibility')) {
+    await new Promise<void>((resolve) => held.push(resolve))
+    if (made) return Response.json({ path: 'new.md', visibility: null })
+    return init.method === 'DELETE' ? new Response(null, { status: 204 }) : Response.json({})
   }
   if (init.method === 'PUT') {
     notes[path] = JSON.parse(String(init.body)).content
@@ -99,7 +112,7 @@ async function view(path: string, visibility: string | null = null) {
         hasVisibility: visibility !== null,
         onListChanged: nothing,
         onDraftsChanged: render,
-        onMoved: nothing,
+        onMoved: (to: unknown) => moved.push(to),
         onOpen: (linked: string) => followed.push([linked, drawn]),
       }),
     )
@@ -707,4 +720,75 @@ test('and attaches a copied picture, though its address came as text too', async
   await upload()
   await until(() => view.box.value.includes('pasted.png'))
   view.close()
+})
+
+/** The view's button of this name, once it can be pressed. */
+async function press(host: Element, name: string) {
+  const button = () =>
+    [...host.querySelectorAll('button')].find(
+      (each) => each.textContent === name && !each.disabled,
+    )
+  ;(await until(button)).click()
+}
+
+/** Let what is held end, and give its answer time to be acted on. */
+async function end() {
+  ;(await until(() => held.shift()))()
+  await pause(30)
+}
+
+test('a delete or a share moves the view that is still up, and no other', async (context) => {
+  context.mock.method(window, 'confirm', () => true)
+  notes['gone.md'] = 'text'
+  const cases = [
+    { button: 'Delete', visibility: null, to: null },
+    { button: 'Share', visibility: 'private', to: { path: 'gone.md', visibility: 'shared' } },
+  ]
+  for (const { button, visibility, to } of cases) {
+    for (const left of [false, true]) {
+      moved = []
+      const shown = await view('gone.md', visibility)
+      await press(shown.host, button)
+      if (left) shown.close()
+      await end()
+      assert.deepEqual(moved, left ? [] : [to], `${button}, left: ${left}`)
+      if (!left) shown.close()
+    }
+  }
+})
+
+test('a new note is opened only for a user who is still where they made it', async (context) => {
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  context.after(() => {
+    root.unmount()
+    host.remove()
+    window.location.hash = ''
+  })
+  const HERE = '#/core/notes?location=core'
+  window.location.hash = HERE
+  root.render(
+    createElement(NotesBrowser, {
+      scope: { kind: 'core', location: 'core' },
+      user: 'os:me',
+      route: { section: 'core', page: 'notes', params: { location: 'core' } },
+    }),
+  )
+  async function make() {
+    const box = await until(() => host.querySelector<HTMLInputElement>('.new-note input'))
+    const value = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')
+    value?.set?.call(box, 'new')
+    box.dispatchEvent(new window.Event('input', { bubbles: true }))
+    await press(host, 'New note')
+  }
+
+  await make()
+  window.location.hash = '#/core/health'
+  await end()
+  assert.equal(window.location.hash, '#/core/health')
+
+  window.location.hash = HERE
+  await make()
+  await end()
+  assert.equal(window.location.hash, `${HERE}&path=new.md`)
 })

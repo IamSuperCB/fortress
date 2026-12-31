@@ -49,9 +49,32 @@ def test_patient_only_and_accession_only():
     )
 
 
-def test_an_incomplete_pair_is_left_out_but_another_complete_one_is_enough():
-    partial = request(accession_number="A1", acc_no_integration_id="")
-    assert "acc_no" not in partial.plain_text(now=1)
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"mrn_integration_id": ""}, "patient_id is given without mrn_integration_id"),
+        (
+            {"acc_no_integration_id": None},
+            "accession_number is given without acc_no_integration_id",
+        ),
+    ],
+)
+def test_an_identifier_without_its_group_is_refused_not_left_out(changes, message):
+    """Left out, the PACS could not check the one against the other."""
+    with pytest.raises(ValidationError, match=message):
+        request(**changes)
+
+
+def test_a_group_without_its_identifier_is_left_out():
+    partial = request(patient_id=None)
+    assert partial.plain_text(now=1).startswith("acc_no=A1&")
+
+
+def test_a_blank_group_takes_the_one_in_the_settings():
+    made = make_request(
+        settings(mrn_integration_id="SITE"), user_id="u1", patient_id="P1", mrn_integration_id="  "
+    )
+    assert "mrn_integration_id=SITE" in made.plain_text(now=1)
 
 
 def test_empty_strings_count_as_unset_and_values_are_trimmed():

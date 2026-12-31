@@ -558,3 +558,67 @@ def test_settings_with_unset_values_written_as_null(app_root: Path) -> None:
     config.save_config("dicom_scu", dict.fromkeys(unset))
     found = load_scu_settings()
     assert [getattr(found, name) for name in unset] == [[], "", "", "", ""]
+
+
+def stored_for(sop: str, study: str, **patient: str) -> None:
+    """An instance of a patient whose name or ID may need a character set, in the archive."""
+    named = instance(sop, study, f"{study}.1", SpecificCharacterSet="ISO_IR 192", **patient)
+    LazyArchive(archive_dir("default")).store(named)
+
+
+@pytest.mark.parametrize("name", ["山田", "Gü"])
+def test_a_name_beyond_ascii_is_asked_for_as_typed(
+    listener: ScpListener, scu: int, name: str
+) -> None:
+    """Sent without its character set, it would be `??`, which also matches `Li`."""
+    stored_for("1.1.1.1", "1.1", PatientName=name)
+    stored_for("1.2.1.1", "1.2", PatientName="Li")
+    found = Result("dicom", "scu", "find", "--patient-name", name)
+    assert found.code == 0, found.err
+    assert found.out.splitlines()[-1] == "found=1"
+    assert f"PatientName={name} " in found.out
+
+
+def test_an_id_beyond_latin_1_fetches_that_patient(listener: ScpListener, scu: int) -> None:
+    """Not `ID-?`, which would name more than one."""
+    stored_for("1.1.1.1", "1.1", PatientID="ID-Ł")
+    stored_for("1.2.1.1", "1.2", PatientID="ID-X")
+    found = Result("-p", "caller", "dicom", "scu", "get", "--patient-id", "ID-Ł")
+    assert (found.code, found.out) == (0, "completed=1 failed=0 warning=0\n"), found.err
+    assert archived("caller") == ["1.1.1.1"]
+
+
+def test_a_filter_that_is_not_text_is_not_sent(scu: int) -> None:
+    """As an argument of bytes that are not UTF-8 arrives."""
+    found = Result("dicom", "scu", "find", "--patient-name", "a\udcff")
+    assert found.code == 1
+    assert "[FAIL] a filter holds what is not text" in found.err
+
+
+def test_store_says_a_linked_folder_was_not_sent(
+    listener: ScpListener, scu: int, tmp_path: Path
+) -> None:
+    """It is not gone into, so it is counted as failed; named, it is sent."""
+    folder, elsewhere = tmp_path / "study", tmp_path / "elsewhere"
+    folder.mkdir()
+    elsewhere.mkdir()
+    dicom_file(folder, "1.2.3.1.1")
+    dicom_file(elsewhere, "1.2.3.1.2")
+    (folder / "series").symlink_to(elsewhere)
+    found = Result("dicom", "scu", "store", str(folder))
+    assert (found.code, found.out) == (1, "sent=1 failed=1 total=2\n")
+    assert f"[FAIL] {folder / 'series'}: a link to a folder" in found.err
+    found = Result("dicom", "scu", "store", str(folder / "series"))
+    assert (found.code, found.out) == (0, "sent=1 failed=0 total=1\n"), found.err
+
+
+def test_store_passes_over_a_link_to_what_it_sends_anyway(
+    listener: ScpListener, scu: int, tmp_path: Path
+) -> None:
+    """Such as `latest`, beside the folder it leads to."""
+    folder = tmp_path / "study"
+    (folder / "series").mkdir(parents=True)
+    dicom_file(folder / "series", "1.2.3.1.1")
+    (folder / "latest").symlink_to(folder / "series")
+    found = Result("dicom", "scu", "store", str(folder))
+    assert (found.code, found.out) == (0, "sent=1 failed=0 total=1\n"), found.err

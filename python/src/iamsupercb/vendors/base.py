@@ -1,4 +1,5 @@
-"""What every vendor has in common: where its system is, and whether it answers."""
+"""Whether a vendor's system answers, what is safe to show of what one says, and what the vendors
+that are DICOM systems have in common: where the system is, and the C-ECHO that asks it."""
 
 from dataclasses import dataclass
 from typing import ClassVar
@@ -6,8 +7,14 @@ from typing import ClassVar
 from iamsupercb.dicom.connection import ConnectionSettings, check_connection
 
 
+def plain(value: object, longest: int = 200) -> str:
+    """Text a vendor's system sent, as one short line that is safe to show."""
+    text = value if isinstance(value, str) else ""
+    return "".join(c if c.isprintable() else "?" for c in text)[:longest]
+
+
 class VendorSettings(ConnectionSettings):
-    """A profile's connection to one vendor's system, in its document `vendor_<name>`.
+    """A profile's connection to one vendor's DICOM system, in its document `vendor_<name>`.
 
     A subclass names the vendor and its defaults, and what else a connection needs.
     """
@@ -17,11 +24,11 @@ class VendorSettings(ConnectionSettings):
 
 @dataclass(frozen=True)
 class VendorStatus:
-    """Whether a vendor's system answered a C-ECHO."""
+    """Whether a vendor's system answered."""
 
     vendor: str
     reachable: bool
-    #: The DIMSE status, or None if there was no answer to give one.
+    #: The DIMSE status of a C-ECHO, or None where there is none.
     status_code: int | None
     detail: str
 

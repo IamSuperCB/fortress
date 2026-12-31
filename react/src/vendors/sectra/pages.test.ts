@@ -24,6 +24,8 @@ test('Vendors are offered for a profile that has one on, and only then', async (
     'Worklists',
     'Teaching files',
     'Find studies',
+    'Philips Hue rooms',
+    'Lutron Caséta rooms',
     'Launch',
     'Validate',
   ])

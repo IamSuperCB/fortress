@@ -265,6 +265,25 @@ def test_a_release_skill_backs_up_through_the_script(skill: str) -> None:
     assert not re.search(r"git branch -f \S*backup", text)
 
 
+@pytest.mark.parametrize("skill", ["commit-funday-session", "squash-funday-to-evolution"])
+@pytest.mark.parametrize(
+    ("changed", "test"),
+    [
+        ("react/src/contract.json", "tests/api/test_contract.py"),
+        ("react/index.html", "tests/api/test_spa.py"),
+        (".claude/", "tests/test_release_scripts.py"),
+        (".dotfiles/", "tests/test_release_scripts.py"),
+        ("LICENSE", "tests/test_licenses.py"),
+    ],
+)
+def test_a_skill_runs_the_test_that_reads_what_changed(skill: str, changed: str, test: str) -> None:
+    """Tests of `python/` guard files outside it, which picking checks by folder would miss."""
+    assert (ROOT / "python" / test).is_file()
+    text = (ROOT / ".claude" / "skills" / skill / "SKILL.md").read_text()
+    items = re.split(r"\n\s*- ", text)
+    assert any(f"`{changed}`" in item and f"`{test}`" in item for item in items)
+
+
 def check_remote(repo: Repository) -> subprocess.CompletedProcess[str]:
     return repo.script("release.sh", "check-remote", "evolution", "funday")
 

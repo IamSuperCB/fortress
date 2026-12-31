@@ -10,8 +10,9 @@ One uv project, `iamsupercb`, with three packages under `src/`:
 
 Both apps manage settings, profiles, notes and DICOM archives from the command line, find and retrieve studies
 ([informatics](src/iamsupercb/informatics/README.md)), make Sectra launch URLs
-([vendors](src/iamsupercb/vendors/README.md)) and run a web server with sign-in, which also serves the web UI once it
-is built (`npm run build` in [`../react/`](../react/README.md)).
+([vendors](src/iamsupercb/vendors/README.md)), switch and move a home's lights, fans and shades
+([home](src/iamsupercb/home/README.md)) and run a web server with sign-in, which also serves the web UI once it is
+built (`npm run build` in [`../react/`](../react/README.md)).
 
 ## Commands
 

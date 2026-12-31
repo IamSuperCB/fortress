@@ -263,3 +263,43 @@ def test_without_the_imaging_extra(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "numpy", None)
     with pytest.raises(DicomError, match=r"pip install iamsupercb\[imaging\]"):
         render_frame(instance())
+
+
+def functional(
+    rescale: tuple[int, int] | None = None, window: tuple[int, int] | None = None
+) -> Dataset:
+    """A functional group, as an enhanced image keeps its rescale and window."""
+    group = Dataset()
+    if rescale:
+        item = Dataset()
+        item.RescaleSlope, item.RescaleIntercept = rescale
+        group.PixelValueTransformationSequence = [item]
+    if window:
+        item = Dataset()
+        item.WindowCenter, item.WindowWidth = window
+        group.FrameVOILUTSequence = [item]
+    return group
+
+
+@needs_imaging
+def test_the_rescale_and_window_of_a_functional_group(tmp_path: Path) -> None:
+    """The same picture as from an image that has them at the top."""
+    values = (1024, 1124, 1174, 1324)
+    plain = gray(*values, RescaleSlope=1, RescaleIntercept=-1024)
+    plain.WindowCenter, plain.WindowWidth = 150, 101
+    enhanced = gray(*values, NumberOfFrames=1)
+    enhanced.SharedFunctionalGroupsSequence = [functional((1, -1024), (150, 101))]
+    assert shades(enhanced) == shades(plain) == [0, 1, 129, 255]
+    assert shades(enhanced, window=(50, 1)) == shades(plain, window=(50, 1))
+    assert shades(from_file(tmp_path, enhanced)) == shades(plain)
+
+
+@needs_imaging
+def test_a_frames_own_group_comes_before_the_shared_one() -> None:
+    """Each frame may have a window of its own."""
+    dataset = instance(rows=1, columns=2, frames=2)
+    dataset.PixelData = struct.pack("<4H", 100, 200, 100, 200)
+    dataset.SharedFunctionalGroupsSequence = [functional(window=(150, 101))]
+    dataset.PerFrameFunctionalGroupsSequence = [Dataset(), functional(window=(50, 1))]
+    assert shades(dataset, frame=0) == [1, 255]
+    assert shades(dataset, frame=1) == [255, 255]

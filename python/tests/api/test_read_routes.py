@@ -31,7 +31,9 @@ OWNER_ONLY = [
 ]
 #: Written into documents and settings, and never to be read back.
 SECRETS = ["pw-in-a-field", "pw-in-a-url", "pw-as-a-key", "pw-nested", "microsoft-secret", "s" * 64]
-SECRETS.append(KEY_B64)
+HUE_KEY = "hue-key-in-a-document"
+CASETA_KEY = "caseta-key-in-a-document"
+SECRETS += [KEY_B64, HUE_KEY, CASETA_KEY]
 
 
 KEY_HOLDER = Principal("ed25519:abc", "ed25519", "laptop")
@@ -51,7 +53,11 @@ def fill_documents() -> None:
     config.save_config("mine", secrets)
     # So that the routes which check a connection answer, with nothing listening where they look.
     config.save_config("informatics", {"port": 1, "timeout": 2})
-    config.save_config("vendors", {"enabled": ["sectra"]})
+    config.save_config("vendors", {"enabled": ["sectra", "philips", "lutron"]})
+    bridge = {"host": "127.0.0.1", "port": 1, "timeout": 2, "certificate_sha256": "a" * 64}
+    config.save_config("vendor_philips_hue", {**bridge, "application_key": HUE_KEY})
+    hub = {"host": "127.0.0.1", "port": 1, "timeout": 2, "certificate": "c", "hub_ca": "c"}
+    config.save_config("vendor_lutron_caseta", {**hub, "private_key": CASETA_KEY})
     config.save_config("vendor_sectra", {"port": 1, "timeout": 2, "launch_shared_secret": KEY_B64})
 
 
@@ -65,7 +71,7 @@ def readable(app: FastAPI) -> list[str]:
         named = path.endswith(("/note", "/image", "/unseal")) or "_uid}" in path
         if "get" in methods and "/msal/" not in path and not named:
             path = path.replace("{profile}", "default").replace("{location}", "core")
-            path = path.replace("{ae_title}", app.title.upper())
+            path = path.replace("{ae_title}", app.title.upper()).replace("{vendor}", "philips")
             if "{name}" in path:
                 core = path.startswith("/api/core/")
                 names = config.config_names(paths.CORE if core else "default")
@@ -87,7 +93,7 @@ def test_only_health_and_sign_in_need_no_session(app: FastAPI, client: TestClien
             assert response.status_code == 401, address
             assert response.headers["www-authenticate"] == "Bearer"
             closed.append(path)
-    assert len(closed) == 78
+    assert len(closed) == 90
 
 
 def test_no_response_holds_a_secret(data_home: Path) -> None:
@@ -230,6 +236,8 @@ def test_another_user_of_a_shared_app_sees_no_path_or_secret(data_home: Path) ->
         "/api/core/notes/core/files",
         "/api/core/osinfo",
         "/api/profiles",
+        "/api/profiles/default/home",
+        "/api/profiles/default/home/philips",
         "/api/profiles/default/informatics/settings",
         "/api/profiles/default/informatics/status",
         "/api/profiles/default/informatics/teaching",
@@ -237,6 +245,10 @@ def test_another_user_of_a_shared_app_sees_no_path_or_secret(data_home: Path) ->
         "/api/profiles/default/informatics/worklists",
         "/api/profiles/default/notes/files",
         "/api/profiles/default/vendors",
+        "/api/profiles/default/vendors/lutron/caseta/settings",
+        "/api/profiles/default/vendors/lutron/caseta/status",
+        "/api/profiles/default/vendors/philips/hue/settings",
+        "/api/profiles/default/vendors/philips/hue/status",
         "/api/profiles/default/vendors/sectra/settings",
         "/api/profiles/default/vendors/sectra/status",
     ]

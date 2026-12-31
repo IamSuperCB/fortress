@@ -6,7 +6,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
 
 from iamsupercb.errors import (
     NoteConflictError,
@@ -20,6 +20,7 @@ from iamsupercb.errors import (
 )
 from iamsupercb.fastapi.auth.dependencies import require_auth
 from iamsupercb.fastapi.auth.principal import Principal
+from iamsupercb.fastapi.limits import MAX_BODY_KEYS, MAX_IMAGE_BODY_BYTES, MAX_NOTE_BODY_BYTES
 from iamsupercb.notes.store import Note, NoteInfo, Notes, User
 
 _STATUSES: tuple[tuple[type[NoteError], int], ...] = (
@@ -45,6 +46,14 @@ class _Body(BaseModel):
     """A request body, which holds nothing unexpected."""
 
     model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _few_keys(cls, data: object) -> object:
+        """One problem for a body of countless unknown keys, not one for each."""
+        if isinstance(data, dict) and len(data) > MAX_BODY_KEYS:
+            raise ValueError("too many keys")
+        return data
 
 
 class NewNote(_Body):
@@ -120,12 +129,12 @@ def note_routes(opened: Callable[..., Notes]) -> APIRouter:
         """A note."""
         return notes.read(path, visibility)
 
-    @router.post("/note", status_code=201)
+    @router.post("/note", status_code=201, max_body_size=MAX_NOTE_BODY_BYTES)
     def create_note(notes: Opened, body: NewNote) -> Note:
         """Make a note."""
         return notes.create(body.path, body.content, body.visibility)
 
-    @router.put("/note")
+    @router.put("/note", max_body_size=MAX_NOTE_BODY_BYTES)
     def save_note(
         notes: Opened, body: ChangedNote, path: str, visibility: str | None = None
     ) -> Note:
@@ -158,7 +167,7 @@ def note_routes(opened: Callable[..., Notes]) -> APIRouter:
         data, media_type = notes.read_image(path, visibility)
         return Response(data, media_type=media_type, headers=_IMAGE_HEADERS)
 
-    @router.post("/image", status_code=201)
+    @router.post("/image", status_code=201, max_body_size=MAX_IMAGE_BODY_BYTES)
     def add_image(
         notes: Opened,
         path: str,

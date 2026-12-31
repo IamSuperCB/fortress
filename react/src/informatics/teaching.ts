@@ -145,6 +145,9 @@ export function filterRows(rows: CaseRow[], filters: Filters): CaseRow[] {
   })
 }
 
+/** Asked before Cancel drops what was typed. */
+export const DISCARD_CASE = 'Discard what you have typed into this case?'
+
 /** Asked once a case is added: OK keeps the fields open for the next one, Cancel closes them. */
 export const ASK_ANOTHER_CASE = 'Case added. Do you want to add another one?'
 

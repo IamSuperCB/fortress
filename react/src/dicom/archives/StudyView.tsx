@@ -29,10 +29,10 @@ export function StudyView({
   table: Table
 }) {
   const params = { profile, study_uid: uid }
-  const { sort, descending, page, size } = table
+  const { sort, descending, page, size, late } = table
   const query = { sort, descending, page, size }
   const found = useApiResource(
-    `study ${profile} ${uid} ${JSON.stringify(query)}`,
+    `study ${profile} ${uid} ${JSON.stringify(query)} ${late}`,
     () => api<StudyDetail>('archiveStudy', { params, query }),
     `study ${profile} ${uid}`,
   )

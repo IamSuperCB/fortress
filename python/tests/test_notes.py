@@ -909,3 +909,39 @@ def test_a_folder_whose_name_is_not_utf8_is_refused_in_words(
     with pytest.raises(NoteError, match="UTF-8"):
         locations.add_external("docs", str(folder))
     assert locations.external_names() == []
+
+
+@pytest.mark.parametrize("linked", ["the data folder", "the notes folder"])
+def test_notes_are_saved_through_a_link(
+    tmp_path: Path, data_home: Path, monkeypatch: pytest.MonkeyPatch, linked: str
+) -> None:
+    """As when the data was moved to another disk and a link left in its place."""
+    if linked == "the data folder":
+        (tmp_path / "linked").symlink_to(data_home)
+        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "linked"))
+    paths.use_app(APP)
+    if linked == "the notes folder":
+        (tmp_path / "elsewhere").mkdir()
+        ephemeral = paths.ephemeral_dir(paths.CORE)
+        ephemeral.mkdir(parents=True, exist_ok=True)
+        (ephemeral / "notes").symlink_to(tmp_path / "elsewhere")
+    mine = Notes(locations.core_location(), ANN)
+    mine.create("ideas/a.md", "one")
+    note = mine.check_out("ideas/a.md")
+    mine.save("ideas/a.md", "two", note.revision)
+    assert mine.add_image("ideas/a.md", "p.png", PNG)
+    assert mine.read("ideas/a.md").content == "two"
+
+
+def test_a_note_is_shared_and_taken_back_through_a_link(
+    tmp_path: Path, data_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "linked").symlink_to(data_home)
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "linked"))
+    paths.use_app("multitude")
+    mine = Notes(locations.core_location(), ANN)
+    mine.create("ideas/a.md", "one", PRIVATE)
+    mine.check_out("ideas/a.md", PRIVATE)
+    assert mine.set_visibility("ideas/a.md", SHARED).visibility == SHARED
+    mine.check_out("ideas/a.md", SHARED)
+    assert mine.set_visibility("ideas/a.md", PRIVATE).content == "one"

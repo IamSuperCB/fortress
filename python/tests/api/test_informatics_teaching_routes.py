@@ -9,6 +9,7 @@ from api.informatics import INFORMATICS
 from api.sectra import PASSWORD_USER, SECTRA, browser, opened
 from api.webapp import signed_in
 from iamsupercb import profiles
+from iamsupercb.fastapi.limits import MAX_ERRORS
 
 TEACHING = f"{INFORMATICS}/teaching"
 CASE = {"title": "Ring lesion", "patient_id": "P1"}
@@ -155,3 +156,18 @@ def test_the_log_names_who_and_which_but_no_name_title_or_identifier(client, cap
         assert text in ours
     for text in ("Smith", "P-SECRET-1", "Gout"):
         assert text not in ours
+
+
+def test_a_list_of_the_wrong_things_is_one_problem_not_thousands(client: TestClient) -> None:
+    neuro = made(client)
+    response = client.post(
+        f"{TEACHING}/{neuro['id']}/cases", json={**CASE, "tags": list(range(5000))}
+    )
+    assert response.status_code == 422
+    assert [error["type"] for error in response.json()["detail"]] == ["too_long"]
+
+
+def test_a_refusal_lists_only_so_many_problems(client: TestClient) -> None:
+    response = client.post(TEACHING, json={"name": "Neuro", **{f"k{n}": 1 for n in range(1000)}})
+    assert response.status_code == 422
+    assert len(response.json()["detail"]) == MAX_ERRORS

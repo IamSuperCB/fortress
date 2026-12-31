@@ -268,9 +268,17 @@ class Notes:
         """Make the folder a file goes in."""
         if self.location.external:
             folder.mkdir(parents=True, exist_ok=True)
+            return
+        # Not the core's or the profile's own folder: a deleted profile stays deleted. Links are
+        # followed in it as they are in `folder`, which may have been reached through one.
+        scope = self.location.locks.parent.parent
+        real, folder = scope.resolve(), folder.resolve()
+        if folder.is_relative_to(real):
+            make_private_dirs(folder, within=real)
+        elif scope.is_dir():  # the notes folder itself is a link that leads out of it
+            make_private_dirs(folder)
         else:
-            # Not the core's or the profile's own folder: a deleted profile stays deleted.
-            make_private_dirs(folder, within=self.location.locks.parent.parent)
+            raise NoteNotFoundError("there are no notes here any more")
 
     def _write(self, file: Path, data: bytes) -> None:
         """Replace a file whole."""

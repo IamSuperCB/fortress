@@ -119,7 +119,14 @@ from the repository root.
    - `react/` changed → `cd react && npm test && npm run build`
    - `chromium/` changed → `cd chromium && npm test && npm run typecheck && npm run build`
    - `workbench/` changed → `cd workbench && npm test && npm run typecheck && npm run build`
-   - docs or config only → say no test applies.
+   - tests of `python/` also guard files outside it. When `python/` itself did not change,
+     run each test whose files did, with `cd python && uv run --no-sync pytest -q --no-cov
+     <tests>`:
+     - `react/src/contract.json` → `tests/api/test_contract.py`
+     - `react/index.html` → `tests/api/test_spa.py`
+     - `.claude/` or `.dotfiles/` → `tests/test_release_scripts.py`
+     - `LICENSE`, a copy of it or a `package.json` → `tests/test_licenses.py`
+   - none of the above, such as docs only → say no test applies.
    Also scan the diff for secrets or credentials with
    `.claude/scripts/scan-secrets.sh $BASE funday` (exit 1 = hits; read each one, a hit is a
    flag, not proof; exit 2 = the scan did not run, so stop), and for debug scaffolding and commented-out code. Any failure: stop

@@ -126,6 +126,8 @@ export interface View {
 export interface Table extends View {
   size: number
   onSort: (column: string) => void
+  /** Rises when something ends after the user moved on: the list is then asked for anew. */
+  late: number
   onPage: (page: number) => void
   onSize: (size: number) => void
 }

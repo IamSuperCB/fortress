@@ -11,6 +11,7 @@ from iamsupercb.clikit import cli_errors, echo_json, fail
 from iamsupercb.dicom.cli import dicom_commands
 from iamsupercb.errors import ProfileError
 from iamsupercb.fastapi import cli as server_commands
+from iamsupercb.home.cli import home_commands
 from iamsupercb.informatics.cli import informatics_commands
 from iamsupercb.log import configure_logging
 from iamsupercb.notes.cli import notes_commands
@@ -206,4 +207,5 @@ def register(app: typer.Typer, name: str) -> None:
     app.add_typer(notes_commands(), name="notes")
     app.add_typer(dicom_commands(), name="dicom")
     app.add_typer(informatics_commands(), name="informatics")
+    app.add_typer(home_commands(), name="home")
     app.add_typer(vendors_commands(), name="vendors")

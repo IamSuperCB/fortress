@@ -167,6 +167,77 @@ Made on 2026-12-25.
 | M20 | Share and Make private are off while a picture is on its way; its link is not carried across | The upload itself can reach the server after the note has moved, and fail |
 | M21 | A paste that has its own text, as HTML and plain text, is pasted as text in both editors, whatever picture comes with it | Office apps send both |
 | M22 | The files are taken off a drag that starts in the Rich editor | The library uploads any file a drag carries. Dragging a picture out of the browser to save it may no longer work; not tried |
+| M27 | `scu store` does not follow a folder that is a link; it counts it as failed unless what it leads to is sent anyway | It may lead anywhere, so following it could send another patient's files |
+| M29 | A patient ID or accession number without its integration id is refused, also beside a complete pair | Left out, the PACS can't check the one against the other. A site with one group set can't launch an entry that holds both |
+| M30 | A request body is at most 512 KiB, except a note's or a picture's, and a refusal lists at most 20 problems | A refused body costs many times its size in memory |
+| M31 | What ends after the user moved on is told where they now are | A page that changes under someone drops what they typed |
+| M32 | A teaching case being written is kept in memory rather than asked about as its page is left; Cancel, sign-out and closing the tab ask | Leaving then loses nothing, and identifiers stay out of the browser's storage |
+
+## Home Automation
+
+Made on 2026-12-31, for a core section with Philips Hue as its first vendor.
+
+| Decision | Alternative | Why |
+| --- | --- | --- |
+| A vendor is any company's system, not only a DICOM one; Hue is `vendors/philips/hue` | A second kind of plug-in beside vendors | The opt-in, settings and commands are the same |
+| The bridge is set up per profile | One for the whole install | As every vendor is |
+| Everyone signed in may see and switch in a profile that has the vendor on; settings, key and pairing stay with the server's account | The server's account only | The owner's choice |
+| The certificate the bridge shows at pairing is pinned by its SHA-256 | Check it against Signify's root certificate | Needs no file from Signify's developer site. A changed certificate means pairing again, and the pairing itself is trusted |
+| The bridge's address is given, not discovered | Signify's discovery service, or mDNS | The service would be told the public address, and mDNS does not cross WSL2's default networking |
+| The standard library speaks to the bridge | `httpx`, `aiohue` | No new dependency, and the certificate is checked before anything is sent |
+| Rooms, lights and scenes are the core's (`home/`); a vendor is asked through a `Hub` | Hue's own commands and routes | A second home system adds a `Hub`, and no new commands or pages |
+| `GET home` lists a hub that can't be asked, with why, and answers `200`; a change answers `409` or `502` | Fail the whole answer | One hub that is off should not hide the others |
+| Giving a brightness switches on; off with a brightness is refused | Remember a brightness for later | It is what moving a slider means |
+| The log of a change holds IDs and who, never names | Log names | A room's name can tell who lives there |
+| The page asks again every 5 seconds while seen, once the last answer is in | The bridge's event stream | The stream is left out for now. An unreachable bridge takes the whole timeout to answer |
+| A slider asks when let go, and changes to one thing go one at a time, the latest last | Ask all along the drag | A bridge takes few changes a second, and two on their way at once can arrive in the other order |
+| The command that switches a vendor on lists those already on | Name the one wanted | `config set` replaces the list, so the shorter command would switch the others off |
+
+Added the same day, when Home Automation got an overview and a page for each system:
+
+| Decision | Alternative | Why |
+| --- | --- | --- |
+| Home Automation is an overview, with a page for each system under it | One page with every system in full | The owner's choice |
+| The overview has each room's switch and no more | A summary for each system, or links only | The owner's choice |
+| A page asks each system it shows on its own, by `GET home/{vendor}` | Ask `GET home` and show one hub of it | A hub that is slow or away holds up no other, and a page asks nothing of a hub it doesn't show |
+| Both pages are always in the sidebar, and say what to do while off | Show only the systems switched on | That page is where setting one up is explained |
+
+Added the same day, for Lutron Caséta:
+
+| Decision | Alternative | Why |
+| --- | --- | --- |
+| `pylutron-caseta` pairs; this app's own client does the rest | The library for everything, or our own pairing | The owner's choice. A hub pairs only with the certificate of Lutron's app, which the library holds; the rest is a few JSON messages, with no event loop to run |
+| The hub is trusted by the authority it gave at pairing, with no name checked | Check a name, or pin the certificate | Its certificate names no address, and the authority is what the hub gives |
+| The key is kept in the profile's document, and written to a private temporary file only to be loaded | A key file beside the data | It is copied, hidden and removed with the other settings; `ssl` loads keys from files only |
+| Contact closures and keypad lights are not lights, though the library counts them as switches | As the library has it | A closure may open a garage door, and a room switch would press it |
+| Blinds that only tilt, or only open and close, are not shown | A shade with fewer controls | They have no position to set |
+| `devices` says what the hub tells of each zone, and `--raw` gives its answers | List the devices only | The answers are known from the library's test files, not yet from a real hub |
+
+Added the same day, when Home Automation got Caséta's lights and scenes:
+
+| Decision | Alternative | Why |
+| --- | --- | --- |
+| A room is switched one light at a time, and a refused light stops no other | Ask for the room at once | Lutron has no command for a room |
+| Switching a room on turns on its dimmers and wall switches that are off, and leaves plug-in switches alone; off is for every light | Every light, both ways | A plug may have an appliance in it |
+| A room's brightness moves its dimmers alone | Also switch its other lights on | Sliding a room down should not switch a full light on |
+| A light or a scene is looked up on the hub before it is commanded | Command the ID as given | A light command can't reach a shade, a fan or a contact closure, and only a scene's button is pressed |
+| A room with no light isn't listed | As the hub has them | Lutron has rooms that hold only a remote or a sensor |
+| A light whose level the hub doesn't tell is shown as off | Leave it out, or fail the hub | It can still be switched |
+| `home set` and `home scene` take `--vendor` | Names of their own in every system | Two systems are likely to have a Kitchen each |
+| A connection for each look and each change | Keep one open | Simpler. How soon a real hub takes a new one is untried |
+
+Added the same day, when Home Automation got fans and shades. A room with a fan or a shade and no light is now
+listed, without a switch; one with only a remote or a sensor still isn't:
+
+| Decision | Alternative | Why |
+| --- | --- | --- |
+| A room's switch and slider never move its fans or shades | A room off stops the fan and closes the blind | They are not lights, and moving them unasked can surprise |
+| A fan or a shade is looked up on the hub before it is commanded, as a light is | Command the ID as given | A speed or a position reaches only the kind it is meant for |
+| A shade is 0 closed to 100 open | Lutron's own word, level | It reads the same for any system. That 100 is fully open is as `pylutron-caseta` has it; no real shade has been tried |
+| Stop is its own request, and drops a position the page has not sent yet | A position that means stop | A stopped shade must not be moved again by what waited |
+| Stop takes its turn at the hub like any command | Let it pass the request under way | Passing could get Stop to the hub before the move it is to stop |
+| `home fan` and `home shade` take `--room` | Names of their own for every one | Rooms tend to name theirs alike, such as a Blind in each |
+| `home set --room` means the room with lights, of those that share a name | Refuse the name | A room of another system with only a blind can't be what is meant |
 
 ## Continuity
 
@@ -239,6 +310,15 @@ Added in step 7 (2026-12-25), for DICOM. The `imaging` extra is optional, and th
 | `imaging` extra | `pylibjpeg-openjpeg` (builds in OpenJPEG, BSD) | MIT |
 | `imaging` extra | `pyjpegls` (builds in CharLS, BSD-3-Clause; the package carries no licence file) | MIT |
 | `imaging` extra | `pylibjpeg-libjpeg`, with the libjpeg it builds in | GPL-3.0 |
+
+All are compatible with `GPL-3.0-only`.
+
+Added for Lutron Caséta (2026-12-31), used only to pair with a hub:
+
+| Where | Packages | Licence |
+| --- | --- | --- |
+| `python/` | `pylutron-caseta` | Apache-2.0 |
+| Indirect | `orjson` (compiled) | MPL-2.0 AND (Apache-2.0 OR MIT) |
 
 All are compatible with `GPL-3.0-only`.
 

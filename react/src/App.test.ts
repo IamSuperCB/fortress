@@ -124,8 +124,16 @@ test('DICOM is an overview of its pages, and SCP holds the listener', async (con
   const current = () => texts('nav [aria-current=page]')
 
   await until(() => headings().includes('DICOM'))
-  // Then those of Informatics, but for the search, which this caller is not offered.
-  assert.deepEqual(texts('nav li li a'), ['SCP', 'Archives', 'Worklists', 'Teaching files'])
+  // Then those of Informatics, but for the search, which this caller is not offered, and those
+  // of Home Automation.
+  assert.deepEqual(texts('nav li li a'), [
+    'SCP',
+    'Archives',
+    'Worklists',
+    'Teaching files',
+    'Philips Hue rooms',
+    'Lutron Caséta rooms',
+  ])
   assert.deepEqual(headings(), ['DICOM', 'SCP', 'Archives'])
   assert.deepEqual(current(), ['DICOM'])
   assert.equal(document.title, 'DICOM · iamsupercb')

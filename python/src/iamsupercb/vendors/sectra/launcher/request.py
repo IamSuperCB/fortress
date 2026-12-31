@@ -15,9 +15,11 @@ def has_forbidden_characters(value: str) -> bool:
     return bool(_FORBIDDEN.search(value))
 
 
-def _clean(value: str | None) -> str | None:
-    """The stripped value, or None when it is empty."""
-    return (value or "").strip() or None
+#: Each identifier and the group it belongs to.
+_PAIRS = (
+    ("patient_id", "mrn_integration_id"),
+    ("accession_number", "acc_no_integration_id"),
+)
 
 
 class LaunchRequest(BaseModel):
@@ -25,7 +27,9 @@ class LaunchRequest(BaseModel):
 
     A launch needs a patient (`patient_id` with `mrn_integration_id`), an accession
     (`accession_number` with `acc_no_integration_id`), or both, plus the `user_id` to sign
-    in. Empty strings count as unset. Values are not escaped (the receiver reads the sealed
+    in. An identifier without its integration id is refused, never left out: the receiver
+    could not check the one against the other. Empty strings count as unset. Values are not
+    escaped (the receiver reads the sealed
     text as a query string), so any that contain `&`, `=`, `#`, whitespace or control
     characters are refused instead of silently changing meaning.
     """
@@ -58,22 +62,23 @@ class LaunchRequest(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def _a_complete_identifier(self) -> "LaunchRequest":
-        has_patient = bool(_clean(self.patient_id) and _clean(self.mrn_integration_id))
-        has_accession = bool(_clean(self.accession_number) and _clean(self.acc_no_integration_id))
-        if not (has_patient or has_accession):
+    def _complete_identifiers(self) -> "LaunchRequest":
+        if not any(getattr(self, name) and getattr(self, group) for name, group in _PAIRS):
             raise ValueError(
                 "give a patient (patient_id and mrn_integration_id) or an accession "
                 "(accession_number and acc_no_integration_id)"
             )
+        for name, group in _PAIRS:
+            if getattr(self, name) and not getattr(self, group):
+                raise ValueError(f"{name} is given without {group}, so it would be left out")
         return self
 
     def plain_text(self, now: float | None = None) -> str:
-        """The query string to seal: only complete pairs, then `user_id` and `time`."""
+        """The query string to seal: each pair that is given, then `user_id` and `time`."""
         parts: list[str] = []
-        if _clean(self.patient_id) and _clean(self.mrn_integration_id):
+        if self.patient_id:
             parts += [f"pat_id={self.patient_id}", f"mrn_integration_id={self.mrn_integration_id}"]
-        if _clean(self.accession_number) and _clean(self.acc_no_integration_id):
+        if self.accession_number:
             parts += [
                 f"acc_no={self.accession_number}",
                 f"acc_no_integration_id={self.acc_no_integration_id}",

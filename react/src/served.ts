@@ -1,4 +1,5 @@
-/** The app against a made-up server, for the tests of the pages of Sectra and Informatics. */
+/** The app against a made-up server, for the tests of the pages of Sectra, Informatics and Home
+ * Automation. */
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -33,6 +34,8 @@ const vite = await createServer({
 })
 const { App } = await vite.ssrLoadModule('/src/App.tsx')
 export const { session } = await vite.ssrLoadModule('/src/auth.ts')
+/** The cases being written, which outlive a page and so a test. */
+const { caseDrafts } = await vite.ssrLoadModule('/src/informatics/caseDrafts.ts')
 test.after(() => vite.close())
 
 export const SEALED = 'https://pacs.test/uniview/#/apiLaunch?sharedSecretEncryptedUrlQuery=ab%2Bc%3D'
@@ -97,15 +100,26 @@ interface Server {
   owner?: boolean
   /** The profiles that switched Sectra on. */
   on?: string[]
+  /** The profiles that switched Philips Hue on. */
+  hue?: string[]
+  /** The profiles that switched Lutron Caséta on. */
+  caseta?: string[]
+  /** Answers Home Automation's routes: what is after `home` in the address, and what was sent. */
+  home?: (method: string, part: string, body: any) => Response | Promise<Response>
   /** Holds back the answer to a launch or a validation until it is called. */
   slow?: Promise<void>
   /** Holds back the answer to a retrieval until it is called. */
   retrieving?: Promise<void>
+  /** Holds back the answer to adding a case until it is called. */
+  saving?: Promise<void>
+  /** What a C-ECHO of the archive is answered with, when a test decides that itself. */
+  echo?: () => Promise<Response>
 }
 
 /** The app, signed in at an address, with what it asked of the server. */
 export async function opened(context: TestContext, hash: string, server: Server = {}) {
-  const { owner = true, on = ['default'], slow, retrieving } = server
+  const { owner = true, on = ['default'], hue = [], caseta = [], home } = server
+  const { slow, retrieving, saving, echo } = server
   const sent: Sent[] = []
   const lists: Worklist[] = []
   const files: TeachingFile[] = [
@@ -120,9 +134,24 @@ export async function opened(context: TestContext, hash: string, server: Server 
     if (path === '/api/core/health') return Response.json({ app: 'solitude', version: '1' })
     if (path === '/api/profiles') return Response.json({ names: ['default', 'research'] })
     const [, profile = '', area = '', part = ''] =
-      /^\/api\/profiles\/(\w+)\/(vendors|informatics)(.*)$/.exec(path) ?? []
+      /^\/api\/profiles\/(\w+)\/(vendors|informatics|home)(.*)$/.exec(path) ?? []
     if (area === 'vendors' && part === '') {
-      return Response.json({ enabled: on.includes(profile) ? ['sectra'] : [], owner })
+      const has = (name: string, profiles: string[]) => (profiles.includes(profile) ? [name] : [])
+      const enabled = [...has('sectra', on), ...has('philips', hue), ...has('lutron', caseta)]
+      return Response.json({ enabled, owner })
+    }
+    if (area === 'home' && home) return home(method, part, body)
+    if (path.endsWith('/philips/hue/settings')) {
+      return Response.json({ host: '192.0.2.7', paired: true })
+    }
+    if (path.endsWith('/philips/hue/status')) {
+      return Response.json({ reachable: true, detail: 'the Hue bridge answered' })
+    }
+    if (path.endsWith('/lutron/caseta/settings')) {
+      return Response.json({ host: '192.0.2.30', paired: true })
+    }
+    if (path.endsWith('/lutron/caseta/status')) {
+      return Response.json({ reachable: true, detail: 'the Caséta hub answered' })
     }
     const route = `${method} ${part.replace('/sectra', '')}`
     if (area === 'vendors') {
@@ -133,6 +162,7 @@ export async function opened(context: TestContext, hash: string, server: Server 
     }
     if (route === 'GET /settings') return Response.json({ host: 'archive.test', port: 11112 })
     if (route === 'GET /status') {
+      if (echo) return echo()
       return Response.json({ reachable: true, detail: 'ARCHIVE answered the C-ECHO' })
     }
     if (route === 'POST /launch') {
@@ -209,7 +239,13 @@ export async function opened(context: TestContext, hash: string, server: Server 
       files.push({ ...made, created: CASE.created })
       return Response.json(files.at(-1), { status: 201 })
     }
+    if (route === 'PUT /teaching/f2/cases/c2') {
+      const changed = { ...CASE, ...body, id: 'c2' }
+      files.at(-1)!.cases[0] = changed
+      return Response.json(changed)
+    }
     if (route === 'POST /teaching/f2/cases') {
+      await saving
       if (body.title === 'Twice') {
         return Response.json({ detail: 'title: already there.' }, { status: 422 })
       }
@@ -229,6 +265,7 @@ export async function opened(context: TestContext, hash: string, server: Server 
     root.unmount()
     host.remove()
     session.clear()
+    caseDrafts.forgetAll()
     window.location.hash = ''
   })
   root.render(createElement(App))

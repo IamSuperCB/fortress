@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { api } from '../../../api.ts'
 import { InstanceView } from '../../../dicom/archives/InstanceView.tsx'
@@ -11,12 +11,14 @@ import {
   type Place,
   type Search,
   type Table,
+  type Tell,
   type View,
 } from '../../../dicom/archives/state.ts'
 import { Studies } from '../../../dicom/archives/Studies.tsx'
 import { StudyView } from '../../../dicom/archives/StudyView.tsx'
 import { Notice } from '../../../Notice.tsx'
 import { useApiResource } from '../../../useApiResource.ts'
+import { useUp } from '../../../useUp.ts'
 
 /** What a profile's DICOM archive holds: its studies, their series and their instances. Made
  * anew for another profile, so nothing typed or said carries over. */
@@ -40,7 +42,21 @@ export function Archives({
   const profiles = useApiResource('profiles', () => api<{ names: string[] }>('profiles'))
   const others = (profiles.data?.names ?? []).filter((name) => name !== profile)
 
-  function tell(text: string, at: Place) {
+  // Where the user now is, for what ends after they have moved on.
+  const shown = useRef(here)
+  shown.current = here
+  const up = useUp()
+  const [late, setLate] = useState(0)
+
+  /** How the view at `from` says what it did and where that leads. Only a user still there is
+   * taken on: what ends later takes nobody back, and is said where they now are. */
+  const tellFrom = (from: string): Tell => (text, at: Place) => {
+    if (!up.current) return
+    if (shown.current !== from) {
+      setSaid({ text, at: shown.current })
+      setLate((was) => was + 1)
+      return
+    }
     setSaid({ text, at: address(at) })
     window.location.hash = address(at)
   }
@@ -52,6 +68,7 @@ export function Archives({
     return {
       ...view,
       size,
+      late,
       onSort: (column) => keep(sortedBy(view, column)),
       onPage: (page) => keep({ ...view, page }),
       // Every list starts over: its pages are others now.
@@ -73,6 +90,7 @@ export function Archives({
   }
 
   function view() {
+    const tell = tellFrom(here)
     if (study && series && instance) {
       const list = table(here, 'tag')
       const shown = { profile, study, series, uid: instance, tell, table: list }

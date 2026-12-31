@@ -15,7 +15,7 @@ from iamsupercb.fastapi import api
 from iamsupercb.fastapi.api.notes import note_error
 from iamsupercb.fastapi.auth.idp import IdentityProvider
 from iamsupercb.fastapi.auth.settings import AuthSettings, load_auth_settings
-from iamsupercb.fastapi.limits import MAX_BODY_BYTES
+from iamsupercb.fastapi.limits import MAX_BODY_BYTES, MAX_ERRORS
 from iamsupercb.fastapi.scp_host import host_scp
 from iamsupercb.fastapi.settings import FastapiSettings, is_loopback, load_fastapi_settings
 from iamsupercb.fastapi.spa import mount_spa
@@ -38,7 +38,7 @@ def _invalid_request(request: Request, error: RequestValidationError) -> JSONRes
     """A `422` that never repeats what was sent, which may be a password or a token."""
     detail = [
         {"loc": list(item["loc"]), "msg": item["msg"], "type": item["type"]}
-        for item in error.errors()
+        for item in error.errors()[:MAX_ERRORS]
     ]
     return JSONResponse({"detail": detail}, status_code=422)
 

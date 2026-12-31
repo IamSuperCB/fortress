@@ -87,7 +87,14 @@ gives `myrepo Session - fix auth bug`.
        (the build only writes the gitignored `chromium/dist`)
      - `workbench/` → `cd workbench && npm test && npm run typecheck && npm run build`
        (the build only writes the gitignored `workbench/dist`)
-     - docs or README only → no test applies; say so.
+     - Tests of `python/` also guard files outside it. When `python/` itself is not staged,
+       run each test whose files are, with `cd python && uv run --no-sync pytest -q --no-cov
+       <tests>`:
+       - `react/src/contract.json` → `tests/api/test_contract.py`
+       - `react/index.html` → `tests/api/test_spa.py`
+       - `.claude/` or `.dotfiles/` → `tests/test_release_scripts.py`
+       - `LICENSE`, a copy of it or a `package.json` → `tests/test_licenses.py`
+     - none of the above, such as docs or a README only → no test applies; say so.
    - Look for anything that shouldn't ship silently: disabled auth/security checks,
      commented-out code, debug scaffolding (stray prints, hardcoded test values),
      TODOs that contradict a stated requirement, secrets, broken tests, lint failures.

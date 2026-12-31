@@ -52,9 +52,10 @@ def make_request(
         return LaunchRequest(
             user_id=user_id,
             patient_id=patient_id,
-            mrn_integration_id=mrn_integration_id or settings.mrn_integration_id,
+            mrn_integration_id=(mrn_integration_id or "").strip() or settings.mrn_integration_id,
             accession_number=accession_number,
-            acc_no_integration_id=acc_no_integration_id or settings.acc_no_integration_id,
+            acc_no_integration_id=(acc_no_integration_id or "").strip()
+            or settings.acc_no_integration_id,
         )
     except ValidationError as exc:
         problems = "; ".join(

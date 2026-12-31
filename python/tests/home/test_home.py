@@ -1,0 +1,302 @@
+"""Which hubs a profile has, what a change may be, and the `home` commands."""
+
+import logging
+from collections.abc import Iterator
+
+import pytest
+from typer.testing import CliRunner
+from vendors.caseta_hub import StandIn as CasetaStandIn
+from vendors.caseta_hub import hub as caseta
+from vendors.hue_bridge import (
+    BRIGHT,
+    DESK,
+    KITCHEN_LIGHTS,
+    OFFICE_LIGHTS,
+    OFFICE_RELAX,
+    RELAX,
+    StandIn,
+    bridge,
+)
+
+from iamsupercb import config, paths, profiles
+from iamsupercb.home.errors import UnknownTargetError, UnusableChangeError
+from iamsupercb.home.hubs import hub, hub_vendors, wanted
+from iamsupercb.vendors.philips.hue import pairing
+from solitude.cli import app
+
+__all__ = ["bridge", "caseta"]
+
+
+@pytest.fixture(autouse=True)
+def solitude() -> Iterator[None]:
+    """Choose the app, and put the log level back."""
+    library = logging.getLogger("iamsupercb")
+    before = library.level
+    paths.use_app("solitude")
+    yield
+    library.setLevel(before)
+
+
+def enable(scope: paths.Scope = None, *vendors: str) -> None:
+    config.save_config("vendors", {"enabled": list(vendors or ("philips",))}, scope)
+
+
+def set_up(found: StandIn, scope: paths.Scope = None) -> StandIn:
+    """Switch the vendor on and pair the profile with the stand-in."""
+    enable(scope)
+    pairing.pair(pairing.asked_of("127.0.0.1", found.port, scope), scope, wait=1)
+    found.asked.clear()
+    return found
+
+
+def set_up_both(bridge: StandIn, caseta: CasetaStandIn) -> None:
+    """A profile with a Hue bridge and a Caséta hub, each of which has a room called Kitchen."""
+    set_up(bridge)
+    enable(None, "philips", "lutron")
+    given = caseta.pairing_data()
+    values = {"host": "127.0.0.1", "port": caseta.port, "private_key": given["key"]}
+    values |= {"certificate": given["cert"], "hub_ca": given["ca"]}
+    config.save_config("vendor_lutron_caseta", values)
+
+
+def run(*args: str) -> tuple[int, str, str]:
+    result = CliRunner().invoke(app, list(args))
+    if result.exception and not isinstance(result.exception, SystemExit):
+        raise result.exception
+    return result.exit_code, result.stdout, result.stderr
+
+
+def test_a_profile_has_the_hubs_of_the_vendors_it_switched_on() -> None:
+    profiles.create_profile("work")
+    assert hub_vendors() == []
+    enable(None, "sectra")
+    enable("work", "sectra", "philips")
+    assert (hub_vendors(), hub_vendors("work")) == ([], ["philips"])
+    assert hub("philips", "work").name == "Philips Hue"
+    for vendor in ("philips", "sectra", "nothing"):
+        with pytest.raises(UnknownTargetError):
+            hub(vendor)
+
+
+@pytest.mark.parametrize(
+    ("asked", "given"),
+    [
+        ((True, None), (True, None)),
+        ((False, None), (False, None)),
+        ((None, 40), (True, 40)),
+        ((True, 1), (True, 1)),
+    ],
+)
+def test_a_brightness_switches_on(asked, given) -> None:
+    assert wanted(*asked) == given
+
+
+@pytest.mark.parametrize("asked", [(None, None), (False, 40), (None, 0), (True, 101)])
+def test_a_change_that_makes_no_sense_is_refused(asked) -> None:
+    with pytest.raises(UnusableChangeError):
+        wanted(*asked)
+
+
+def test_show_lists_the_rooms_and_the_lights_in_none(bridge: StandIn) -> None:
+    set_up(bridge)
+    code, out, _ = run("home", "show")
+    assert code == 0
+    assert out.splitlines() == [
+        "Philips Hue",
+        "  Kitchen  on 80%",
+        "    Ceiling  on 80%",
+        "    Counter  off",
+        "    scenes: Bright, Relax",
+        "  Office  on",
+        "    Bookshelf  on 1%",
+        "    scenes: Relax",
+        "  in no room",
+        "    desk  off",
+    ]
+
+
+def test_set_switches_a_room_or_a_light_named_in_any_case(bridge: StandIn) -> None:
+    set_up(bridge)
+    assert run("home", "set", "--room", "kitchen", "--off")[:2] == (0, "Kitchen: off\n")
+    assert run("home", "set", "--light", "DESK", "--brightness", "30")[:2] == (0, "desk: on 30%\n")
+    assert run("home", "set", "--room", "Office", "--on")[:2] == (0, "Office: on\n")
+    assert bridge.changes() == [
+        (f"grouped_light/{KITCHEN_LIGHTS}", {"on": {"on": False}}),
+        (f"light/{DESK}", {"on": {"on": True}, "dimming": {"brightness": 30}}),
+        (f"grouped_light/{OFFICE_LIGHTS}", {"on": {"on": True}}),
+    ]
+
+
+def test_scene_recalls_one_and_asks_which_room_where_it_must(bridge: StandIn) -> None:
+    set_up(bridge)
+    assert run("home", "scene", "bright")[:2] == (0, "Bright: recalled\n")
+    code, _, err = run("home", "scene", "Relax")
+    assert code == 1 and "several scenes are named 'Relax'" in err
+    assert run("home", "scene", "Relax", "--room", "Office")[0] == 0
+    assert [path for path, _ in bridge.changes()] == [f"scene/{BRIGHT}", f"scene/{OFFICE_RELAX}"]
+    assert RELAX not in str(bridge.changes())
+
+
+@pytest.mark.parametrize(
+    ("args", "problem"),
+    [
+        (("set", "--on"), "exactly one of --room and --light"),
+        (("set", "--room", "Kitchen", "--light", "desk", "--on"), "exactly one of"),
+        (("set", "--room", "Kitchen"), "switch on or off, or how bright"),
+        (("set", "--room", "Kitchen", "--off", "--brightness", "5"), "at once"),
+        (("set", "--room", "Kitchen", "--brightness", "200"), "1 to 100"),
+        (("set", "--room", "Attic", "--on"), "there is no room named 'Attic'"),
+        (("set", "--light", "Kitchen", "--on"), "there is no light named 'Kitchen'"),
+        (("scene", "Relax", "--room", "Attic"), "there is no room named 'Attic'"),
+        (("scene", "Everywhere"), "there is no scene named 'Everywhere'"),
+    ],
+)
+def test_what_can_not_be_done_is_one_line_and_changes_nothing(
+    bridge: StandIn, args: tuple[str, ...], problem: str
+) -> None:
+    set_up(bridge)
+    code, out, err = run("home", *args)
+    assert (code, out) == (1, "") and problem in err, err
+    assert err.count("\n") == 1 and bridge.changes() == []
+
+
+def test_without_a_vendor_on_the_line_says_how_to_switch_one_on() -> None:
+    code, _, err = run("home", "show")
+    assert code == 1
+    assert 'solitude config set vendors --json \'{"enabled": ["philips"]}\'' in err
+
+
+def test_a_vendor_that_is_on_but_not_paired_says_so() -> None:
+    enable()
+    code, _, err = run("home", "show")
+    assert code == 1 and "no Hue bridge is paired" in err
+
+
+def test_the_commands_are_of_the_profile_named(bridge: StandIn) -> None:
+    profiles.create_profile("work")
+    set_up(bridge, "work")
+    assert run("-p", "work", "home", "show")[0] == 0
+    assert run("home", "show")[0] == 1
+
+
+def test_show_lists_each_hub_with_the_scenes_of_its_whole_home(
+    bridge: StandIn, caseta: CasetaStandIn
+) -> None:
+    set_up_both(bridge, caseta)
+    code, out, _ = run("home", "show")
+    assert code == 0
+    lines = out.splitlines()
+    assert lines[lines.index("Lutron Caséta") :] == [
+        "Lutron Caséta",
+        "  Bedroom",
+        "    Fan  fan medium",
+        "  Kitchen  on 50%",
+        "    Ceiling  on 50%",
+        "    Coffee  on",
+        "    Pantry  off",
+        "  Living Room",
+        "    Blind  shade open",
+        "  in no room",
+        "    Porch  off",
+        "  scenes of the whole home: Arriving, Leaving",
+    ]
+    assert lines[0] == "Philips Hue"
+
+
+def test_a_name_that_both_hubs_have_is_told_apart_by_the_vendor(
+    bridge: StandIn, caseta: CasetaStandIn
+) -> None:
+    set_up_both(bridge, caseta)
+    code, _, err = run("home", "set", "--room", "Kitchen", "--off")
+    assert code == 1 and "several rooms are named 'Kitchen': say which with --vendor" in err
+    assert bridge.changes() == [] and caseta.commands() == []
+    assert run("home", "set", "--room", "Kitchen", "--off", "--vendor", "lutron")[0] == 0
+    assert len(caseta.commands()) == 3 and bridge.changes() == []
+    assert run("home", "set", "--room", "Kitchen", "--off", "--vendor", "philips")[0] == 0
+    assert len(caseta.commands()) == 3 and len(bridge.changes()) == 1
+    code, _, err = run("home", "set", "--room", "Kitchen", "--off", "--vendor", "sectra")
+    assert code == 1 and "no home vendor named 'sectra' is switched on here" in err
+
+
+def test_a_scene_of_the_whole_home_is_in_no_room(bridge: StandIn, caseta: CasetaStandIn) -> None:
+    set_up_both(bridge, caseta)
+    assert run("home", "scene", "arriving")[:2] == (0, "Arriving: recalled\n")
+    assert caseta.commands() == [("virtualbutton 1", "PressAndRelease")]
+    code, _, err = run("home", "scene", "Arriving", "--room", "Kitchen", "--vendor", "lutron")
+    assert code == 1 and "there is no scene named 'Arriving'" in err
+    code, _, err = run("home", "scene", "Relax", "--vendor", "lutron")
+    assert code == 1 and "there is no scene named 'Relax'" in err
+    assert len(caseta.commands()) == 1 and bridge.changes() == []
+
+
+def test_the_caseta_hub_is_a_hub_once_its_vendor_is_on() -> None:
+    enable(None, "lutron")
+    assert hub_vendors() == ["lutron"]
+    assert hub("lutron").name == "Lutron Caséta"
+
+
+def test_a_fan_is_set_and_a_shade_moved_by_name(bridge: StandIn, caseta: CasetaStandIn) -> None:
+    set_up_both(bridge, caseta)
+    assert run("home", "fan", "fan", "medium-high")[:2] == (0, "Fan: medium-high\n")
+    assert run("home", "fan", "Fan", "off", "--room", "bedroom")[:2] == (0, "Fan: off\n")
+    for said, told in [("close", "closed"), ("40", "40% open"), ("STOP", "stopped")]:
+        assert run("home", "shade", "blind", said)[:2] == (0, f"Blind: {told}\n")
+    assert run("home", "shade", "Blind", "open", "--vendor", "lutron")[:2] == (0, "Blind: open\n")
+    assert caseta.commands() == [
+        ("zone 4", "MediumHigh"),
+        ("zone 4", "Off"),
+        ("zone 5", 0),
+        ("zone 5", 40),
+        ("zone 5", "Stop"),
+        ("zone 5", 100),
+    ]
+    assert bridge.changes() == []
+
+
+@pytest.mark.parametrize(
+    ("args", "problem"),
+    [
+        (("fan", "Fan", "high", "--room", "Kitchen"), "there is no fan named 'Fan'"),
+        (("fan", "Fan", "high", "--room", "Attic"), "there is no room named 'Attic'"),
+        (("fan", "Blind", "high"), "there is no fan named 'Blind'"),
+        (("shade", "Fan", "open"), "there is no shade named 'Fan'"),
+        (("shade", "Blind", "101"), "open, close, stop, or how far open"),
+        (("shade", "Blind", "half"), "open, close, stop, or how far open"),
+        (("shade", "Blind", "9" * 5000), "open, close, stop, or how far open"),
+        (("set", "--room", "Bedroom", "--off"), "that room has no lights to switch"),
+    ],
+)
+def test_what_can_not_be_moved_is_one_line_and_moves_nothing(
+    bridge: StandIn, caseta: CasetaStandIn, args: tuple[str, ...], problem: str
+) -> None:
+    set_up_both(bridge, caseta)
+    code, out, err = run("home", *args)
+    assert (code, out) == (1, "") and problem in err, err
+    assert err.count("\n") == 1 and caseta.commands() == []
+
+
+def test_a_speed_there_is_not_is_refused_before_anything_is_asked(caseta: CasetaStandIn) -> None:
+    result = CliRunner().invoke(app, ["home", "fan", "Fan", "fast"])
+    assert result.exit_code == 2 and "medium-high" in result.output
+    assert caseta.asked == []
+
+
+def test_two_of_a_name_are_told_apart_by_their_room(bridge: StandIn, caseta: CasetaStandIn) -> None:
+    set_up_both(bridge, caseta)
+    second = {"href": "/device/20", "Name": "Blind", "DeviceType": "SerenaRollerShade"}
+    second |= {"AssociatedArea": {"href": "/area/4"}, "LocalZones": [{"href": "/zone/20"}]}
+    caseta.house["/device"]["Devices"].append(second)
+    caseta.house["/zone/20/status"] = {"ZoneStatus": {"Level": 0}}
+    code, _, err = run("home", "shade", "Blind", "open")
+    assert code == 1 and "several shades are named 'Blind': say which with --room" in err
+    assert run("home", "shade", "Blind", "open", "--room", "Bedroom")[0] == 0
+    assert caseta.commands() == [("zone 20", 100)]
+
+
+def test_a_room_with_lights_is_meant_over_one_of_that_name_with_none(
+    bridge: StandIn, caseta: CasetaStandIn
+) -> None:
+    set_up_both(bridge, caseta)
+    caseta.house["/area"]["Areas"][3]["Name"] = "Office"  # the bedroom, which has a fan alone
+    assert run("home", "set", "--room", "Office", "--off")[0] == 0
+    assert len(bridge.changes()) == 1 and caseta.commands() == []

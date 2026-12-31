@@ -479,3 +479,58 @@ test('after a delete the page goes to the nearest place that is left', async (co
   await page.until(() => window.location.hash === STUDY)
   assert.equal(page.changes().at(-1)?.address, `${BASE}/studies/1.2/series/1.2.1`)
 })
+
+/** Holds back the answer to what changes something, until told. */
+function held() {
+  const answer = globalThis.fetch
+  let release = () => {}
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  globalThis.fetch = async (input, init) => {
+    const made = await answer(input, init)
+    if (init?.method === 'DELETE' || String(input).endsWith('/transfer')) await gate
+    return made
+  }
+  return release
+}
+
+// What is deleted, where the user goes before the answer comes, and what is shown there.
+const LATE = [
+  { what: 'a study', from: STUDY, to: SERIES_AT, shown: '/studies/1.2/series/1.2.1' },
+  { what: 'a study', from: STUDY, to: HOME, shown: '/studies/search' },
+  { what: 'a series', from: SERIES_AT, to: STUDY, shown: '/studies/1.2?' },
+]
+
+for (const { what, from, to, shown } of LATE) {
+  test(`deleting ${what}, ending late, leaves ${shown} up and reads it anew`, async (context) => {
+    const page = await opened(context, from)
+    context.mock.method(window, 'confirm', () => true)
+    const release = held()
+    await page.press('Delete')
+    await page.until(() => page.changes().length === 1)
+
+    const asked = () =>
+      page.sent.filter((each) => each.address.startsWith(`${BASE}${shown}`)).length
+    const earlier = asked()
+    window.location.hash = to
+    await page.until(() => asked() > earlier && page.rows().length === 2)
+    const before = asked()
+    release()
+    await page.until(() => page.said().includes('Deleted 3 instances.'))
+    assert.equal(window.location.hash, to)
+    await page.until(() => asked() > before)
+  })
+}
+
+test('a move that ends after the archive was left changes no page', async (context) => {
+  const page = await opened(context, STUDY)
+  context.mock.method(window, 'confirm', () => true)
+  const release = held()
+  await page.press('Move')
+  await page.until(() => page.changes().length === 1)
+
+  window.location.hash = '#/core/health'
+  await page.until(() => page.heading()?.startsWith('DICOM') !== true)
+  release()
+  for (let turn = 0; turn < 5; turn += 1) await page.pause()
+  assert.equal(window.location.hash, '#/core/health')
+})

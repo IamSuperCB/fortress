@@ -5,6 +5,7 @@ import { Loadable } from '../Loadable.tsx'
 import { Notice } from '../Notice.tsx'
 import type { Route } from '../route.ts'
 import { useApiResource } from '../useApiResource.ts'
+import { useUp } from '../useUp.ts'
 import { goTo } from '../useRoute.ts'
 import { userDrafts } from './drafts.ts'
 import { NoteView } from './NoteView.tsx'
@@ -86,9 +87,9 @@ export function NotesBrowser({
                 <NewNote
                   scope={scope}
                   hasVisibility={listing.has_visibility}
-                  onMade={(note) => {
+                  onMade={(note, there) => {
                     files.reload()
-                    open(note)
+                    if (there) open(note)
                   }}
                 />
               )}
@@ -194,12 +195,14 @@ function NewNote({
 }: {
   scope: NoteScope
   hasVisibility: boolean
-  onMade: (note: NoteRef) => void
+  /** `there` says whether the user is still where they asked for it. */
+  onMade: (note: NoteRef, there: boolean) => void
 }) {
   const [typed, setTyped] = useState('')
   const [visibility, setVisibility] = useState('private')
   const [problem, setProblem] = useState('')
   const [busy, setBusy] = useState(false)
+  const up = useUp()
 
   async function make(event: FormEvent) {
     event.preventDefault()
@@ -210,9 +213,10 @@ function NewNote({
     try {
       const { name, params } = noteEndpoint(scope, 'Create')
       const body = { path, visibility: hasVisibility ? visibility : null }
+      const from = window.location.hash
       const made = await api<Note>(name, { params, body })
       setTyped('')
-      onMade(made)
+      onMade(made, up.current && window.location.hash === from)
     } catch (error) {
       setProblem(messageOf(error))
     } finally {

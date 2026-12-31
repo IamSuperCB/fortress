@@ -4,13 +4,19 @@ from pydantic import BaseModel, ConfigDict, model_validator
 
 from iamsupercb import config, documents, paths
 from iamsupercb.errors import ConfigNotFoundError
-from iamsupercb.vendors.base import VendorSettings
+from iamsupercb.profile_settings import ProfileSettings
+from iamsupercb.vendors.lutron.caseta.settings import CasetaSettings
+from iamsupercb.vendors.philips.hue.settings import HueSettings
 from iamsupercb.vendors.sectra.settings import SectraSettings
 
 DOCUMENT = "vendors"
 
 #: Every vendor, and the model of its settings.
-VENDORS: dict[str, type[VendorSettings]] = {SectraSettings.vendor: SectraSettings}
+VENDORS: dict[str, type[ProfileSettings]] = {
+    SectraSettings.vendor: SectraSettings,
+    HueSettings.vendor: HueSettings,
+    CasetaSettings.vendor: CasetaSettings,
+}
 
 
 class VendorsSettings(BaseModel):

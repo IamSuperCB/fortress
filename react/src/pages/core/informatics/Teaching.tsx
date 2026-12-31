@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useState, useSyncExternalStore, type FormEvent } from 'react'
 
 import { api } from '../../../api.ts'
 import { Loadable } from '../../../Loadable.tsx'
@@ -6,6 +6,7 @@ import { Notice } from '../../../Notice.tsx'
 import { useAction } from '../../../useAction.ts'
 import { useApiResource } from '../../../useApiResource.ts'
 import { CaseDetail } from '../../../informatics/CaseDetail.tsx'
+import { caseDrafts, caseKey } from '../../../informatics/caseDrafts.ts'
 import { CaseForm } from '../../../informatics/CaseForm.tsx'
 import {
   ASK_ANOTHER_CASE,
@@ -30,7 +31,7 @@ import type {
   TeachingOptions,
 } from '../../../informatics/types.ts'
 import { useViewerLaunch } from '../../../vendors/sectra/useViewerLaunch.ts'
-import { SectraOff } from '../../../vendors/sectra/SectraOff.tsx'
+import { VendorOff } from '../../../vendors/VendorOff.tsx'
 import { ViewerControls } from '../../../vendors/sectra/ViewerControls.tsx'
 
 /** The teaching file that was chosen (`''` is all of them), kept while the app is open. */
@@ -44,19 +45,32 @@ const CHOICE_FILTERS = [
 ] as const
 
 /** The profile's teaching files. Everyone reads them all; a file's author alone changes it. The
- * cases hold patient identifiers: the server keeps them, not the browser. */
+ * cases hold patient identifiers: the server keeps them, not the browser. One being written is
+ * kept in memory until it is saved or discarded. */
 export function Teaching({
   app,
+  user,
   profile,
-  launches,
+  enabled,
 }: {
   app: string
+  /** Who is signed in, whose unsaved cases are shown. */
+  user: string
   profile: string
-  /** Whether a case can be launched, which needs the profile to have Sectra on. */
-  launches: boolean
+  /** The vendors the profile has on. */
+  enabled: string[]
 }) {
-  const library = useApiResource(`informaticsTeaching:${profile}`, () =>
-    api<TeachingLibrary>('informaticsTeaching', { params: { profile } }),
+  // Launching is Sectra's, so it needs the profile to have that on.
+  const launches = enabled.includes('sectra')
+  // Draws again as cases are kept and dropped, which marks them in the list.
+  useSyncExternalStore(caseDrafts.subscribe, caseDrafts.version)
+  const addKey = caseKey(user, profile, 'add')
+  const editKey = (id: string) => caseKey(user, profile, id)
+  // Read again after a save, also one that a view of this page asked for and has left.
+  const library = useApiResource(
+    `informaticsTeaching:${profile} ${caseDrafts.saves()}`,
+    () => api<TeachingLibrary>('informaticsTeaching', { params: { profile } }),
+    `informaticsTeaching:${profile}`,
   )
   const options = useApiResource(`informaticsTeachingOptions:${profile}`, () =>
     api<TeachingOptions>('informaticsTeachingOptions', { params: { profile } }),
@@ -65,7 +79,7 @@ export function Teaching({
   const [filters, setFilters] = useState(NO_FILTERS)
   const [openId, setOpenId] = useState('')
   const [editing, setEditing] = useState(false)
-  const [adding, setAdding] = useState(false)
+  const [adding, setAdding] = useState(() => caseDrafts.get(addKey) !== undefined)
   /** Counts the cases added: empties those fields, and asks about another. */
   const [added, setAdded] = useState(0)
   const [managing, setManaging] = useState(false)
@@ -93,7 +107,8 @@ export function Teaching({
 
   function show(id: string) {
     setOpenId(id)
-    setEditing(false)
+    // Back to the typing, where some is kept.
+    setEditing(caseDrafts.get(editKey(id)) !== undefined)
     clear()
     viewer.dismiss()
   }
@@ -122,25 +137,22 @@ export function Teaching({
     if (!window.confirm(confirmDeleteFile(file))) return
     void change(async () => {
       await api('informaticsTeachingDelete', { params: { profile, file_id: file.id } })
+      for (const entry of file.cases) caseDrafts.forget(editKey(entry.id))
       choose('')
     })
   }
 
   async function add(file: TeachingFile, values: CaseValues) {
     const params = { profile, file_id: file.id }
-    const done = await change(
-      () => api('informaticsCaseAdd', { params, body: caseBody(values) }),
-      true,
-    )
+    const send = () => api('informaticsCaseAdd', { params, body: caseBody(values) })
+    const done = await change(() => caseDrafts.save(addKey, send), true)
     if (done) setAdded((count) => count + 1)
   }
 
   async function save(row: CaseRow, values: CaseValues) {
     const params = { profile, file_id: row.file.id, case_id: row.entry.id }
-    const done = await change(
-      () => api('informaticsCaseChange', { params, body: caseBody(values) }),
-      true,
-    )
+    const send = () => api('informaticsCaseChange', { params, body: caseBody(values) })
+    const done = await change(() => caseDrafts.save(editKey(row.entry.id), send), true)
     if (done) setEditing(false)
   }
 
@@ -149,6 +161,7 @@ export function Teaching({
     const params = { profile, file_id: row.file.id, case_id: row.entry.id }
     void change(async () => {
       await api('informaticsCaseRemove', { params })
+      caseDrafts.forget(editKey(row.entry.id))
       show('')
     })
   }
@@ -182,6 +195,7 @@ export function Teaching({
               key={open.entry.id}
               label="Save case"
               options={choices}
+              draft={editKey(open.entry.id)}
               initial={caseValues(open.entry)}
               busy={busy}
               hideIdentifiers
@@ -304,6 +318,7 @@ export function Teaching({
               key={added}
               label="Add case"
               options={choices}
+              draft={addKey}
               initial={EMPTY_CASE}
               busy={busy}
               problem={open ? '' : beside}
@@ -336,7 +351,12 @@ export function Teaching({
                 <tbody>
                   {matching.map((row) => (
                     <tr key={row.entry.id}>
-                      <td>{row.entry.title}</td>
+                      <td>
+                        {row.entry.title}
+                        {row.file.mine && caseDrafts.get(editKey(row.entry.id)) && (
+                          <span className="badge warning">unsaved</span>
+                        )}
+                      </td>
                       <td>{row.entry.diagnosis}</td>
                       <td>{row.entry.modality}</td>
                       <td>{row.entry.body_region}</td>
@@ -374,7 +394,13 @@ export function Teaching({
         file can change it.
         {launches && ' Launch opens a case’s study in the viewer.'}
       </p>
-      {!launches && <SectraOff app={app} profile={profile} so=", so cases can’t be launched" />}
+      {!launches && <VendorOff
+          app={app}
+          profile={profile}
+          vendor="sectra"
+          enabled={enabled}
+          so=", so cases can’t be launched"
+        />}
       <Loadable resource={library}>
         {(found) => <Loadable resource={options}>{(choices) => view(found, choices)}</Loadable>}
       </Loadable>
