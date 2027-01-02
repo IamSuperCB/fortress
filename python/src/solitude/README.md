@@ -151,9 +151,9 @@ profile has its vendor on:
 uv run solitude vendors philips hue pair --host 192.168.1.20    # then press the button on the bridge
 uv run solitude vendors lutron caseta pair --host 192.168.1.30  # then press the button on the back of the hub
 uv run solitude config set vendors --json '{"enabled": ["philips", "lutron"]}'  # keep any other vendor listed
-uv run solitude home show                                       # rooms and what is in them
-uv run solitude home set --room Kitchen --off                   # or --light NAME, --on, --brightness 1..100
-uv run solitude home scene Relax                                # --room where several rooms have one
+uv run solitude home show                                       # rooms and what is in them, and Hue's zones
+uv run solitude home set --room Kitchen --off                   # or --zone, --light; --on, --brightness 1..100
+uv run solitude home scene Relax                                # --room or --zone where several have one
 uv run solitude home fan "Ceiling fan" low                      # off, low, medium, medium-high or high
 uv run solitude home shade Blind 40                             # open, close, stop, or 0 (closed) to 100 (open)
 ```

@@ -169,6 +169,7 @@ def test_the_apps_publish_their_routes(client: TestClient) -> None:
         "/api/profiles/{profile}/home/{vendor}/scenes/{scene_id}/recall",
         "/api/profiles/{profile}/home/{vendor}/shades/{shade_id}",
         "/api/profiles/{profile}/home/{vendor}/shades/{shade_id}/stop",
+        "/api/profiles/{profile}/home/{vendor}/zones/{zone_id}",
         "/api/profiles/{profile}/informatics/settings",
         "/api/profiles/{profile}/informatics/status",
         "/api/profiles/{profile}/informatics/studies/retrieve",

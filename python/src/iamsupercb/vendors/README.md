@@ -163,8 +163,8 @@ study too, through the same route.
 
 ## Philips Hue
 
-A Hue bridge on your network. The app pairs with it, and its rooms, lights and scenes are then seen and switched
-through [Home Automation](../home/README.md). **This is not a Philips or Signify product.**
+A Hue bridge on your network. The app pairs with it, and its rooms, zones, lights and scenes are then seen and
+switched through [Home Automation](../home/README.md). **This is not a Philips or Signify product.**
 
 ```bash
 uv run solitude vendors philips hue pair --host 192.168.1.20   # then press the round button on the bridge

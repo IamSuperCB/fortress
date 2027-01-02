@@ -28,4 +28,4 @@ def test_a_flood_of_unknown_keys_is_one_problem_on_every_route(app: FastAPI) -> 
             found = [error["type"] for error in detail if error["loc"][0] == "body"]
             assert found == ["value_error"], (method, address)
             asked += 1
-    assert asked == 31
+    assert asked == 32

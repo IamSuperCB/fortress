@@ -96,6 +96,7 @@ EVERYONES = {
     "/api/profiles/{profile}/home": "GET",
     "/api/profiles/{profile}/home/{vendor}": "GET",
     "/api/profiles/{profile}/home/{vendor}/rooms/{room_id}": "PUT",
+    "/api/profiles/{profile}/home/{vendor}/zones/{zone_id}": "PUT",
     "/api/profiles/{profile}/home/{vendor}/lights/{light_id}": "PUT",
     "/api/profiles/{profile}/home/{vendor}/scenes/{scene_id}/recall": "POST",
     "/api/profiles/{profile}/home/{vendor}/fans/{fan_id}": "PUT",
@@ -191,7 +192,7 @@ def test_only_health_and_sign_in_need_no_session(app: FastAPI, client: TestClien
             assert response.status_code == 401, address
             assert response.headers["www-authenticate"] == "Bearer"
             closed.append(path)
-    assert len(closed) == 90
+    assert len(closed) == 91
 
 
 def test_no_response_holds_a_secret(data_home: Path) -> None:

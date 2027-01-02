@@ -14,8 +14,8 @@ class Hub(Protocol):
     """One vendor's home system as a profile is set up to reach it.
 
     Every method asks the system and blocks until it has answered, and raises a `HomeError` when
-    it can't be asked or won't do it. A brightness is 1 to 100 percent. A system with no fans or
-    shades refuses those as unknown.
+    it can't be asked or won't do it. A brightness is 1 to 100 percent. A system with no zones,
+    fans or shades refuses those as unknown.
     """
 
     vendor: str
@@ -23,11 +23,15 @@ class Hub(Protocol):
     name: str
 
     def overview(self) -> Overview:
-        """Its rooms, lights and scenes."""
+        """Its rooms, zones, lights and scenes."""
         ...
 
     def switch_room(self, room_id: str, on: bool | None, brightness: int | None) -> None:
         """Switch or dim the lights of a room. None leaves that as it is."""
+        ...
+
+    def switch_zone(self, zone_id: str, on: bool | None, brightness: int | None) -> None:
+        """Switch or dim the lights of a zone. None leaves that as it is."""
         ...
 
     def switch_light(self, light_id: str, on: bool | None, brightness: int | None) -> None:

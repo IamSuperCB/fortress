@@ -12,9 +12,9 @@ from iamsupercb.home.model import Speed
 
 if TYPE_CHECKING:  # loading the hubs loads Pydantic, which building the commands must not
     from iamsupercb.home.hubs import Hub
-    from iamsupercb.home.model import Fan, Light, Overview, Room, Scene, Shade
+    from iamsupercb.home.model import Fan, Light, Overview, Room, Scene, Shade, Zone
 
-#: A room, light, fan, shade or scene, and the hub that has it.
+#: A room, zone, light, fan, shade or scene, and the hub that has it.
 type Found[Target] = list[tuple["Hub", Target]]
 
 _Vendor = Annotated[
@@ -25,6 +25,9 @@ _Vendor = Annotated[
 ]
 _InRoom = Annotated[
     str | None, typer.Option("--room", help="Which room's, where several share the name.")
+]
+_InZone = Annotated[
+    str | None, typer.Option("--zone", help="Which zone's, where several share the name.")
 ]
 
 
@@ -63,7 +66,7 @@ def _asked(vendor: str | None = None) -> tuple[list[tuple["Hub", "Overview"]], b
     return answered, bool(away)
 
 
-def _only[Target: "Room | Light | Fan | Shade | Scene"](
+def _only[Target: "Room | Zone | Light | Fan | Shade | Scene"](
     found: Found[Target], kind: str, name: str, narrow: str = ""
 ) -> tuple["Hub", Target]:
     """The one that has a name. `narrow` is an option that could still tell two apart."""
@@ -82,11 +85,11 @@ def _only[Target: "Room | Light | Fan | Shade | Scene"](
     return named[0]
 
 
-def _in_room(rooms: Found["Room"], name: str) -> Found["Room"]:
-    """The rooms that have a name: each hub may have one."""
-    named = [(hub, each) for hub, each in rooms if each.name.casefold() == name.casefold()]
+def _of_name[Group: "Room | Zone"](found: Found[Group], kind: str, name: str) -> Found[Group]:
+    """The rooms or zones that have a name: each hub may have one."""
+    named = [(hub, each) for hub, each in found if each.name.casefold() == name.casefold()]
     if not named:
-        fail(f"there is no room named {name!r}: see `home show`")
+        fail(f"there is no {kind} named {name!r}: see `home show`")
     return named
 
 
@@ -99,7 +102,7 @@ def _moved(
         rooms += [(hub, each) for each in found.rooms]
         loose += [(hub, each) for each in getattr(found, f"other_{kind}s")]
     if room is not None:
-        rooms, loose = _in_room(rooms, room), []
+        rooms, loose = _of_name(rooms, "room", room), []
     held = [(hub, each) for hub, inside in rooms for each in getattr(inside, f"{kind}s")]
     return _only(loose + held, kind, name, "" if room else "--room")
 
@@ -135,7 +138,7 @@ def _state(on: bool, brightness: int | None) -> str:
 
 
 def show() -> None:
-    """Show the rooms, what is in them, and what is in no room."""
+    """Show the rooms, what is in them, what is in no room, and the zones."""
     with cli_errors():
         answered, left_out = _asked()
         for hub, found in answered:
@@ -154,6 +157,14 @@ def show() -> None:
                 for light in found.other_lights:
                     typer.echo(f"    {light.name}  {_state(light.on, light.brightness)}")
                 _others(found.other_fans, found.other_shades)
+            for zone in found.zones:
+                state = f"  {_state(zone.on, zone.brightness)}" if zone.lights else ""
+                typer.echo(f"  zone {zone.name}{state}")
+                # How each is, is said with its room.
+                if zone.lights:
+                    typer.echo(f"    lights: {', '.join(light.name for light in zone.lights)}")
+                if zone.scenes:
+                    typer.echo(f"    scenes: {', '.join(scene.name for scene in zone.scenes)}")
             if found.scenes:
                 named = ", ".join(scene.name for scene in found.scenes)
                 typer.echo(f"  scenes of the whole home: {named}")
@@ -167,6 +178,10 @@ def set_state(
         str | None,
         typer.Option("--room", help="Every light of this room, or which room's --light."),
     ] = None,
+    zone: Annotated[
+        str | None,
+        typer.Option("--zone", help="Every light of this zone, or which zone's --light."),
+    ] = None,
     light: Annotated[str | None, typer.Option("--light", help="This light.")] = None,
     on: Annotated[bool | None, typer.Option("--on/--off")] = None,
     brightness: Annotated[
@@ -174,31 +189,41 @@ def set_state(
     ] = None,
     vendor: _Vendor = None,
 ) -> None:
-    """Switch or dim a room or a light, named as `show` names it."""
+    """Switch or dim a room, a zone or a light, named as `show` names it."""
     from iamsupercb.home.hubs import wanted
 
-    if room is None and light is None:
-        fail("give --room, --light or both")
+    if room is None and zone is None and light is None:
+        fail("give --room, --zone or --light")
+    if room is not None and zone is not None:
+        fail("give --room or --zone, not both")
     with cli_errors():
         change = wanted(on, brightness)
-        rooms, lights = [], []
+        rooms, zones, lights = [], [], []
         for hub, found in _asked(vendor)[0]:
             rooms += [(hub, each) for each in found.rooms]
+            zones += [(hub, each) for each in found.zones]
             lights += [(hub, each) for each in found.other_lights]
             lights += [(hub, each) for inside in found.rooms for each in inside.lights]
+        kind, name, groups = ("zone", zone, zones) if zone is not None else ("room", room, rooms)
         if light is not None:
-            if room is not None:
-                lights = [
-                    (hub, each) for hub, inside in _in_room(rooms, room) for each in inside.lights
-                ]
-            hub, target = _only(lights, "light", light, "" if room else "--room")
+            if name is not None:
+                # Once each: two zones of one name can share a light.
+                lights = list(
+                    {
+                        (hub.vendor, each.id): (hub, each)
+                        for hub, inside in _of_name(groups, kind, name)
+                        for each in inside.lights
+                    }.values()
+                )
+            hub, target = _only(lights, "light", light, "" if name is not None else "--room")
             hub.switch_light(target.id, *change)
         else:
-            # Of two rooms with the name, the one with lights is meant.
-            named = _in_room(rooms, room or "")
+            # Of two with the name, the one with lights is meant.
+            named = _of_name(groups, kind, name or "")
             lit = [(hub, each) for hub, each in named if each.lights]
-            hub, target = _only(lit or named, "room", room or "")
-            hub.switch_room(target.id, *change)
+            hub, target = _only(lit or named, kind, name or "")
+            switch = hub.switch_zone if kind == "zone" else hub.switch_room
+            switch(target.id, *change)
     typer.echo(f"{target.name}: {_state(change[0] is not False, change[1])}")
 
 
@@ -206,18 +231,33 @@ def scene(
     name: Annotated[str, typer.Argument(help="The scene, as `show` names it.")],
     room: _InRoom = None,
     vendor: _Vendor = None,
+    zone: _InZone = None,
 ) -> None:
-    """Set lights as a scene saved them: a room's scene, or one of the whole home."""
+    """Set lights as a scene saved them: a room's scene, a zone's, or one of the whole home."""
+    if room is not None and zone is not None:
+        fail("give --room or --zone, not both")
     with cli_errors():
-        rooms, scenes = [], []
+        rooms, zones, scenes = [], [], []
         for hub, found in _asked(vendor)[0]:
             rooms += [(hub, each) for each in found.rooms]
+            zones += [(hub, each) for each in found.zones]
             scenes += [(hub, each) for each in found.scenes]
+        # One of the whole home is in no room and no zone.
         if room is not None:
-            rooms = _in_room(rooms, room)
-            scenes = []  # one of the whole home is in no room
-        scenes += [(hub, each) for hub, inside in rooms for each in inside.scenes]
-        hub, target = _only(scenes, "scene", name, "" if room else "--room")
+            rooms, zones, scenes = _of_name(rooms, "room", room), [], []
+        elif zone is not None:
+            rooms, zones, scenes = [], _of_name(zones, "zone", zone), []
+        of_rooms = [(hub, each) for hub, inside in rooms for each in inside.scenes]
+        of_zones = [(hub, each) for hub, inside in zones for each in inside.scenes]
+        # The options that could still tell two of the name apart.
+        narrow = ""
+        if room is None and zone is None:
+            narrow = " or ".join(
+                option
+                for option, held in (("--room", of_rooms), ("--zone", of_zones))
+                if any(each.name.casefold() == name.casefold() for _, each in held)
+            )
+        hub, target = _only(scenes + of_rooms + of_zones, "scene", name, narrow)
         hub.recall_scene(target.id)
     typer.echo(f"{target.name}: recalled")
 
@@ -259,7 +299,7 @@ def home_commands() -> typer.Typer:
     """The `home` group."""
     group = typer.Typer(
         no_args_is_help=True,
-        help="Home Automation: rooms, lights, fans, shades and scenes of the profile.",
+        help="Home Automation: rooms, zones, lights, fans, shades and scenes of the profile.",
     )
     group.command()(show)
     group.command("set")(set_state)

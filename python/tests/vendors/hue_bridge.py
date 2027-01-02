@@ -29,11 +29,13 @@ def uid(number: int) -> str:
     return f"00000000-0000-4000-8000-{number:012d}"
 
 
-# A kitchen, which lists devices, an office, which lists a light, and a lamp in no room.
+# A kitchen, which lists devices, an office, which lists a light, a lamp in no room, and a zone of
+# lights from all three.
 KITCHEN, OFFICE = uid(31), uid(32)
 CEILING, COUNTER, BOOKSHELF, DESK = uid(21), uid(22), uid(23), uid(24)
 KITCHEN_LIGHTS, OFFICE_LIGHTS = uid(41), uid(42)
 RELAX, BRIGHT, OFFICE_RELAX = uid(51), uid(52), uid(53)
+UPSTAIRS, UPSTAIRS_LIGHTS, EVERYWHERE = uid(61), uid(43), uid(54)
 
 
 def _resource(kind: str, ident: str, **parts: Any) -> dict[str, Any]:
@@ -70,13 +72,20 @@ def house() -> dict[str, dict[str, Any]]:
     found += [
         _resource("grouped_light", KITCHEN_LIGHTS, on={"on": True}, dimming={"brightness": 79.8}),
         _resource("grouped_light", OFFICE_LIGHTS, on={"on": True}),
-        _resource("zone", uid(61), metadata={"name": "Upstairs"}),
+        _resource("grouped_light", UPSTAIRS_LIGHTS, on={"on": True}, dimming={"brightness": 20.2}),
+        _resource(
+            "zone",
+            UPSTAIRS,
+            metadata={"name": "Upstairs"},
+            children=_refs("light", COUNTER, BOOKSHELF, DESK),
+            services=_refs("grouped_light", UPSTAIRS_LIGHTS),
+        ),
     ]
     for scene, name, kind, group in (
         (RELAX, "Relax", "room", KITCHEN),
         (BRIGHT, "Bright", "room", KITCHEN),
         (OFFICE_RELAX, "Relax", "room", OFFICE),
-        (uid(54), "Everywhere", "zone", uid(61)),
+        (EVERYWHERE, "Everywhere", "zone", UPSTAIRS),
     ):
         where = {"rtype": kind, "rid": group}
         found.append(_resource("scene", scene, metadata={"name": name}, group=where))

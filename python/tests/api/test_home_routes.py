@@ -16,6 +16,8 @@ from vendors.hue_bridge import (
     KITCHEN,
     KITCHEN_LIGHTS,
     RELAX,
+    UPSTAIRS,
+    UPSTAIRS_LIGHTS,
     StandIn,
     bridge,
     uid,
@@ -37,6 +39,7 @@ CHANGES = [
     ("put", f"{HOME}/philips/rooms/{KITCHEN}", {"on": False}),
     ("put", f"{HOME}/philips/lights/{DESK}", {"brightness": 40}),
     ("post", f"{HOME}/philips/scenes/{RELAX}/recall", None),
+    ("put", f"{HOME}/philips/zones/{UPSTAIRS}", {"on": True}),
 ]
 ROUTES = [("get", HOME, None), ("get", f"{HOME}/philips", None), *CHANGES]
 ROUTES.append(("get", f"{HUE}/settings", None))
@@ -107,6 +110,15 @@ def test_the_home_of_a_profile_is_its_hubs_and_their_rooms(app: FastAPI, bridge:
     assert hue["rooms"][0]["id"] == KITCHEN and hue["rooms"][0]["brightness"] == 80
     assert [scene["name"] for scene in hue["rooms"][0]["scenes"]] == ["Bright", "Relax"]
     assert [light["name"] for light in hue["other_lights"]] == ["desk"]
+    [zone] = hue["zones"]
+    assert (zone["id"], zone["name"], zone["on"], zone["brightness"]) == (
+        UPSTAIRS,
+        "Upstairs",
+        True,
+        20,
+    )
+    assert [light["name"] for light in zone["lights"]] == ["Bookshelf", "Counter", "desk"]
+    assert [scene["name"] for scene in zone["scenes"]] == ["Everywhere"]
 
 
 class SilentHub:
@@ -150,9 +162,10 @@ def test_a_change_reaches_the_bridge_and_the_log_says_who(
         (f"grouped_light/{KITCHEN_LIGHTS}", {"on": {"on": False}}),
         (f"light/{DESK}", {"on": {"on": True}, "dimming": {"brightness": 40}}),
         (f"scene/{RELAX}", {"recall": {"action": "active"}}),
+        (f"grouped_light/{UPSTAIRS_LIGHTS}", {"on": {"on": True}}),
     ]
     said = [each.getMessage() for each in caplog.records if each.getMessage().startswith("Home:")]
-    assert len(said) == 3 and all("os:tester" in line for line in said)
+    assert len(said) == 4 and all("os:tester" in line for line in said)
     assert KITCHEN in said[0] and "Kitchen" not in " ".join(said)
 
 
@@ -168,6 +181,23 @@ def test_a_change_that_makes_no_sense_reaches_no_bridge(
     response = signed_in(app).put(f"{HOME}/philips/rooms/{KITCHEN}", json=body)
     assert response.status_code == 422, response.text
     assert bridge.asked == []
+
+
+def test_a_zone_that_is_not_there_is_not_found(app: FastAPI, bridge: StandIn) -> None:
+    set_up(bridge)
+    owner = signed_in(app)
+    for ident in (uid(99), KITCHEN):  # a room is no zone
+        response = owner.put(f"{HOME}/philips/zones/{ident}", json={"on": True})
+        assert response.status_code == 404, response.text
+    assert bridge.changes() == []
+
+
+def test_a_caseta_home_has_no_zones(app: FastAPI, caseta: CasetaStandIn) -> None:
+    set_up_caseta(caseta)
+    owner = signed_in(app)
+    assert owner.get(f"{HOME}/lutron").json()["zones"] == []
+    response = owner.put(f"{HOME}/lutron/zones/1", json={"on": True})
+    assert response.status_code == 404 and "no zones" in response.json()["detail"]
 
 
 @pytest.mark.parametrize("ident", [uid(99), "kitchen", "%2e%2e"])

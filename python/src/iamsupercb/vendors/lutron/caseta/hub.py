@@ -199,6 +199,10 @@ class CasetaHub:
             several = f"{len(refused)} of {len(lights)} lights were not switched"
             raise CasetaRefusedError(f"{several}: {refused[0]}")
 
+    def switch_zone(self, zone_id: str, on: bool | None, brightness: int | None) -> None:
+        # Lutron's "zone" is one output, which `_zone_of` finds: not a zone of Home Automation.
+        raise CasetaUnknownError("a Caséta hub has no zones")
+
     def switch_light(self, light_id: str, on: bool | None, brightness: int | None) -> None:
         if on is None and brightness is None:
             return

@@ -1,5 +1,5 @@
-"""`/api/profiles/{profile}/home`: the rooms, lights, fans, shades and scenes of the profile's
-hubs, and switching and moving them.
+"""`/api/profiles/{profile}/home`: the rooms, zones, lights, fans, shades and scenes of the
+profile's hubs, and switching and moving them.
 
 Everyone signed in may do both, in a profile that has a home vendor switched on. What it takes to
 reach a hub is the server account's to set.
@@ -22,7 +22,7 @@ from iamsupercb.home.errors import (
     UnusableChangeError,
 )
 from iamsupercb.home.hubs import NAMES, Hub, hub, hub_vendors, wanted
-from iamsupercb.home.model import Fan, Light, Room, Scene, Shade, Speed
+from iamsupercb.home.model import Fan, Light, Room, Scene, Shade, Speed, Zone
 from iamsupercb.log import get_logger
 
 logger = get_logger(__name__)
@@ -43,6 +43,8 @@ class HubView(BaseModel):
     scenes: list[Scene] = []
     other_fans: list[Fan] = []
     other_shades: list[Shade] = []
+    #: Groups of lights across rooms, which are in their rooms too.
+    zones: list[Zone] = []
 
 
 class Home(BaseModel):
@@ -52,7 +54,7 @@ class Home(BaseModel):
 
 
 class Change(RequestBody):
-    """What to make of a room or a light: at least one of the two."""
+    """What to make of a room, a zone or a light: at least one of the two."""
 
     on: StrictBool | None = None
     #: In percent. It switches on.
@@ -98,6 +100,7 @@ def _view(found: Hub) -> HubView:
     else:
         view.rooms, view.other_lights, view.scenes = has.rooms, has.other_lights, has.scenes
         view.other_fans, view.other_shades = has.other_fans, has.other_shades
+        view.zones = has.zones
     return view
 
 
@@ -137,6 +140,15 @@ def switch_room(profile: Profile, vendor: str, room_id: str, body: Change, who: 
         change = wanted(body.on, body.brightness)
         hub(vendor, profile).switch_room(room_id, *change)
     _done(who, profile, vendor, "room switched", room_id)
+
+
+@router.put("/{vendor}/zones/{zone_id}", status_code=204)
+def switch_zone(profile: Profile, vendor: str, zone_id: str, body: Change, who: Who) -> None:
+    """Switch or dim every light of a zone."""
+    with _asking():
+        change = wanted(body.on, body.brightness)
+        hub(vendor, profile).switch_zone(zone_id, *change)
+    _done(who, profile, vendor, "zone switched", zone_id)
 
 
 @router.put("/{vendor}/lights/{light_id}", status_code=204)

@@ -12,12 +12,16 @@ from vendors.hue_bridge import (
     BOOKSHELF,
     BRIGHT,
     DESK,
+    EVERYWHERE,
     KITCHEN_LIGHTS,
     OFFICE_LIGHTS,
     OFFICE_RELAX,
     RELAX,
+    UPSTAIRS,
+    UPSTAIRS_LIGHTS,
     StandIn,
     bridge,
+    uid,
 )
 
 from iamsupercb import config, paths, profiles
@@ -114,6 +118,52 @@ def test_show_lists_the_rooms_and_the_lights_in_none(bridge: StandIn) -> None:
         "    scenes: Relax",
         "  in no room",
         "    desk  off",
+        "  zone Upstairs  on 20%",
+        "    lights: Bookshelf, Counter, desk",
+        "    scenes: Everywhere",
+    ]
+
+
+def test_a_zone_with_no_light_is_neither_on_nor_off(bridge: StandIn) -> None:
+    set_up(bridge)
+    bridge.resources[UPSTAIRS]["children"] = []
+    out = run("home", "show")[1].splitlines()
+    assert out[-2:] == ["  zone Upstairs", "    scenes: Everywhere"]
+    del bridge.resources[EVERYWHERE]
+    assert run("home", "show")[1].splitlines()[-1] == "  zone Upstairs"
+
+
+def test_set_switches_a_zone_or_a_light_of_it(bridge: StandIn) -> None:
+    set_up(bridge)
+    assert run("home", "set", "--zone", "upstairs", "--off")[:2] == (0, "Upstairs: off\n")
+    done = run("home", "set", "--zone", "Upstairs", "--light", "desk", "--brightness", "30")
+    assert done[:2] == (0, "desk: on 30%\n")
+    assert bridge.changes() == [
+        (f"grouped_light/{UPSTAIRS_LIGHTS}", {"on": {"on": False}}),
+        (f"light/{DESK}", {"on": {"on": True}, "dimming": {"brightness": 30}}),
+    ]
+
+
+def test_a_light_in_two_zones_of_a_name_is_one_light(bridge: StandIn) -> None:
+    set_up(bridge)
+    again = uid(62)
+    bridge.resources[again] = {**bridge.resources[UPSTAIRS], "id": again}
+    assert run("home", "set", "--zone", "Upstairs", "--light", "desk", "--off")[0] == 0
+    assert [path for path, _ in bridge.changes()] == [f"light/{DESK}"]
+
+
+def test_a_zones_scene_is_recalled_and_a_shared_name_is_told_apart(bridge: StandIn) -> None:
+    set_up(bridge)
+    assert run("home", "scene", "everywhere")[:2] == (0, "Everywhere: recalled\n")
+    bridge.resources[EVERYWHERE]["metadata"]["name"] = "Bright"  # as a scene of the kitchen
+    code, _, err = run("home", "scene", "Bright")
+    assert code == 1 and "say which with --room or --zone, or " in err, err
+    assert run("home", "scene", "Bright", "--zone", "upstairs")[0] == 0
+    assert run("home", "scene", "Bright", "--room", "Kitchen")[0] == 0
+    assert [path for path, _ in bridge.changes()] == [
+        f"scene/{EVERYWHERE}",
+        f"scene/{EVERYWHERE}",
+        f"scene/{BRIGHT}",
     ]
 
 
@@ -137,7 +187,9 @@ def test_two_lights_of_a_name_are_told_apart_by_their_room(bridge: StandIn) -> N
     assert bridge.changes() == []
     done = run("home", "set", "--room", "office", "--light", "ceiling", "--off")
     assert done[:2] == (0, "Ceiling: off\n")
-    assert [path for path, _ in bridge.changes()] == [f"light/{BOOKSHELF}"]
+    # Of the two, the zone has the office's.
+    assert run("home", "set", "--zone", "Upstairs", "--light", "ceiling", "--on")[0] == 0
+    assert [path for path, _ in bridge.changes()] == [f"light/{BOOKSHELF}"] * 2
 
 
 def test_scene_recalls_one_and_asks_which_room_where_it_must(bridge: StandIn) -> None:
@@ -153,7 +205,14 @@ def test_scene_recalls_one_and_asks_which_room_where_it_must(bridge: StandIn) ->
 @pytest.mark.parametrize(
     ("args", "problem"),
     [
-        (("set", "--on"), "give --room, --light or both"),
+        (("set", "--on"), "give --room, --zone or --light"),
+        (("set", "--room", "Kitchen", "--zone", "Upstairs", "--on"), "not both"),
+        (("set", "--zone", "Attic", "--on"), "there is no zone named 'Attic'"),
+        (("set", "--zone", "", "--on"), "there is no zone named ''"),
+        (("set", "--zone", "Kitchen", "--light", "desk", "--on"), "no zone named 'Kitchen'"),
+        (("set", "--zone", "Upstairs", "--light", "Ceiling", "--on"), "no light named 'Ceiling'"),
+        (("scene", "Relax", "--zone", "Upstairs"), "there is no scene named 'Relax'"),
+        (("scene", "Bright", "--room", "Kitchen", "--zone", "Upstairs"), "not both"),
         (("set", "--room", "Kitchen", "--light", "desk", "--on"), "there is no light named 'desk'"),
         (("set", "--room", "Attic", "--light", "desk", "--on"), "there is no room named 'Attic'"),
         (("set", "--room", "Kitchen"), "switch on or off, or how bright"),
@@ -162,7 +221,7 @@ def test_scene_recalls_one_and_asks_which_room_where_it_must(bridge: StandIn) ->
         (("set", "--room", "Attic", "--on"), "there is no room named 'Attic'"),
         (("set", "--light", "Kitchen", "--on"), "there is no light named 'Kitchen'"),
         (("scene", "Relax", "--room", "Attic"), "there is no room named 'Attic'"),
-        (("scene", "Everywhere"), "there is no scene named 'Everywhere'"),
+        (("scene", "Everywhere", "--room", "Kitchen"), "no scene named 'Everywhere'"),
     ],
 )
 def test_what_can_not_be_done_is_one_line_and_changes_nothing(

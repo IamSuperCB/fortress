@@ -215,6 +215,14 @@ def test_asking_nothing_of_a_room_or_a_light_leaves_it_as_it_is(hub: StandIn) ->
     assert hub.asked == []
 
 
+def test_a_caseta_hub_has_no_zones(hub: StandIn) -> None:
+    found = paired(hub)
+    with pytest.raises(CasetaUnknownError, match="no zones"):
+        found.switch_zone("1", True, None)
+    assert hub.asked == []
+    assert found.overview().zones == []
+
+
 def test_only_a_scenes_button_is_pressed(hub: StandIn) -> None:
     found = paired(hub)
     found.recall_scene("4")

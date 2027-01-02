@@ -300,6 +300,14 @@ listed, without a switch; one with only a remote or a sensor still isn't:
 | `home fan` and `home shade` take `--room` | Names of their own for every one | Rooms tend to name theirs alike, such as a Blind in each |
 | `home set --room` means the room with lights, of those that share a name | Refuse the name | A room of another system with only a blind can't be what is meant |
 
+Added on 2027-01-01, when Home Automation got Hue's zones:
+
+| Decision | Alternative | Why |
+| --- | --- | --- |
+| A hub's zones are a list of their own, beside its rooms | A room of another kind | A light is in one room and may be in several zones, so it would be counted twice among the rooms |
+| A zone places no light: one in a zone and no room is still in no room | Count it as placed | "In no room" keeps its meaning |
+| A scene name that a room and a zone share is refused until `--room` or `--zone` says which | Take the room's | The Hue app gives rooms and zones the same names, and a guess could set the wrong lights |
+
 ## Continuity
 
 A data folder from an earlier generation may exist. New code runs only against a throwaway `XDG_DATA_HOME` until it

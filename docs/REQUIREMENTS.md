@@ -168,6 +168,7 @@ A vendor is a named integration with another company's system.
 - [x] A hub is paired and set up on the command line, and its key is never shown.
 - [x] Rooms, lights and scenes, and Caséta's fans and shades, are seen and switched from the command line, the web API
       and the web UI, by everyone signed in.
+- [ ] Hue's zones are seen and switched like rooms, from the command line, the web API and the web UI.
 - [x] A hub is trusted only by what it showed when it was paired.
 - [x] A hub that is off or slow is said to be, and holds up neither another hub nor the server.
 - [ ] A real Hue bridge and a real Caséta hub do what is asked.
