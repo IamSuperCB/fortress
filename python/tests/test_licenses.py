@@ -29,3 +29,10 @@ def test_manifests_name_the_license() -> None:
     for project in ("react", "chromium", "workbench"):
         package = json.loads((ROOT / project / "package.json").read_text(encoding="utf-8"))
         assert package["license"] == "GPL-3.0-only", project
+
+
+def test_the_web_build_carries_its_fonts_licence() -> None:
+    """The PDF library ships Roboto, whose licence asks to go with each copy."""
+    notice = (ROOT / "react" / "public" / "THIRD-PARTY-FONTS.txt").read_text()
+    assert "The Roboto Project Authors" in notice
+    assert "SIL OPEN FONT LICENSE Version 1.1" in notice

@@ -90,6 +90,9 @@ export function seriesName(series: Series | undefined): string {
 /** Say what was done, and go to where there is still something to see. */
 export type Tell = (text: string, at: Place) => void
 
+/** Say that something asked for could not be done, wherever the user now is. */
+export type Fail = (text: string) => void
+
 /** What is typed above the studies. */
 export interface Search {
   patient_name: string

@@ -29,7 +29,8 @@ function caseRow(): CaseRow {
     created: '2026-01-02T12:00:00Z',
     updated: '2026-01-03T12:00:00Z',
   }
-  const file = { id: 'f1', name: 'Call', author: 'ann', mine: true, created: '', cases: [entry] }
+  const who = { author: 'ann', mine: true, deletable: true }
+  const file = { id: 'f1', name: 'Call', ...who, created: '', cases: [entry] }
   return { file, entry }
 }
 

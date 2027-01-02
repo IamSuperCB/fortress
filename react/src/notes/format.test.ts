@@ -240,6 +240,195 @@ test('the link the cursor is in is taken off', async () => {
   await rich.close()
 })
 
+/** The editor's own shortcut with Ctrl and Alt. */
+function shortcut(editor: HTMLElement, key: string) {
+  const init = { key, ctrlKey: true, altKey: true, bubbles: true, cancelable: true }
+  editor.dispatchEvent(new window.KeyboardEvent('keydown', init))
+}
+
+const KEPT: [string, string][] = [
+  ['See [the spec](https://a.test/spec) now.\n', 'See'],
+  ['See [**the** spec](https://a.test/spec)\n', 'See'],
+  ['[https://a.test](https://a.test "The spec")\n', 'https'],
+  ['see ![x](x.png) here\n', 'see'],
+]
+
+test('no code block is made where it would lose an address or a picture', async () => {
+  for (const [content, at] of KEPT) {
+    const rich = await opened(content)
+    rich.cursor(at)
+    assert.ok(rich.format().off.includes('codeBlock'), content)
+    rich.apply('codeBlock')
+    shortcut(rich.editor, 'c')
+    assert.equal(rich.markdown(), content)
+    await rich.close()
+  }
+})
+
+test('an address that is the text of its link is kept in a code block', async () => {
+  const typed = 'curl https://a.test/run.sh www.a.test a@a.test <https://a.test/x>\n'
+  const rich = await opened(typed)
+  rich.cursor('curl')
+  assert.ok(!rich.format().off.includes('codeBlock'))
+  rich.apply('codeBlock')
+  const code = 'curl https://a.test/run.sh www.a.test a@a.test https://a.test/x'
+  assert.equal(rich.markdown(), `\`\`\`\n${code}\n\`\`\`\n`)
+  await rich.close()
+})
+
+const LINES: [string, Action][] = [
+  ['one\ntwo\n', 'h1'],
+  ['one\\\ntwo\n', 'h1'],
+  ['```\none\ntwo\n```\n', 'h1'],
+  ['one\ntwo\n===\n', 'h2'],
+]
+
+test('headings of the third level and below are not made of several lines', async () => {
+  for (const [content, still] of LINES) {
+    const rich = await opened(content)
+    rich.cursor('one')
+    for (const level of ['3', '4', '5', '6']) {
+      assert.ok(rich.format().off.includes(`h${level}` as Action), `${level}: ${content}`)
+      rich.apply(`h${level}` as Action)
+      shortcut(rich.editor, level)
+    }
+    assert.equal(rich.markdown(), content)
+    // The first two levels can be.
+    assert.ok(!rich.format().off.includes(still), content)
+    await rich.close()
+  }
+})
+
+test('nor over a selection that holds such a block, while single lines can be', async () => {
+  const content = 'alone\n\none\ntwo\n'
+  const rich = await opened(content)
+  rich.select('alone', 'two')
+  assert.ok(rich.format().off.includes('h3'))
+  rich.apply('h3')
+  shortcut(rich.editor, '3')
+  assert.equal(rich.markdown(), content)
+  rich.cursor('lone') // not at the very start, where a move just after the focus is undone
+  shortcut(rich.editor, '3')
+  assert.equal(rich.markdown(), `### ${content}`)
+  await rich.close()
+})
+
+/** Type a character or press Enter after `part`, where the editor first holds it. */
+async function typedAfter(editor: HTMLElement, part: string, key: ' ' | '`' | 'Enter') {
+  const wait = () => new Promise((resolve) => setTimeout(resolve, 30))
+  const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT)
+  while (walker.nextNode()) {
+    const node = walker.currentNode as Text
+    const at = node.data.indexOf(part) + part.length
+    if (at < part.length) continue
+    if (key === 'Enter') {
+      window.getSelection()?.collapse(node, at)
+      document.dispatchEvent(new window.Event('selectionchange'))
+      await wait()
+      const init = { key, bubbles: true, cancelable: true }
+      editor.dispatchEvent(new window.KeyboardEvent('keydown', init))
+    } else {
+      // As a keyboard does it: the text changes, the cursor is after it, and the page says so.
+      node.insertData(at, key)
+      window.getSelection()?.collapse(node, at + 1)
+    }
+    return wait()
+  }
+  assert.fail(`no text: ${part}`)
+}
+
+const LINK = '[the spec](https://a.test/spec)'
+const FENCE = '\\`\\`\\`' // three backticks that are text
+
+/** A note, what is typed in it short of its space or Enter, and what each then makes of it. */
+const HELD: [string, string, string, string][] = [
+  ['###one\ntwo\n', '###', '\\### one\ntwo\n', '\\###\n\none\ntwo\n'],
+  ['#one\ntwo\n---\n', '#', '\\# one\ntwo\n---\n', '## \\#\n\none\ntwo\n---\n'],
+  [`${FENCE}${LINK}\n`, '```', `${FENCE} ${LINK}\n`, `${FENCE}\n\n${LINK}\n`],
+  [`${FENCE}![x](x.png)\n`, '```', `${FENCE} ![x](x.png)\n`, `${FENCE}\n\n![x](x.png)\n`],
+]
+
+test('typed Markdown that would lose some of its block stays as text', async () => {
+  for (const [content, typed, spaced, entered] of HELD) {
+    for (const [key, made] of [[' ', spaced], ['Enter', entered]] as const) {
+      const rich = await opened(content)
+      rich.cursor(typed)
+      await typedAfter(rich.editor, typed, key)
+      assert.equal(rich.markdown(), made)
+      await rich.close()
+    }
+  }
+})
+
+test('and typed Markdown still works where nothing would be lost', async () => {
+  for (const [content, typed, made] of [
+    ['###single\n', '###', '### single\n'],
+    ['##one\ntwo\n', '##', 'one\ntwo\n---\n'],
+    [`${FENCE}plain text\n`, '```', '```\nplain text\n```\n'],
+  ] as const) {
+    const rich = await opened(content)
+    rich.cursor(typed)
+    await typedAfter(rich.editor, typed, ' ')
+    assert.equal(rich.markdown(), made)
+    await rich.close()
+  }
+})
+
+/** A note, a selection in it, and what inline code makes of it. */
+const CODED: [string, string, string, string][] = [
+  [`See ${LINK} now.\n`, 'See', 'now.', '`See `[`the spec`](https://a.test/spec)` now.`\n'],
+  [
+    'see [![x](x.png)](https://a.test/p) here\n',
+    'see',
+    'here',
+    '`see `[![x](x.png)](https://a.test/p)` here`\n',
+  ],
+  ['see ![x](x.png) here\n', 'see', 'here', '`see `![x](x.png)` here`\n'],
+  ['one\ntwo\n', 'one', 'two', '`one`\n`two`\n'],
+]
+
+test('inline code keeps the addresses, pictures and lines of what is selected', async () => {
+  for (const [content, first, last, made] of CODED) {
+    const rich = await opened(content)
+    rich.select(first, last)
+    rich.apply('code')
+    assert.equal(rich.markdown(), made)
+    // Pressed again, the note is as it was.
+    rich.apply('code')
+    assert.equal(rich.markdown(), content)
+    await rich.close()
+
+    // By the editor's own shortcut, whose command the button over a selection asks for too.
+    const keyed = await opened(content)
+    keyed.select(first, last)
+    const init = { key: 'e', ctrlKey: true, bubbles: true, cancelable: true }
+    keyed.editor.dispatchEvent(new window.KeyboardEvent('keydown', init))
+    assert.equal(keyed.markdown(), made)
+    await keyed.close()
+  }
+})
+
+test('an address that is its own text goes into inline code as that text', async () => {
+  const rich = await opened('curl https://a.test/x now\n')
+  rich.select('curl', 'now')
+  rich.apply('code')
+  assert.equal(rich.markdown(), '`curl https://a.test/x now`\n')
+  await rich.close()
+})
+
+test('typed backticks keep the pictures and lines between them', async () => {
+  for (const [content, part, made] of [
+    ['\\`see ![x](x.png) here\n', 'here', '`see `![x](x.png)` here`\n'],
+    ['\\`one\ntwo\n', 'two', '`one`\n`two`\n'],
+  ] as const) {
+    const rich = await opened(content)
+    rich.cursor(part)
+    await typedAfter(rich.editor, part, '`')
+    assert.equal(rich.markdown(), made)
+    await rich.close()
+  }
+})
+
 test('an editor that takes no edits is not changed', async () => {
   const rich = await opened('text\n')
   rich.cursor('text')

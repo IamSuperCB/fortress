@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
-import { connectHost, docsUrl, opensInEditor, probe, webUrl } from './server.ts'
+import { connectHost, docsUrl, isLoopback, opensInEditor, probe, webUrl } from './server.ts'
 
 async function listen(t: test.TestContext, server: Server): Promise<number> {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -31,6 +31,16 @@ test('addresses are written for the browser', () => {
   assert.equal(docsUrl(secure), 'https://localhost:8001/docs')
   assert.ok(opensInEditor('http://127.0.0.1:8000/'))
   assert.ok(!opensInEditor(webUrl(secure)))
+})
+
+test('loopback is told as the server tells it', () => {
+  for (const host of ['localhost', 'LocalHost', '127.0.0.1', '127.1.2.3', '::1', '0:0:0:0:0:0:0:1']) {
+    assert.ok(isLoopback(host), host)
+  }
+  // `0.0.0.0` and `::` are called on loopback, but other machines reach them too.
+  for (const host of ['', '0.0.0.0', '::', '192.168.1.5', '128.0.0.1', 'fe80::1', 'my.host']) {
+    assert.ok(!isLoopback(host), host)
+  }
 })
 
 test('the app that answers is named, and a free port is stopped', async (t) => {

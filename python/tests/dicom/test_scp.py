@@ -15,7 +15,12 @@ import pytest
 from pydicom import dcmread
 from pydicom.dataset import Dataset
 from pydicom.sequence import Sequence
-from pydicom.uid import ExplicitVRLittleEndian, ImplicitVRLittleEndian, RLELossless
+from pydicom.uid import (
+    DeflatedExplicitVRLittleEndian,
+    ExplicitVRLittleEndian,
+    ImplicitVRLittleEndian,
+    RLELossless,
+)
 from pynetdicom import evt
 from pynetdicom.acse import ACSE
 from pynetdicom.dsutils import encode
@@ -44,6 +49,7 @@ from iamsupercb.dicom.scp import ae_titles, server
 from iamsupercb.dicom.scp.retrieval import names_what_to_retrieve
 from iamsupercb.dicom.scp.server import ScpListener, start_scp
 from iamsupercb.dicom.scp.settings import load_scp_settings
+from iamsupercb.dicom.sop_classes import resolve_query_uid
 from iamsupercb.dicom.tls import build_client_context
 from iamsupercb.dicom.transcode import transcode
 
@@ -275,6 +281,41 @@ def test_only_the_listed_syntaxes(
     echo = associate(port)
     assert echo.send_c_echo().Status == status.SUCCESS
     echo.release()
+
+
+@pytest.mark.parametrize("sop_class", [SECONDARY_CAPTURE, resolve_query_uid("study", "find")])
+def test_a_deflated_syntax_is_not_accepted(
+    listener: ScpListener, port: int, sop_class: str
+) -> None:
+    """What arrives in one is inflated without a limit: a little sent can be gigabytes here."""
+    alone = associate(port, [build_context(sop_class, [DeflatedExplicitVRLittleEndian])])
+    assert not alone.is_established
+
+    offered = [DeflatedExplicitVRLittleEndian, ImplicitVRLittleEndian]
+    both = associate(port, [build_context(sop_class, offered)])
+    assert both.accepted_contexts[0].transfer_syntax == [ImplicitVRLittleEndian]
+    both.release()
+
+
+def test_listing_a_deflated_syntax_does_not_have_it_accepted(
+    listener: ScpListener, port: int
+) -> None:
+    """Nor does it stop the listener echoing or answering queries."""
+    ae_titles.put_ae_title(
+        "TESTAPP",
+        {
+            "profile": "default",
+            "allow_any_caller": True,
+            "transfer_syntaxes": [str(DeflatedExplicitVRLittleEndian)],
+        },
+    )
+    listener.apply(load_scp_settings())
+    wanted = build_context(SECONDARY_CAPTURE, [DeflatedExplicitVRLittleEndian])
+    assert not associate(port, [wanted]).is_established
+    echo = associate(port)
+    assert echo.send_c_echo().Status == status.SUCCESS
+    echo.release()
+    assert finding(port, query(QueryRetrieveLevel="STUDY", StudyInstanceUID=""))[0] == [0x0000]
 
 
 def fake_store(dataset: Dataset, sop_class: str = SECONDARY_CAPTURE) -> Any:

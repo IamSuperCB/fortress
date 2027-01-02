@@ -34,6 +34,11 @@ class WorklistExistsError(WorklistError):
     """The owner already has a worklist of that name."""
 
 
+class WorklistStorageError(WorklistError):
+    """A user's file is damaged, or can't be moved, read or saved: nothing the caller can put
+    right."""
+
+
 class Study(BaseModel):
     """One study to open: what a launch asks for.
 
@@ -68,7 +73,9 @@ def _directory(profile: str | None) -> Path:
     try:
         return _store.directory("worklists", profile)
     except OSError as error:
-        raise WorklistError(f"Could not move your worklists here: {error.strerror}") from None
+        raise WorklistStorageError(
+            f"Could not move your worklists here: {error.strerror}"
+        ) from None
 
 
 def _file(owner: str, profile: str | None) -> Path:
@@ -83,11 +90,11 @@ def _read(owner: str, profile: str | None) -> list[Worklist]:
     except FileNotFoundError:
         return []
     except OSError as error:
-        raise WorklistError(f"Could not read your worklists: {error.strerror}") from None
+        raise WorklistStorageError(f"Could not read your worklists: {error.strerror}") from None
     try:
         return _Document.model_validate_json(data).worklists
     except ValidationError:  # its text would quote identifiers, so it is not passed on
-        raise WorklistError(
+        raise WorklistStorageError(
             f"Could not read your worklists: the file {path.name} is damaged."
         ) from None
 
@@ -105,7 +112,7 @@ def _changing(owner: str, profile: str | None) -> Iterator[list[Worklist]]:
             document = _Document(owner=owner, worklists=worklists)
             _store.write_private(_file(owner, profile), document.model_dump_json(indent=2))
     except OSError as error:
-        raise WorklistError(f"Could not save your worklists: {error.strerror}") from None
+        raise WorklistStorageError(f"Could not save your worklists: {error.strerror}") from None
 
 
 def _find(worklists: list[Worklist], worklist_id: str) -> Worklist:
@@ -122,14 +129,6 @@ def _name(name: str) -> str:
     if _store.has_control_characters(cleaned):
         raise WorklistError("name: must not contain control characters.")
     return cleaned
-
-
-def _value(field: str, value: str | None) -> str | None:
-    cleaned = (value or "").strip()
-    problem = _store.identifier_problem(cleaned)
-    if problem:
-        raise WorklistError(f"{field}: {problem}")
-    return cleaned or None
 
 
 def list_worklists(owner: str, profile: str | None = None) -> list[Worklist]:
@@ -188,11 +187,15 @@ def add_study(
     """
     study = Study(
         id=uuid.uuid4().hex,
-        patient_id=_value("patient_id", patient_id),
-        mrn_integration_id=_value("mrn_integration_id", mrn_integration_id),
-        accession_number=_value("accession_number", accession_number),
-        acc_no_integration_id=_value("acc_no_integration_id", acc_no_integration_id),
-        user_id=_value("user_id", user_id),
+        patient_id=_store.identifier("patient_id", patient_id, WorklistError),
+        mrn_integration_id=_store.identifier(
+            "mrn_integration_id", mrn_integration_id, WorklistError
+        ),
+        accession_number=_store.identifier("accession_number", accession_number, WorklistError),
+        acc_no_integration_id=_store.identifier(
+            "acc_no_integration_id", acc_no_integration_id, WorklistError
+        ),
+        user_id=_store.identifier("user_id", user_id, WorklistError),
     )
     if not (study.patient_id or study.accession_number):
         raise WorklistError("Give a patient_id or an accession_number.")

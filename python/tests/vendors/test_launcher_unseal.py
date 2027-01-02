@@ -230,7 +230,7 @@ def test_a_bad_secret_is_our_error_not_the_message_s():
         ),
         (
             {
-                "patient_id": "P+1%20",
+                "patient_id": "P+1",
                 "mrn_integration_id": "G",
                 "accession_number": "A1",
                 "acc_no_integration_id": "H",
@@ -244,6 +244,12 @@ def test_parameters_are_split_without_url_decoding(request_values, expected):
     opened = unseal(secure(request.plain_text(now=NOW), KEY_B64, now=NOW), KEY_B64, now=NOW)
     assert list(opened.parameters) == [*expected, "user_id", "time"]
     assert opened.parameters.get("pat_id") == request_values.get("patient_id")
+
+
+def test_what_another_implementation_encoded_is_given_as_it_is():
+    """This app seals no `%`, but it opens what does without decoding it."""
+    opened = unseal(implementation(b"pat_id=P%201&user_id=a+b"), KEY_B64, now=NOW)
+    assert opened.parameters == {"pat_id": "P%201", "user_id": "a+b"}
 
 
 def test_the_repr_hides_the_plaintext():

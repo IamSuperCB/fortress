@@ -9,17 +9,19 @@ import contextlib
 from collections.abc import Iterator
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from pydantic import BaseModel, Field, StrictBool
 
-from iamsupercb.fastapi.api.profiles.scope import Profile, profile_folder
-from iamsupercb.fastapi.api.profiles.vendors.common import Who, readable_settings
+from iamsupercb.errors import ConfigInvalidError
+from iamsupercb.fastapi.api.body import RequestBody
+from iamsupercb.fastapi.api.profiles.scope import Profile, profile_folder, readable_settings
+from iamsupercb.fastapi.auth.dependencies import Who
 from iamsupercb.home.errors import (
     HomeError,
     NotSetUpError,
     UnknownTargetError,
     UnusableChangeError,
 )
-from iamsupercb.home.hubs import Hub, hub, hub_vendors, wanted
+from iamsupercb.home.hubs import NAMES, Hub, hub, hub_vendors, wanted
 from iamsupercb.home.model import Fan, Light, Room, Scene, Shade, Speed
 from iamsupercb.log import get_logger
 
@@ -49,28 +51,22 @@ class Home(BaseModel):
     hubs: list[HubView]
 
 
-class Change(BaseModel):
+class Change(RequestBody):
     """What to make of a room or a light: at least one of the two."""
-
-    model_config = ConfigDict(extra="forbid")
 
     on: StrictBool | None = None
     #: In percent. It switches on.
     brightness: int | None = Field(None, ge=1, le=100)
 
 
-class FanChange(BaseModel):
+class FanChange(RequestBody):
     """How fast a fan is to turn."""
-
-    model_config = ConfigDict(extra="forbid")
 
     speed: Speed
 
 
-class ShadeChange(BaseModel):
+class ShadeChange(RequestBody):
     """How far open a shade is to be, in percent: 0 closes it."""
-
-    model_config = ConfigDict(extra="forbid")
 
     position: int = Field(ge=0, le=100)
 
@@ -105,11 +101,21 @@ def _view(found: Hub) -> HubView:
     return view
 
 
+def _listed(profile: str, vendor: str) -> HubView:
+    """One hub of the list of all of them, which a settings document that does not fit must not
+    keep from being told."""
+    try:
+        found = hub(vendor, profile)
+    except ConfigInvalidError as error:  # its message holds no value and no path
+        return HubView(vendor=vendor, name=NAMES[vendor], problem=str(error))
+    return _view(found)
+
+
 @router.get("")
 def home(profile: Profile) -> Home:
     """Every hub of the profile, with all it has."""
     with _asking():
-        return Home(hubs=[_view(hub(vendor, profile)) for vendor in hub_vendors(profile)])
+        return Home(hubs=[_listed(profile, vendor) for vendor in hub_vendors(profile)])
 
 
 @router.get("/{vendor}")

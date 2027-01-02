@@ -1,21 +1,28 @@
 """The `dicom scu` commands, tried against this package's listener on the loopback."""
 
 import logging
+import socket
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 from pydicom.dataset import Dataset
-from pydicom.uid import ExplicitVRLittleEndian, RLELossless
+from pydicom.uid import DeflatedExplicitVRLittleEndian, ExplicitVRLittleEndian, RLELossless
 from pynetdicom import AE, evt, service_class
-from pynetdicom.sop_class import StudyRootQueryRetrieveInformationModelFind, Verification
+from pynetdicom.sop_class import (
+    StudyRootQueryRetrieveInformationModelFind,
+    StudyRootQueryRetrieveInformationModelGet,
+    StudyRootQueryRetrieveInformationModelMove,
+    Verification,
+)
 from typer.testing import CliRunner
 
 from dicom.datasets import SECONDARY_CAPTURE, instance, query, uids
 from dicom.network import Receiver, damaged, free_port, written
 from dicom.test_tls import certificate
 from iamsupercb import config, paths, profiles
+from iamsupercb.dicom.connection import ConnectionSettings, Reach, check_connection
 from iamsupercb.dicom.errors import DicomError, InvalidValueError
 from iamsupercb.dicom.repo import files
 from iamsupercb.dicom.repo.factory import LazyArchive, archive_dir
@@ -23,11 +30,12 @@ from iamsupercb.dicom.scp import ae_titles
 from iamsupercb.dicom.scp.server import ScpListener, start_scp
 from iamsupercb.dicom.scp.settings import load_scp_settings
 from iamsupercb.dicom.scu import store
-from iamsupercb.dicom.scu.association import resolve_remote
+from iamsupercb.dicom.scu.association import Remote, resolve_remote
+from iamsupercb.dicom.scu.echo import c_echo
 from iamsupercb.dicom.scu.find import c_find
 from iamsupercb.dicom.scu.get import c_get
 from iamsupercb.dicom.scu.move import c_move
-from iamsupercb.dicom.scu.settings import load_scu_settings
+from iamsupercb.dicom.scu.settings import ScuSettings, load_scu_settings
 from iamsupercb.dicom.scu.store import c_store
 from iamsupercb.dicom.transcode import transcode
 from iamsupercb.errors import ConfigInvalidError
@@ -471,7 +479,7 @@ def test_get_that_partly_fails(
     "options",
     [
         [],
-        ["--patient-name", "Test*"],
+        ["--patient-id", "TEST*"],
         ["--study-instance-uid", "1.*"],
         ["--query-retrieve-level", "SERIES", "--study-instance-uid", "1.1"],
     ],
@@ -482,6 +490,24 @@ def test_get_and_move_must_name_something_exactly(scu: int, options: list[str]) 
         found = Result("dicom", "scu", *command, *options)
         assert found.code == 1
         assert "[FAIL] name exactly, without * or ?" in found.err
+
+
+@pytest.mark.parametrize(
+    ("option", "value"),
+    [
+        ("--patient-name", "Test"),
+        ("--modality", "CT"),
+        ("--study-date", "20260101"),
+        ("--modality", ""),
+    ],
+)
+def test_get_and_move_take_no_filter_a_system_may_ignore(scu: int, option: str, value: str) -> None:
+    """It could send the whole study for one kind of it."""
+    for command in (["get"], ["move", "--destination", "DEST"]):
+        found = Result("dicom", "scu", *command, "--study-instance-uid", "1.1", option, value)
+        assert found.code == 1
+        assert f"[FAIL] {option} can't narrow a get or move" in found.err
+        assert option not in Result("dicom", "scu", command[0], "--help").out
 
 
 def test_move(listener: ScpListener, scu: int, tmp_path: Path) -> None:
@@ -595,6 +621,29 @@ def test_a_filter_that_is_not_text_is_not_sent(scu: int) -> None:
     assert "[FAIL] a filter holds what is not text" in found.err
 
 
+def test_a_date_with_another_kind_of_dash_is_refused_in_a_line(
+    listener: ScpListener, scu: int
+) -> None:
+    """A date goes in plain ASCII, so this one can't be sent."""
+    found = Result("dicom", "scu", "find", "--study-date", "20260101\u201320260102")
+    assert found.code == 1
+    assert "[FAIL] the StudyDate filter holds a character that is not ASCII" in found.err
+
+
+def test_store_passes_over_a_link_to_another_folder_that_is_named(
+    listener: ScpListener, scu: int, tmp_path: Path
+) -> None:
+    """What it leads to is sent all the same."""
+    first, second = tmp_path / "first", tmp_path / "second"
+    first.mkdir()
+    second.mkdir()
+    dicom_file(first, "1.2.3.1.1")
+    dicom_file(second, "1.2.3.1.2")
+    (first / "more").symlink_to(second)
+    found = Result("dicom", "scu", "store", str(first), str(second))
+    assert (found.code, found.out) == (0, "sent=2 failed=0 total=2\n"), found.err
+
+
 def test_store_says_a_linked_folder_was_not_sent(
     listener: ScpListener, scu: int, tmp_path: Path
 ) -> None:
@@ -622,3 +671,161 @@ def test_store_passes_over_a_link_to_what_it_sends_anyway(
     (folder / "latest").symlink_to(folder / "series")
     found = Result("dicom", "scu", "store", str(folder))
     assert (found.code, found.out) == (0, "sent=1 failed=0 total=1\n"), found.err
+
+
+class Peer:
+    """A system that notes what it is asked. It answers an echo and, unless it hangs up at the
+    asking, whatever query context it is offered, with nothing found."""
+
+    def __init__(self, hang_up: bool = False) -> None:
+        self.port = free_port()
+        self.offered: list[str] = []
+        self.requests: list[str] = []
+        self._hang_up = hang_up
+        entity = AE(ae_title="PEER")
+        entity.acse_timeout = 2
+        for sop_class in (
+            Verification,
+            StudyRootQueryRetrieveInformationModelFind,
+            StudyRootQueryRetrieveInformationModelGet,
+            StudyRootQueryRetrieveInformationModelMove,
+            SECONDARY_CAPTURE,
+        ):
+            entity.add_supported_context(sop_class)
+        self.server = entity.start_server(
+            ("127.0.0.1", self.port),
+            block=False,
+            evt_handlers=[
+                (evt.EVT_REQUESTED, self._asked),
+                (evt.EVT_C_ECHO, self._echo),
+                (evt.EVT_C_FIND, self._nothing),
+                (evt.EVT_C_GET, self._nothing),
+                (evt.EVT_C_MOVE, self._nothing),
+            ],
+        )
+
+    def _asked(self, event: Any) -> None:
+        for context in event.assoc.requestor.requested_contexts:
+            self.offered += context.transfer_syntax
+        if self._hang_up:
+            event.assoc.abort()
+
+    def _echo(self, event: Any) -> int:
+        self.requests.append("echo")
+        return 0x0000
+
+    def _nothing(self, event: Any) -> Iterator[Any]:
+        self.requests.append(event.event.name)
+        yield 0xA801, None  # "unknown destination" to a C-MOVE; a refusal to the rest
+
+    @property
+    def remote(self) -> Remote:
+        return Remote("127.0.0.1", self.port, "PEER")
+
+    def close(self) -> None:
+        self.server.shutdown()
+
+
+ASKING = {
+    "echo": lambda settings, remote: c_echo(settings, remote),
+    "find": lambda settings, remote: c_find(
+        settings, remote, query(PatientID="x"), "study", "STUDY"
+    ),
+    "move": lambda settings, remote: c_move(
+        settings, remote, query(StudyInstanceUID="1.2"), "study", "STUDY", "DEST"
+    ),
+    "get": lambda settings, remote: c_get(
+        settings,
+        remote,
+        query(StudyInstanceUID="1.2"),
+        "study",
+        "STUDY",
+        LazyArchive(archive_dir("default")),
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "listed", [[], ["Deflated Explicit VR Little Endian", "Explicit VR Little Endian"]]
+)
+@pytest.mark.parametrize("operation", ASKING)
+def test_no_deflated_syntax_is_asked_for(operation: str, listed: list[str]) -> None:
+    """What a system sends in one is inflated without a limit."""
+    peer = Peer(hang_up=True)
+    settings = ScuSettings(ae_title="SOLITUDE_SCU", timeout=5, transfer_syntaxes=listed)
+    try:
+        with pytest.raises(DicomError):
+            ASKING[operation](settings, peer.remote)
+    finally:
+        peer.close()
+    assert str(ExplicitVRLittleEndian) in peer.offered
+    assert str(DeflatedExplicitVRLittleEndian) not in peer.offered
+
+
+@pytest.mark.parametrize("operation", ASKING)
+def test_a_system_that_answers_in_deflate_unasked_is_hung_up_on(
+    operation: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The network library takes whatever syntax the other side names, offered or not."""
+    from pynetdicom import acse
+
+    negotiate = acse.negotiate_as_acceptor
+
+    def deflating(*args: Any) -> Any:
+        contexts, roles = negotiate(*args)
+        for context in contexts:
+            if context.result == 0:
+                context.transfer_syntax = [DeflatedExplicitVRLittleEndian]
+        return contexts, roles
+
+    monkeypatch.setattr(acse, "negotiate_as_acceptor", deflating)
+    peer = Peer()
+    settings = ScuSettings(ae_title="SOLITUDE_SCU", timeout=5)
+    try:
+        with pytest.raises(DicomError, match="a deflated syntax that was not offered"):
+            ASKING[operation](settings, peer.remote)
+    finally:
+        peer.close()
+    assert peer.requests == []
+
+
+def test_get_with_only_a_deflated_syntax_listed_says_why() -> None:
+    """There is then nothing an instance could be sent in."""
+    settings = ScuSettings(
+        ae_title="SOLITUDE_SCU", transfer_syntaxes=["Deflated Explicit VR Little Endian"]
+    )
+    with pytest.raises(InvalidValueError, match="Deflated"):
+        ASKING["get"](settings, Remote("127.0.0.1", free_port(), "PEER"))
+
+
+def test_store_still_offers_a_file_the_syntax_it_is_in(tmp_path: Path) -> None:
+    """Nothing is received in answer to a C-STORE that would be inflated."""
+    path = tmp_path / "deflated.dcm"
+    instance(syntax=DeflatedExplicitVRLittleEndian).save_as(path, enforce_file_format=True)
+    peer = Peer(hang_up=True)
+    try:
+        with pytest.raises(DicomError):
+            c_store(ScuSettings(ae_title="SOLITUDE_SCU", timeout=5), peer.remote, [path])
+    finally:
+        peer.close()
+    assert str(DeflatedExplicitVRLittleEndian) in peer.offered
+
+
+def test_a_status_check_waits_its_turn(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An archive that accepts and never answers would otherwise hold a thread for each who asks."""
+    from iamsupercb import turns
+
+    monkeypatch.setattr(turns, "MAX_WAITING", 0)
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        port = silent.getsockname()[1]
+        settings = ConnectionSettings(
+            host="127.0.0.1", port=port, ae_title="A", remote_ae="B", timeout=1
+        )
+        with turns.turn(("127.0.0.1", port), 1, lambda: DicomError("held")):
+            found = check_connection(settings)
+        silent.settimeout(0.2)
+        with pytest.raises(TimeoutError):
+            silent.accept()  # nothing was dialled
+    assert found == Reach(
+        False, None, f"B at 127.0.0.1:{port} is being asked already: try again shortly"
+    )

@@ -48,6 +48,7 @@ const file = (id: string, cases: Case[]): TeachingFile => ({
   name: `File ${id}`,
   author: 'ann',
   mine: true,
+  deletable: true,
   created: '2026-01-02T03:04:05Z',
   cases,
 })
@@ -150,6 +151,11 @@ test('the questions before deleting and removing name what goes', () => {
   )
   assert.match(confirmDeleteFile(file('a', [entry()])), /and its 1 case\?/)
   assert.match(confirmDeleteFile(file('a', [entry(), entry()])), /and its 2 cases\?/)
+  // Another's is said to be.
+  assert.equal(
+    confirmDeleteFile({ ...file('a', [entry()]), mine: false }),
+    'Delete the teaching file “File a” by ann and its 1 case? This can’t be undone.',
+  )
   assert.equal(
     confirmRemoveCase({ file: file('a', []), entry: entry() }),
     'Remove the case “Ring lesion” from “File a”? This can’t be undone.',

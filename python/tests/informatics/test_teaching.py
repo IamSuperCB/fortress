@@ -16,6 +16,7 @@ from iamsupercb.informatics.teaching import (
     TeachingExistsError,
     TeachingForbiddenError,
     TeachingNotFoundError,
+    TeachingStorageError,
     add_case,
     create_file,
     delete_file,
@@ -115,6 +116,7 @@ def test_every_field_is_kept_trimmed_and_blank_ones_are_left_out():
         {"diagnosis": "x" * 201},
         {"patient_id": " "},  # neither a patient nor an accession
         {"patient_id": "a&b"},
+        {"patient_id": "a%b"},
         {"accession_number": "A #1"},
         {"mrn_integration_id": "a=b"},
         {"modality": "mr"},
@@ -175,6 +177,23 @@ def test_only_its_owner_changes_a_teaching_file():
         with pytest.raises(TeachingForbiddenError):
             attempt()
     assert cases_of(neuro.id) == [case]
+
+
+def test_whoever_may_delete_any_can_remove_anothers_but_not_change_it():
+    neuro = made()
+    case = add_case(ANN, neuro.id, fields())
+    for change in (
+        lambda: add_case(BOB, neuro.id, fields()),
+        lambda: update_case(BOB, neuro.id, case.id, fields()),
+        lambda: remove_case(BOB, neuro.id, case.id),
+        lambda: delete_file(BOB, neuro.id),
+    ):
+        with pytest.raises(TeachingForbiddenError):
+            change()
+    delete_file(BOB, neuro.id, any_owner=True)
+    assert names() == [] and files() == []
+    with pytest.raises(TeachingNotFoundError):
+        delete_file(BOB, neuro.id, any_owner=True)
 
 
 def test_removing_a_case_and_deleting_a_teaching_file():
@@ -243,7 +262,7 @@ def test_a_damaged_file_is_counted_without_its_text_and_never_replaced(damage, c
     listed, unreadable = list_files()
     assert ([d.name for d in listed], unreadable) == (["Chest"], 1)
     for attempt in (lambda: delete_file(ANN, neuro.id), lambda: add_case(ANN, neuro.id, fields())):
-        with pytest.raises(TeachingError, match="is damaged") as refused:
+        with pytest.raises(TeachingStorageError, match="is damaged") as refused:
             attempt()
         assert "SECRET-ID" not in str(refused.value)
     assert "is damaged" in caplog.text and "SECRET-ID" not in caplog.text

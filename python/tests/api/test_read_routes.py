@@ -1,4 +1,4 @@
-"""The read-only routes: who may call them, and what they never say."""
+"""Who may call each route, and what the read-only ones never say."""
 
 import re
 from pathlib import Path
@@ -18,17 +18,101 @@ OPEN = re.compile(
     r"^/api/(core/(health|auth/methods(/.*)?|auth/tokens/(exchange|refresh|logout))"
     r"|profiles/\{profile\}/vendors/sectra/unseal)$"
 )
-OWNER_ONLY = [
-    "/api/core/settings",
-    "/api/core/paths",
-    "/api/core/config",
-    "/api/core/config/fastapi_auth",
-    "/api/profiles/default/paths",
-    "/api/profiles/default/config",
-    "/api/profiles/default/config/mine",
-    "/api/profiles/default/dicom/archive/instances/1.2/tags",
-    "/api/profiles/nobody/paths",
-]
+#: Every route, by address and methods, and who may call it in a shared app. A notes location is
+#: listed twice: the core, and a registered folder. A new route has to be put in one of the two.
+OWNERS = {
+    "/api/core/settings": "GET",
+    "/api/core/paths": "GET",
+    "/api/core/config": "GET",
+    "/api/core/config/{name}": "GET",
+    "/api/core/notes/external:work/files": "GET",
+    "/api/core/notes/external:work/note": "DELETE GET POST PUT",
+    "/api/core/notes/external:work/visibility": "POST",
+    "/api/core/notes/external:work/checkout": "POST",
+    "/api/core/notes/external:work/checkin": "POST",
+    "/api/core/notes/external:work/image": "GET POST",
+    "/api/core/dicom/scp": "GET",
+    "/api/core/dicom/scp/settings": "GET PATCH",
+    "/api/core/dicom/scp/ae-titles": "GET POST",
+    "/api/core/dicom/scp/ae-titles/{ae_title}": "DELETE GET PUT",
+    "/api/core/dicom/scp/ae-titles/{ae_title}/callers": "DELETE POST",
+    "/api/core/dicom/scp/ae-titles/{ae_title}/allow-any-caller": "PUT",
+    "/api/core/dicom/scp/ae-titles/{ae_title}/destinations": "DELETE POST",
+    "/api/profiles/{profile}/paths": "GET",
+    "/api/profiles/{profile}/config": "GET",
+    "/api/profiles/{profile}/config/{name}": "GET",
+    "/api/profiles/{profile}/informatics/studies/search": "POST",
+    "/api/profiles/{profile}/informatics/studies/retrieve": "POST",
+    "/api/profiles/{profile}/dicom/archive/studies/search": "POST",
+    "/api/profiles/{profile}/dicom/archive/studies/{study_uid}": "DELETE GET",
+    "/api/profiles/{profile}/dicom/archive/studies/{study_uid}/series/{series_uid}": "DELETE GET",
+    "/api/profiles/{profile}/dicom/archive/studies/{study_uid}/zip": "GET",
+    "/api/profiles/{profile}/dicom/archive/studies/{study_uid}/series/{series_uid}/zip": "GET",
+    "/api/profiles/{profile}/dicom/archive/instances/{instance_uid}": "DELETE GET",
+    "/api/profiles/{profile}/dicom/archive/instances/{instance_uid}/tags": "GET",
+    "/api/profiles/{profile}/dicom/archive/instances/{instance_uid}/image": "GET",
+    "/api/profiles/{profile}/dicom/archive/instances/{instance_uid}/file": "GET",
+    "/api/profiles/{profile}/dicom/archive/transfer": "POST",
+}
+#: What everyone signed in may call, as themselves, and what needs no session.
+EVERYONES = {
+    "/api/core/health": "GET",
+    "/api/core/auth/methods": "GET",
+    "/api/core/auth/methods/os_user/token": "POST",
+    "/api/core/auth/methods/ed25519/challenge": "POST",
+    "/api/core/auth/methods/ed25519/token": "POST",
+    "/api/core/auth/methods/msal/login": "GET",
+    "/api/core/auth/methods/msal/callback": "GET",
+    "/api/core/auth/tokens/exchange": "POST",
+    "/api/core/auth/tokens/refresh": "POST",
+    "/api/core/auth/tokens/logout": "POST",
+    "/api/core/auth/principal": "GET",
+    "/api/core/osinfo": "GET",
+    "/api/core/notes": "GET",
+    "/api/core/notes/core/files": "GET",
+    "/api/core/notes/core/note": "DELETE GET POST PUT",
+    "/api/core/notes/core/visibility": "POST",
+    "/api/core/notes/core/checkout": "POST",
+    "/api/core/notes/core/checkin": "POST",
+    "/api/core/notes/core/image": "GET POST",
+    "/api/profiles": "GET",
+    "/api/profiles/{profile}/notes/files": "GET",
+    "/api/profiles/{profile}/notes/note": "DELETE GET POST PUT",
+    "/api/profiles/{profile}/notes/visibility": "POST",
+    "/api/profiles/{profile}/notes/checkout": "POST",
+    "/api/profiles/{profile}/notes/checkin": "POST",
+    "/api/profiles/{profile}/notes/image": "GET POST",
+    "/api/profiles/{profile}/informatics/settings": "GET",
+    "/api/profiles/{profile}/informatics/status": "GET",
+    "/api/profiles/{profile}/informatics/worklists": "GET POST",
+    "/api/profiles/{profile}/informatics/worklists/{worklist_id}": "DELETE",
+    "/api/profiles/{profile}/informatics/worklists/{worklist_id}/studies": "POST",
+    "/api/profiles/{profile}/informatics/worklists/{worklist_id}/studies/{study_id}": "DELETE",
+    "/api/profiles/{profile}/informatics/teaching": "GET POST",
+    "/api/profiles/{profile}/informatics/teaching/options": "GET",
+    "/api/profiles/{profile}/informatics/teaching/{file_id}": "DELETE",
+    "/api/profiles/{profile}/informatics/teaching/{file_id}/cases": "POST",
+    "/api/profiles/{profile}/informatics/teaching/{file_id}/cases/{case_id}": "DELETE PUT",
+    "/api/profiles/{profile}/home": "GET",
+    "/api/profiles/{profile}/home/{vendor}": "GET",
+    "/api/profiles/{profile}/home/{vendor}/rooms/{room_id}": "PUT",
+    "/api/profiles/{profile}/home/{vendor}/lights/{light_id}": "PUT",
+    "/api/profiles/{profile}/home/{vendor}/scenes/{scene_id}/recall": "POST",
+    "/api/profiles/{profile}/home/{vendor}/fans/{fan_id}": "PUT",
+    "/api/profiles/{profile}/home/{vendor}/shades/{shade_id}": "PUT",
+    "/api/profiles/{profile}/home/{vendor}/shades/{shade_id}/stop": "POST",
+    "/api/profiles/{profile}/vendors": "GET",
+    "/api/profiles/{profile}/vendors/lutron/caseta/settings": "GET",
+    "/api/profiles/{profile}/vendors/lutron/caseta/status": "GET",
+    "/api/profiles/{profile}/vendors/philips/hue/settings": "GET",
+    "/api/profiles/{profile}/vendors/philips/hue/status": "GET",
+    "/api/profiles/{profile}/vendors/sectra/settings": "GET",
+    "/api/profiles/{profile}/vendors/sectra/status": "GET",
+    "/api/profiles/{profile}/vendors/sectra/launch": "POST",
+    "/api/profiles/{profile}/vendors/sectra/validate": "POST",
+    "/api/profiles/{profile}/vendors/sectra/unseal": "GET",
+}
+NOT_YOURS = {"detail": "Only the server's own account can see this."}
 #: Written into documents and settings, and never to be read back.
 SECRETS = ["pw-in-a-field", "pw-in-a-url", "pw-as-a-key", "pw-nested", "microsoft-secret", "s" * 64]
 HUE_KEY = "hue-key-in-a-document"
@@ -59,6 +143,20 @@ def fill_documents() -> None:
     hub = {"host": "127.0.0.1", "port": 1, "timeout": 2, "certificate": "c", "hub_ca": "c"}
     config.save_config("vendor_lutron_caseta", {**hub, "private_key": CASETA_KEY})
     config.save_config("vendor_sectra", {"port": 1, "timeout": 2, "launch_shared_secret": KEY_B64})
+
+
+def listed(table: dict[str, str]) -> set[tuple[str, str]]:
+    """A table as `(method, address)`, one for each."""
+    return {(method, path) for path, methods in table.items() for method in methods.split()}
+
+
+def filled(path: str) -> str:
+    """An address with something in each gap."""
+    return (
+        path.replace("{profile}", "default")
+        .replace("{vendor}", "philips")
+        .translate(str.maketrans("", "", "{}"))
+    )
 
 
 def readable(app: FastAPI) -> list[str]:
@@ -191,12 +289,30 @@ def test_what_cannot_be_read(app: FastAPI, address: str, status: int, detail: st
 
 
 @pytest.mark.parametrize("who", [KEY_HOLDER, MICROSOFT_USER])
-@pytest.mark.parametrize("address", OWNER_ONLY)
-def test_only_the_owner_of_a_shared_app(address: str, who: Principal) -> None:
-    """In multitude, a key or a Microsoft user is not the server's account."""
-    response = signed_in(make_app("multitude"), who).get(address)
-    assert response.status_code == 403
-    assert response.json() == {"detail": "Only the server's own account can see this."}
+def test_only_the_owner_of_a_shared_app(who: Principal) -> None:
+    """In multitude, a key or a Microsoft user is not the server's account. Every route is in one
+    table, and those of the owner's refuse anyone else before looking for anything."""
+    app = make_app("multitude")
+    fill_documents()  # so that nothing is looked for anywhere but here
+    found = {
+        (method.upper(), path.replace("{location}", location))
+        for path, methods in app.openapi()["paths"].items()
+        for location in (("core", "external:work") if "{location}" in path else ("",))
+        for method in methods
+    }
+    owners, everyones = listed(OWNERS), listed(EVERYONES)
+    assert not owners & everyones
+    assert not found - owners - everyones, "say who may call these: OWNERS or EVERYONES"
+    assert not (owners | everyones) - found, "these are listed and there is no such route"
+    client = signed_in(app, who)
+    refused = set()
+    for method, path in found:
+        response = client.request(method, filled(path))
+        if response.status_code == 403 and response.json() == NOT_YOURS:
+            refused.add((method, path))
+    assert refused == owners
+    # Refused before the profile is looked for, so nothing is said about whether it is there.
+    assert client.get("/api/profiles/nobody/paths").json() == NOT_YOURS
 
 
 @pytest.mark.parametrize("who", [None, KEY_HOLDER, MICROSOFT_USER])
@@ -223,7 +339,8 @@ def test_another_user_of_a_shared_app_sees_no_path_or_secret(data_home: Path) ->
     app = make_app("multitude")
     fill_documents()
     other = signed_in(app, MICROSOFT_USER)
-    seen = {address: other.get(address) for address in [*readable(app), *OWNER_ONLY]}
+    theirs = [filled(path) for method, path in listed(OWNERS) if method == "GET"]
+    seen = {address: other.get(address) for address in [*readable(app), *theirs]}
     for address, response in seen.items():
         assert str(data_home) not in response.text, address
         assert not [secret for secret in SECRETS if secret in response.text], address

@@ -26,6 +26,12 @@ export const EMPTY_CASE = {
 
 export type CaseValues = typeof EMPTY_CASE
 
+/** The fields two states of a case differ in, in the order the form has them. */
+export function differing(before: CaseValues, after: CaseValues): (keyof CaseValues)[] {
+  const names = Object.keys(EMPTY_CASE) as (keyof CaseValues)[]
+  return names.filter((name) => before[name] !== after[name])
+}
+
 /** The fields picked from a list, whose choices the server says, in the order they are asked. */
 export const PICK_LISTS = [
   ['modality', 'Modality'],
@@ -148,13 +154,24 @@ export function filterRows(rows: CaseRow[], filters: Filters): CaseRow[] {
 /** Asked before Cancel drops what was typed. */
 export const DISCARD_CASE = 'Discard what you have typed into this case?'
 
+export const CHANGED_SINCE =
+  'Not saved: the case has been changed elsewhere in the meantime. Look at it again, then save.'
+
+export function droppedCases(count: number): string {
+  return count === 1
+    ? 'A case you were changing has been removed, so what you had typed into it was dropped.'
+    : `${count} cases you were changing have been removed, so what you had typed into them was ` +
+        'dropped.'
+}
+
 /** Asked once a case is added: OK keeps the fields open for the next one, Cancel closes them. */
 export const ASK_ANOTHER_CASE = 'Case added. Do you want to add another one?'
 
 export function confirmDeleteFile(file: TeachingFile): string {
   const count = file.cases.length
   const cases = count === 0 ? '' : ` and its ${count} ${count === 1 ? 'case' : 'cases'}`
-  return `Delete the teaching file “${file.name}”${cases}? This can’t be undone.`
+  const whose = file.mine ? '' : ` by ${file.author}`
+  return `Delete the teaching file “${file.name}”${whose}${cases}? This can’t be undone.`
 }
 
 export function confirmRemoveCase({ file, entry }: CaseRow): string {

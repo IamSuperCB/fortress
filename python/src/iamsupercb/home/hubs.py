@@ -65,6 +65,8 @@ def _lutron(scope: paths.Scope) -> Hub:
     return CasetaHub(CasetaSettings.load(scope))
 
 
+#: What people call each vendor's system, which is known also when its hub can't be made.
+NAMES = {"lutron": "Lutron Caséta", "philips": "Philips Hue"}
 #: The vendors that are hubs, and how a profile's is made.
 HUBS: dict[str, Callable[[paths.Scope], Hub]] = {"lutron": _lutron, "philips": _philips}
 

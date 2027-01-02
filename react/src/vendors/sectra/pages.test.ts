@@ -160,3 +160,33 @@ test('a report on what was in the box before a change is dropped', async (contex
   assert.equal(page.all('main table').length, 0)
   assert.equal(page.alerts().length, 0)
 })
+
+test('a failure for what was in the box before a change is dropped too', async (context) => {
+  let answer = () => {}
+  const slow = new Promise<void>((resolve) => (answer = resolve))
+  const page = await opened(context, at('/validate'), { slow })
+  const box = () => page.field('Launch URL or sealed value')
+  await page.until(() => box() !== null)
+
+  fill(box(), 'no secret') // which the server refuses
+  await page.press('Validate')
+  fill(box(), 'second')
+  answer()
+  await page.until(() => !page.button('Validate')!.disabled)
+  assert.equal(page.alerts().length, 0)
+})
+
+test('an unsealing still on its way is dropped when the URL is made again', async (context) => {
+  let answer = () => {}
+  const unsealing = new Promise<void>((resolve) => (answer = resolve))
+  const page = await opened(context, at('/launch'), { unsealing })
+  await page.until(() => page.field('Patient ID') !== null)
+  fill(page.field('Patient ID'), 'PAT-1')
+  await page.press('Make launch URL')
+  await page.press('Unseal')
+  await page.press('Make launch URL')
+  await page.until(() => page.changes().length === 2 && page.all('main .launch-url').length === 1)
+  answer()
+  await page.until(() => !page.button('Unseal')!.disabled)
+  assert.equal(page.all('main pre').length, 0)
+})

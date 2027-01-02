@@ -5,13 +5,14 @@ it can, the old query's later ones too, and then asks whether what was sealed wo
 launch.
 """
 
+import math
 import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
+from iamsupercb.values import has_forbidden_characters
 from iamsupercb.vendors.sectra.launcher.errors import ExpiredError, UnsealError
 from iamsupercb.vendors.sectra.launcher.keys import decode_key
-from iamsupercb.vendors.sectra.launcher.request import has_forbidden_characters
 from iamsupercb.vendors.sectra.launcher.shared_secret import (
     Unsealed,
     check_age,
@@ -85,7 +86,7 @@ def _format(text: str) -> str:
         if name in names:
             return f"Part {number} has the name of an earlier one."
         if has_forbidden_characters(name) or has_forbidden_characters(value):
-            return f"Part {number} holds a second =, a #, whitespace or a control character."
+            return f"Part {number} holds a second =, a #, a %, whitespace or a control character."
         names.add(name)
     return ""
 
@@ -97,13 +98,16 @@ def _user(parameters: dict[str, str]) -> str:
     return "There is no user_id, which names the PACS user to sign in."
 
 
-def _time(parameters: dict[str, str]) -> str:
+def _time(parameters: dict[str, str], sealed_at: float, max_skew: int) -> str:
     """Why `time` is not what it should be, or empty."""
     stamp = parameters.get("time", "")
     if not stamp:
         return "There is no time."
     if not re.fullmatch("[0-9]+", stamp):
         return "time is not a whole number of Unix seconds."
+    # Whole seconds on both sides. `float`, since `int` refuses a very long run of digits.
+    if abs(float(stamp) - math.floor(sealed_at)) > max_skew:
+        return f"time is more than {max_skew} seconds from the signed time."
     return ""
 
 
@@ -162,7 +166,8 @@ def validate_launch_query(
     if text is not None:
         made |= set(_CONTENT_CHECKS)
         sealed = Unsealed(text, sealed_at, utc_kind).parameters
-        problems = (_format(text), _user(sealed), _time(sealed), _identifiers(sealed))
+        time_problem = _time(sealed, sealed_at, settings.max_skew_seconds)
+        problems = (_format(text), _user(sealed), time_problem, _identifiers(sealed))
         failed |= {name: why for name, why in zip(_CONTENT_CHECKS, problems, strict=True) if why}
         if "age" not in failed:
             parameters = sealed

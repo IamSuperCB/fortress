@@ -116,7 +116,8 @@ Made on 2026-12-25.
 | 11 | The Rich editor is off until chosen | The plain editor changes only what is typed; the Rich one may write an edited part another way |
 | 11, 12 | The Rich editor is offered for `.md` notes only | It put Markdown's escapes into typed plain text |
 | 12 | The docs check and the branch-changing steps of the squash skills are scripts, `docs-stale.sh` and `release.sh` | As commands in the skills' text they could not be tested, skipped whole version files and carried on after a failure |
-| 11 | The Rich editor is assembled from Crepe's parts: formatting bar, link pop-up, lists and tables. No picture block, equations, code editor or slash menu | Tried: the picture block writes its zoom into the picture's description. The rest add weight |
+| 11 | The Rich editor is assembled from Crepe's parts: formatting bar, link pop-up, lists and tables. No picture block, equations or code editor | Tried: the picture block writes its zoom into the picture's description. The rest add weight |
+| 11 | Since `v0.4.0` it also has handles beside each block, a `/` menu of blocks, and a bar that shows and changes the Markdown at the cursor | The owner asked to see what can be selected and edited |
 | 11 | It shows pictures through a view of its own, which never puts a note's picture address into the page | Tried: the library's view made the browser ask other servers for them |
 | 11 | `@milkdown/crepe` and `@milkdown/kit` are pinned at 7.25.0 | 7.27.0 had been out for 2 days |
 | 11 | The Workbench takes `PATH` from a login shell | Node installed with nvm is otherwise not found |
@@ -169,9 +170,69 @@ Made on 2026-12-25.
 | M22 | The files are taken off a drag that starts in the Rich editor | The library uploads any file a drag carries. Dragging a picture out of the browser to save it may no longer work; not tried |
 | M27 | `scu store` does not follow a folder that is a link; it counts it as failed unless what it leads to is sent anyway | It may lead anywhere, so following it could send another patient's files |
 | M29 | A patient ID or accession number without its integration id is refused, also beside a complete pair | Left out, the PACS can't check the one against the other. A site with one group set can't launch an entry that holds both |
-| M30 | A request body is at most 512 KiB, except a note's or a picture's, and a refusal lists at most 20 problems | A refused body costs many times its size in memory |
+| M30 | A request body is at most 512 KiB, except a note's or a picture's, and a refusal lists at most 20 problems. One with more keys than 16, or than twice its model's fields, is one problem, on every route that refuses unknown keys | A refused body costs many times its size in memory |
 | M31 | What ends after the user moved on is told where they now are | A page that changes under someone drops what they typed |
 | M32 | A teaching case being written is kept in memory rather than asked about as its page is left; Cancel, sign-out and closing the tab ask | Leaving then loses nothing, and identifiers stay out of the browser's storage |
+| M34 | The listener accepts no Deflated syntax | The network library inflates what arrives in it without a limit. A cap would mean measuring every message before it is decoded, and one under it would still cost several times its size. A caller that offers nothing else is refused |
+| M37 | At most 8 requests wait for a hub, none longer than its `timeout`; one more is told it is busy | Each that waits holds one of the server's threads. A household's screens should ask far less at once; not tried with a real hub |
+| M38 | A `home` command acts on the hubs that answer, and says which it left out | The owner's choice. A room of the same name in the hub that is away is then not switched |
+| L45 | At most 40 million values of a frame are drawn (rows by columns by samples) | Drawing takes up to some 30 bytes for each. A mammogram holds about 30 million |
+| L48 | `scu get` and `move` refuse `--patient-name`, `--modality` and `--study-date` | A system may ignore what is not a patient ID or a UID, and send more than was asked. Not tried against another PACS |
+| L73 | A command waits for those before it that reach the same lights, and none is dropped for being overridden | A room's scene may not set every light, so dropping could lose a change |
+| L74 | What fails after the Archives page was left is said on the next visit to that profile's archive | A delete that failed would be taken for done |
+| L75 | A case draft keeps the case it started from and Save reads it again; cases carry no revision | A revision would change the stored format and the API. Two saves in the same instant can still overwrite |
+| L61, L62, L90 | Where the Rich editor's change would lose something, it is greyed out, its shortcut does nothing and typed Markdown stays as text; an address that its link's text already shows goes into a code block | Rewriting a link as `text (address)` would change what was typed, and a command with an address in it is common |
+| L64 | Keys that step through the closed block style box only show a style; Enter or leaving the box asks for it | Applying at each key sent the cursor back to the text at the first arrow |
+| L65, L89 | An exported address with a bracket in it, or before what is escaped, is written `<address>` | A bare address takes a backslash after it into itself in GitHub-flavoured readers |
+| L91, L92 | Inline code keeps a link around it and leaves a picture or a line break outside it, rather than being greyed out | Unlike a code block, inline code can be inside a link, so nothing need be refused |
+| L55 | The server's account may delete any teaching file, whole, and still change only its own | One who left, or one user filling all 100 places, could not be undone. The owner's choice |
+| L80 | A notes folder that is a link to something that is not there is an error, not a folder to make | What is made there is hidden when the disk is mounted |
+| L81 | Across filesystems a note and its pictures are copied, and removed once both copies are in place | A rename can't cross, and a copy that fails must leave them together where they were |
+| L50 | Validate holds `time` to the signed time, in whole seconds, within `max_skew_seconds` | It is the allowance already made for another implementation's clock |
+| L51 | A saved `launch_url` or integration id that no launch could use makes the document invalid | Said where it is set, not as every launch failing |
+| L57 | `%` is refused wherever a launch's values are checked, in validate too; `+` is not | Not confirmed that Sectra decodes the text, and refusing costs little |
+| L58 | Microsoft's `upn` claim is tried before `oid` | Someone listed by both is then admitted by a name a PACS can be told |
+| L67 | A release asks `release.sh check-remote` whether `origin/evolution` holds new work, not whether `evolution` is behind it | After a generation closes, `origin` holds what `evolution-backup` does until it is force-pushed |
+| L68 | The installer compares `package-lock.json` with what npm records as installed, and still runs `npm ls` | `npm ls` takes any version `package.json` allows; the record doesn't show a package deleted since |
+| L71 | An unquoted value is taken for a key only with a digit in it and no space before `=` | Names in code would match. A key with no digit, or an unquoted `name = value`, passes |
+| L72 | A hard reset stops on files only `.git/info/exclude` keeps out, and names hooks and local settings without their values | The files would be published by a later push. A value can be a token |
+| L85 | A Hue request, retries and all, has `timeout` seconds; a Caséta connection has three times its `timeout` | A timeout alone starts anew with each byte and each answer. A Caséta look asks many things, so one would cut a large home off; not tried with a real hub |
+| L88 | Nothing asks for a Deflated syntax, and a system that names one unasked is hung up on; `scu store` still offers a deflated file its own | The library inflates what arrives without a limit, and takes whatever syntax the answer names, offered or not |
+| A16 | The squash skills give the commands that bring a GitHub commit to `funday`, and the user runs them; closing asks that `evolution` be a release, and the docs check compares with the last release tag | The merge can make a commit, which no skill makes unasked. Nothing had checked the docs against such a commit |
+| T15 | A reset to the skeletons keeps `python/tests/test_release_scripts.py` from the closed generation | It is the only test of `.claude/scripts` and `.dotfiles`, which are kept |
+| L59 | One status check at a time goes to a system (`turns.py`, as the hubs use); a few wait, none for long | Each holds a worker thread for `timeout`, which has no upper bound |
+| L79 | Wrong passwords, and sign-ins under way, are counted for each address, and all addresses together get ten times one's share. A wrong password is forgotten after `login_lockout_seconds` | One count for everyone let a guesser keep the owner out. The ceiling still bounds guessing from many addresses |
+| L49 | A profile's connections (Informatics, Sectra) have no TLS, which the READMEs say | Documented, not built: one person uses the apps, on one machine. `dicom scu` and the listener have TLS |
+| E10 | A delete, copy or move looks through each archive once; a store still looks for itself | Storing must find the old copy, which may have arrived since. There is still no record of where instances are (E3) |
+| E11 | A frame is read alone only where the file's pixels are as long as its tags say, and is otherwise read whole | pydicom does not check the length when it reads from a file, and would draw a short one from what follows |
+| E12 | A teaching list still reads every teaching file | It answers with every case anyway, and a profile has at most 100 files of 500 |
+| E14 | A look at a Caséta hub is shared for 2 seconds, and dropped by a command made here | A look is a new connection and a request for each zone, and each open page asks every 5 s. Not tried with a real hub |
+
+## Sectra
+
+Made on 2026-12-28, for the first vendor.
+
+| Decision | Alternative | Why |
+| --- | --- | --- |
+| A vendor is switched on for each profile, in its `vendors` document | One switch for the whole install | The owner's choice |
+| Vendors have a section of their own in the web UI | Put their pages among the core's | The owner's choice |
+| A launch URL is sealed as the Sectra .NET reference SDK seals it | A format of our own | Uniview has to open it |
+| Everyone signed in may launch, as themselves; the server's account may name any PACS user | The server's account only | The owner's choice |
+| `unseal` needs no sign-in | Sign-in, as every other route of a profile asks | The owner's choice, as in the code this was ported from: a query that opens is its own proof |
+| A launch URL can be validated, each check on its own, by a page and a route | Only `unseal`, which stops at the first fault | It tests an implementation of the format |
+
+## Informatics
+
+Made on 2026-12-30, when worklists, teaching files and the study search moved out of Sectra.
+
+| Decision | Alternative | Why |
+| --- | --- | --- |
+| They are a core area, `informatics`; only launching stays Sectra's | Leave them with Sectra | The owner's choice |
+| Their data is kept for each profile | One store for the install | The owner's choice |
+| The search has its own archive settings, in the `informatics` document | Use those of `vendor_sectra` | The owner's choice |
+| Stores kept under `sectra/` are moved when first needed, and a failed move is an error | Read both places | An empty list would look like lost data |
+| Searching and retrieving are for the server's account; lists and cases for everyone signed in | One rule for all | DICOM has no access control by user, so a search sees all the archive lets this app see |
+| Everyone signed in reads how the archive and the vendors are connected to, never a key or a secret | The server's account only | Their pages say what is asked and whether it answers |
 
 ## Home Automation
 
@@ -190,7 +251,7 @@ Made on 2026-12-31, for a core section with Philips Hue as its first vendor.
 | Giving a brightness switches on; off with a brightness is refused | Remember a brightness for later | It is what moving a slider means |
 | The log of a change holds IDs and who, never names | Log names | A room's name can tell who lives there |
 | The page asks again every 5 seconds while seen, once the last answer is in | The bridge's event stream | The stream is left out for now. An unreachable bridge takes the whole timeout to answer |
-| A slider asks when let go, and changes to one thing go one at a time, the latest last | Ask all along the drag | A bridge takes few changes a second, and two on their way at once can arrive in the other order |
+| A slider asks when let go, and changes that could undo each other go one at a time, in the order asked (L73) | Ask all along the drag | A bridge takes few changes a second, and two on their way at once can arrive in the other order |
 | The command that switches a vendor on lists those already on | Name the one wanted | `config set` replaces the list, so the shorter command would switch the others off |
 
 Added the same day, when Home Automation got an overview and a page for each system:
@@ -349,3 +410,13 @@ Added in step 11 (2026-12-26), for the Rich editor and the Workbench:
 
 What is distributed is compatible with `GPL-3.0-only`. `vsce-sign` is not free software: it comes with `vsce`, is no
 part of the `.vsix`, and packaging worked without its install script having run.
+
+Added for the teaching-case export (`v0.3.0`), shipped in the web build:
+
+| Where | Packages | Licence |
+| --- | --- | --- |
+| `react/` | `pdfmake` | MIT |
+| Indirect, packed into its build | `pdfkit`, `fontkit` and the rest | MIT, and BlueOak-1.0.0 for `sax` |
+| The font it ships | Roboto | SIL OFL 1.1, a font licence the FSF counts as free; its text is `react/public/THIRD-PARTY-FONTS.txt` |
+
+All are compatible with `GPL-3.0-only`.

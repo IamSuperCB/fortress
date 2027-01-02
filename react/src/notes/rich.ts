@@ -25,7 +25,10 @@ import { isPicture, lonePicture } from './clipboard.ts'
 import {
   commandFor,
   formatAt,
+  holdRules,
+  keepWhole,
   nameLanguage,
+  replaceInlineCode,
   UNPLACED,
   type Action,
   type Format,
@@ -64,10 +67,11 @@ export interface Rich {
    */
   add: (file: File) => Promise<void>
   /**
-   * Change the Markdown at the cursor and put the cursor back in the editor. With none put yet, it
-   * is the end of the note that changes. Nothing happens while the editor takes no edits.
+   * Change the Markdown at the cursor and put the cursor back in the editor, or, with the focus
+   * `left` for something else, let it stay there and report the change at once. With no cursor put
+   * yet, it is the end of the note that changes. Nothing happens while the editor takes no edits.
    */
-  apply: (action: Action) => void
+  apply: (action: Action, left?: boolean) => void
   /**
    * Name the language of the code block the cursor is in, `''` for none, without taking the focus.
    * Nothing happens outside one, or while the editor takes no edits.
@@ -311,6 +315,7 @@ export function createRich(root: HTMLElement, options: RichOptions): Rich {
             return false
           },
         },
+        handleKeyDown: keepWhole,
         handlePaste: (_, { clipboardData }) => {
           pointed = true
           const files = Array.from(clipboardData?.files ?? []).filter(isPicture)
@@ -352,6 +357,8 @@ export function createRich(root: HTMLElement, options: RichOptions): Rich {
       // Says which node is a line break, so that a block changed to or from code keeps its
       // lines. The library leaves it unsaid, and then runs them together.
       schema.linebreakReplacement = schema.nodes.hardbreak ?? null
+      holdRules(ctx)
+      replaceInlineCode(ctx)
     })
     crepe.setReadonly(readOnly)
   })
@@ -361,16 +368,17 @@ export function createRich(root: HTMLElement, options: RichOptions): Rich {
     markdown: () => (made && !gone ? crepe.getMarkdown() : options.content),
     flush,
     add: (file) => attach([file]),
-    apply(action) {
+    apply(action, left) {
       if (!made || gone || readOnly) return
       crepe.editor.action((ctx) => {
         const view = ctx.get(editorViewCtx)
         // As a picture does: with no cursor put yet, at the end.
         if (!pointed) view.dispatch(view.state.tr.setSelection(Selection.atEnd(view.state.doc)))
         pointed = true
-        view.focus()
+        if (!left) view.focus()
         commandFor(ctx, action)(view.state, view.dispatch, view)
       })
+      if (left) flush()
     },
     setLanguage(language) {
       if (!made || gone || readOnly || !pointed) return

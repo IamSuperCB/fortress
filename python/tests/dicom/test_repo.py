@@ -401,6 +401,41 @@ def test_an_archive_that_is_itself_a_link(tmp_path: Path) -> None:
     assert repo.delete("1.2.3.1.1")
 
 
+def test_a_look_says_what_looking_for_each_would(repo: FilesystemRepo) -> None:
+    """One that is not there has nothing, and neither has one that was not asked about."""
+    repo.store(instance("1.1.1.1", "1.1", "1.1.1"))
+    repo.store(instance("1.2.1.1", "1.2", "1.2.1"))
+    held = repo.look(["1.1.1.1", "9.9", "../x"])
+    assert held("1.1.1.1") == repo._copies("1.1.1.1") != []
+    assert held("9.9") == []
+    # What has gone since is not told of.
+    repo.delete("1.1.1.1")
+    assert held("1.1.1.1") == []
+
+
+def test_a_delete_finds_what_has_moved_since_the_look(tmp_path: Path) -> None:
+    """Stored again under another series, it is deleted where it is."""
+    repo = HierarchicalRepo(tmp_path / "archive")
+    repo.store(instance())
+    held = repo.look(["1.2.3.1.1"])
+    repo.store(instance(series="1.2.3.9"))
+    assert repo.delete("1.2.3.1.1", held=held)
+    assert files_of(repo) == []
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
+def test_a_look_finds_what_is_in_a_folder_that_can_not_be_listed(tmp_path: Path) -> None:
+    """One that can be entered and not listed is asked about each."""
+    repo = HierarchicalRepo(tmp_path / "archive")
+    repo.store(instance())
+    series = repo.root / "1.2.3" / "1.2.3.1"
+    series.chmod(0o300)
+    try:
+        assert repo.look(["1.2.3.1.1"])("1.2.3.1.1") == [series / "1.2.3.1.1.dcm"]
+    finally:
+        series.chmod(0o700)
+
+
 def test_a_delete_looks_for_the_files_once(
     repo: FilesystemRepo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -441,6 +476,11 @@ def test_a_folder_that_can_not_be_entered_says_so(tmp_path: Path) -> None:
             repo.exists("1.1.1.1")
         with pytest.raises(DicomStoreError, match="the archive can't be read: Permission denied"):
             repo.delete("1.1.1.1")
+        # The same of one looked for with others, and only of it.
+        held = repo.look(["1.1.1.1", "1.2.1.1"])
+        with pytest.raises(DicomStoreError, match="the archive can't be read: Permission denied"):
+            repo.delete("1.1.1.1", held=held)
+        assert repo.delete("1.2.1.1", held=held)
     finally:
         (repo.root / "1.1" / "1.1.1").chmod(0o700)
 

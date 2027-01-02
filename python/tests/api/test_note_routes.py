@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
 from api.webapp import make_app, signed_in
@@ -181,6 +181,31 @@ def test_each_refusal(
     response = owner.request(method.upper(), address, **options)
     assert response.status_code == status, response.text[:200]
     assert str(paths.app_root()) not in response.text
+
+
+@pytest.mark.parametrize("base", [CORE, "/api/profiles/default/notes"])
+@pytest.mark.parametrize(("method", "route"), [("post", "note"), ("put", "note?path=a.md")])
+@pytest.mark.parametrize("token", [{}, {"Authorization": "Bearer not-a-token"}])
+def test_nothing_of_a_note_is_read_before_sign_in(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch, base: str, method: str, route: str, token: dict
+) -> None:
+    """A note's body may be megabytes, and reading it costs many times that in memory."""
+    read = []
+    stream = Request.stream
+
+    async def noting(self: Request):
+        read.append(self.url.path)
+        async for chunk in stream(self):
+            yield chunk
+
+    monkeypatch.setattr(Request, "stream", noting)
+    response = TestClient(app, base_url="http://localhost").request(
+        method,
+        f"{base}/{route}",
+        content=b"{not json",
+        headers={"Content-Type": "application/json", **token},
+    )
+    assert (response.status_code, read) == (401, [])
 
 
 def test_a_request_far_too_large(owner: TestClient) -> None:

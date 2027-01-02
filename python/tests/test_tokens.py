@@ -229,3 +229,17 @@ def test_the_store_is_bounded(clock: Clock) -> None:
     clock.now += 61
     store.put("new", 1, 60)
     assert len(store) == 1
+
+
+def test_the_store_is_bounded_for_each_owner_and_in_all(clock: Clock) -> None:
+    """A flood ends the sender's own first; from many senders it is still bounded."""
+    store: ExpiringStore[int] = ExpiringStore(capacity=3, clock=clock)
+    store.put("mine", 0, 60, "a")
+    for number in range(10):
+        store.put(f"flood{number}", number, 60, "b")
+    assert len(store) == 4
+    assert store.take("mine") == 0
+    for owner in range(20):
+        for number in range(3):
+            store.put(f"{owner}-{number}", number, 60, f"owner{owner}")
+    assert len(store) == 30

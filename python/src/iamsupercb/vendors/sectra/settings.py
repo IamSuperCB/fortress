@@ -5,10 +5,12 @@ from typing import Any
 from pydantic import ConfigDict, Field, SecretStr, field_validator, model_validator
 
 from iamsupercb import paths
+from iamsupercb.values import value_problem
 from iamsupercb.vendors.base import VendorSettings
 from iamsupercb.vendors.sectra.launcher.errors import LauncherError
 from iamsupercb.vendors.sectra.launcher.keys import decode_key
 from iamsupercb.vendors.sectra.launcher.shared_secret import MAX_AGE_SECONDS, MAX_SKEW_SECONDS
+from iamsupercb.vendors.sectra.launcher.url import is_launch_address
 
 #: An absurd number must be a settings error, not an overflow.
 _LARGEST_SECONDS = 2**31 - 1
@@ -70,10 +72,21 @@ class SectraSettings(VendorSettings):
 
     @field_validator("launch_url")
     @classmethod
-    def _url_is_http(cls, value: str) -> str:
-        """Empty, or a web address."""
-        if value and not value.lower().startswith(("http://", "https://")):
-            raise ValueError("launch_url must start with http:// or https://")
+    def _url_can_take_a_query(cls, value: str) -> str:
+        """Empty, or a web address a sealed query can be put after."""
+        if value and not is_launch_address(value):
+            raise ValueError(
+                "launch_url must be an absolute http or https address without a query "
+                "(no ?, whitespace or control characters)"
+            )
+        return value
+
+    @field_validator("mrn_integration_id", "acc_no_integration_id")
+    @classmethod
+    def _id_is_one_a_launch_can_hold(cls, value: str) -> str:
+        """Empty, or an identifier. A launch trims the spaces around it."""
+        if problem := value_problem(value.strip()):
+            raise ValueError(problem)
         return value
 
     def document_values(self) -> dict[str, Any]:

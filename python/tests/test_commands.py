@@ -417,6 +417,12 @@ def test_overview_is_json() -> None:
     assert [profile["name"] for profile in printed["profiles"]] == ["default"]
 
 
+def test_overview_creates_nothing(data_home: Path) -> None:
+    """The Workbench asks it before anything was ever kept."""
+    run("overview")
+    assert list(data_home.iterdir()) == []
+
+
 def test_building_the_command_lines_does_nothing(data_home: Path) -> None:
     """Importing the apps creates nothing and loads no model or server library."""
     code = (

@@ -35,10 +35,15 @@ names=$(printf '%s\n' "$changed" | LC_ALL=C grep -aiE \
   -e '(^|/)id_(rsa|dsa|ecdsa|ed25519)$')
 
 # `-a`: a line in another encoding would otherwise hide the lines that match.
+# An API key is known by its `sk-` start, or, unquoted, by a line that sets a key, token or
+# password to a long value with a digit in it: without the digit, names in code would match.
 added=$(printf '%s\n' "$patch" | LC_ALL=C grep -anEi \
-  -e '^\+.*-----BEGIN ([A-Z]+ )*PRIVATE KEY-----' \
+  -e '^\+.*-----BEGIN ([A-Z]+ )*PRIVATE KEY( BLOCK)?-----' \
   -e '^\+.*AKIA[0-9A-Z]{16}' \
-  -e '^\+.*(ghp|gho|ghs|ghu)_[A-Za-z0-9]{30,}' \
+  -e '^\+(.*[^A-Z0-9])?ASIA[0-9A-Z]{16}([^A-Z0-9]|$)' \
+  -e '^\+.*(ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{30,}' \
+  -e '^\+(.*[^A-Z0-9_-])?sk-[A-Z0-9_-]{20,}' \
+  -e '^\+ *(export +)?[A-Z0-9_.-]*(secret|token|passw(or)?d|api[_-]?key)[A-Z0-9_]*(=|: +)([A-Z0-9_+=-]{8,}[0-9][A-Z0-9_+=-]*|[A-Z0-9_+=-]*[0-9][A-Z0-9_+=-]{7,}) *$' \
   -e '^\+.*github_pat_[A-Za-z0-9_]{30,}' \
   -e '^\+.*xox[baprs]-[A-Za-z0-9-]{10,}' \
   -e '^\+.*(secret|token|passw(or)?d|api[_-]?key)[a-z_]*["'"'"']? *[:=] *["'"'"'][^"'"'"' ]{12,}["'"'"']')

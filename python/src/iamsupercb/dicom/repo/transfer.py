@@ -44,13 +44,16 @@ def transfer(
     done = Transferred()
     # All found first: the source changes during a move. A dict keeps order and drops repeats.
     found = dict.fromkeys(str(header.get("SOPInstanceUID", "")) for header in source.find(query))
+    # Each archive is looked through once for all of them, not for every question about each.
+    usable = [uid for uid in found if files.is_uid(uid)]
+    in_source, in_destination = source.look(usable), destination.look(usable)
     for uid in found:
         if not files.is_uid(uid):
             done.failed += 1
             logger.warning("an instance without a usable SOP Instance UID was left where it is")
             continue
         try:
-            if not overwrite and destination.exists(uid):
+            if not overwrite and destination.exists(uid, in_destination):
                 done.skipped += 1
                 continue
             if dry_run:
@@ -58,14 +61,17 @@ def transfer(
                 done.removed += move
                 continue
             # Taken before the read, so that whatever arrives from here on stays.
-            seen = source.version(uid) if move else None
-            destination.store(source.retrieve(uid))
-            if not destination.exists(uid):
+            seen = source.version(uid, in_source) if move else None
+            stored = destination.store(source.retrieve(uid, in_source), replace=overwrite)
+            if stored is None:  # it arrived after the destination was looked through
+                done.skipped += 1
+                continue
+            if not (stored.is_file() or destination.exists(uid)):
                 raise DicomError("the destination does not report it present")
             done.copied += 1
             if not move:
                 continue
-            if source.delete(uid, unchanged_since=seen):
+            if source.delete(uid, unchanged_since=seen, held=in_source):
                 done.removed += 1
             else:
                 done.failed += 1

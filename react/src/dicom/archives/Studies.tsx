@@ -1,9 +1,8 @@
-import { useEffect, useState } from 'react'
-
 import { api } from '../../api.ts'
 import { Loadable } from '../../Loadable.tsx'
 import { Notice } from '../../Notice.tsx'
 import { useApiResource } from '../../useApiResource.ts'
+import { useSettled } from '../../useSettled.ts'
 import { DataTable, type Column } from './DataTable.tsx'
 import {
   address,
@@ -23,16 +22,6 @@ const BOXES: [keyof Search, string][] = [
   ['date', 'Study date'],
 ]
 
-/** A value once it has stopped changing: what is typed is sent after it, not at each letter. */
-function useSettled<T>(value: T): T {
-  const [settled, setSettled] = useState(value)
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(value), 250)
-    return () => clearTimeout(timer)
-  }, [value])
-  return settled
-}
-
 /** The studies of a profile's archive, a page at a time. */
 export function Studies({
   profile,
@@ -46,7 +35,7 @@ export function Studies({
   table: Table
 }) {
   const { sort, descending, page, size, late } = table
-  const body = { ...useSettled(search), sort, descending, page, size }
+  const body = { ...useSettled(search, 250), sort, descending, page, size }
   const found = useApiResource(
     `studies ${profile} ${JSON.stringify(body)} ${late}`,
     // In the body: a patient's name in an address would be kept by logs.

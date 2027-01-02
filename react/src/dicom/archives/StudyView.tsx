@@ -9,6 +9,7 @@ import {
   shownDate,
   type Series,
   type StudyDetail,
+  type Fail,
   type Table,
   type Tell,
 } from './state.ts'
@@ -20,12 +21,14 @@ export function StudyView({
   uid,
   others,
   tell,
+  fail,
   table,
 }: {
   profile: string
   uid: string
   others: string[]
   tell: Tell
+  fail: Fail
   table: Table
 }) {
   const params = { profile, study_uid: uid }
@@ -71,6 +74,7 @@ export function StudyView({
                 .join(' · ')}
             </p>
             <Actions
+              fail={fail}
               profile={profile}
               what="study"
               instances={study.instances}
@@ -82,18 +86,15 @@ export function StudyView({
                 const text = `Deleted ${counted(removed, 'instance')}.`
                 if (!failed) return tell(text, { profile })
                 tell(`${text} ${failed} couldn’t be deleted.`, here)
-                found.reload()
               }}
             />
             <Send
+              fail={fail}
               profile={profile}
               others={others}
               study={uid}
               instances={study.instances}
-              onSent={(text, allGone) => {
-                tell(text, allGone ? { profile } : here)
-                if (!allGone) found.reload()
-              }}
+              onSent={(text, allGone) => tell(text, allGone ? { profile } : here)}
             />
             <DataTable
               columns={columns}

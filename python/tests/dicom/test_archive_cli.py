@@ -87,6 +87,42 @@ def test_an_empty_filter_is_refused(default: LazyArchive, command: str, value: s
     assert len(uids(default.find(Dataset()))) == 2
 
 
+@pytest.mark.parametrize("command", ["copy", "move"])
+@pytest.mark.parametrize("value", ["=", "=="])
+def test_a_name_that_is_no_condition_is_refused(
+    default: LazyArchive, command: str, value: str
+) -> None:
+    """`=` is an empty patient name, which would match everyone."""
+    said = run(
+        command,
+        "default",
+        "work",
+        "--patient-name",
+        value,
+        "--yes" if command == "move" else "--dry-run",
+        code=1,
+    )
+    assert said == "the PatientName filter is empty\n"
+    assert work() == []
+    assert len(uids(default.find(Dataset()))) == 2
+
+
+@pytest.mark.parametrize(
+    ("option", "value", "keyword"),
+    [
+        ("--study-date", "2026\u201301\u201301", "StudyDate"),
+        ("--modality", "\uff23\uff34", "Modality"),
+        ("--study-instance-uid", "2\uff0e2", "StudyInstanceUID"),
+    ],
+)
+def test_a_code_beyond_ascii_is_refused(
+    default: LazyArchive, option: str, value: str, keyword: str
+) -> None:
+    """Rather than finding nothing, or failing on the way to a system."""
+    said = run("copy", "default", "work", option, value, code=1)
+    assert said == f"the {keyword} filter holds a character that is not ASCII\n"
+
+
 def test_move_asks(default: LazyArchive) -> None:
     """Saying how many, unless told not to."""
     said = run("move", "default", "work", input="n\n", code=1)

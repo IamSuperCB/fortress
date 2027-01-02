@@ -21,7 +21,12 @@ FROM_SETTINGS = _FromSettings()  # not None, which means "skip the time checks"
 
 # An absolute http(s) address that a `?` can follow: the host or more, nothing a query could split,
 # and no half of a surrogate pair, which could not be written out again.
-_FALLBACK_URL = re.compile(r"https?://[^\s?\x00-\x1f\x7f\ud800-\udfff]+", re.IGNORECASE)
+_ADDRESS = re.compile(r"https?://[^\s?\x00-\x1f\x7f-\x9f\ud800-\udfff]+", re.IGNORECASE)
+
+
+def is_launch_address(value: str) -> bool:
+    """Whether a `?` and a sealed query can be put after `value`."""
+    return bool(_ADDRESS.fullmatch(value))
 
 
 def require_secret(settings: "SectraSettings") -> str:
@@ -67,7 +72,7 @@ def make_request(
 
 def _check_fallback_url(fallback_url: str) -> str:
     """`fallback_url` if a `?` and a sealed query can be put after it, else why not."""
-    if not _FALLBACK_URL.fullmatch(fallback_url):
+    if not is_launch_address(fallback_url):
         raise LauncherError(
             "fallback_url must be an absolute http or https address without a query "
             "(no ?, whitespace or control characters)."

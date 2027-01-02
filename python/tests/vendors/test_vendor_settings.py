@@ -154,10 +154,31 @@ def test_an_invalid_shared_secret_is_rejected_without_echoing_it(bad):
     assert bad not in str(refused.value)
 
 
-def test_the_launch_url_must_be_http():
-    assert SectraSettings(launch_url="https://pacs.example.test/x?").launch_url
+@pytest.mark.parametrize(
+    "good",
+    ["", "https://pacs.example.test/uniview/#/apiLaunch", "HTTP://localhost:8000/x%20y"],
+)
+def test_a_launch_url_a_query_can_follow_is_kept(good):
+    assert SectraSettings(launch_url=good).launch_url == good
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["ftp://pacs.example.test/", "https://", "https://h/x?", "https://h/x?a=1", "https://h/a b"]
+    + ["https://h/x ", "https://h/x\n", "https://h/\x80"],
+)
+def test_a_launch_url_that_would_build_a_broken_address_is_refused(bad):
     with pytest.raises(ValidationError, match="http"):
-        SectraSettings(launch_url="ftp://pacs.example.test/")
+        SectraSettings(launch_url=bad)
+
+
+@pytest.mark.parametrize("field", ["mrn_integration_id", "acc_no_integration_id"])
+def test_an_integration_id_is_held_to_what_an_identifier_is(field):
+    for good in ("", "GRP", " GRP ", "x" * 200):  # a launch trims it
+        assert getattr(SectraSettings(**{field: good}), field) == good
+    for bad in ("A&B", "A B", "a%b", "a\x9fb", "x" * 201):
+        with pytest.raises(ValidationError, match=field):
+            SectraSettings(**{field: bad})
 
 
 def test_the_shared_secret_is_kept_in_the_document_and_hidden_when_shown(monkeypatch):

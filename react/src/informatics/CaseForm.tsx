@@ -5,6 +5,7 @@ import { DEFAULTS } from '../vendors/sectra/launch.ts'
 import { caseDrafts } from './caseDrafts.ts'
 import {
   canSaveCase,
+  differing,
   DISCARD_CASE,
   IDENTIFIERS,
   PICK_LISTS,
@@ -15,6 +16,16 @@ import { Toggle } from './Toggle.tsx'
 import type { TeachingOptions } from './types.ts'
 
 const HINTS: Partial<Record<keyof CaseValues, string>> = DEFAULTS
+
+/** What the form calls each field. */
+const NAMES = new Map<keyof CaseValues, string>([
+  ['title', 'Title'],
+  ['diagnosis', 'Diagnosis'],
+  ...PICK_LISTS,
+  ['tags', 'Tags'],
+  ...WRITE_UP,
+  ...IDENTIFIERS,
+])
 
 /** The fields of a teaching case, for adding one and for changing one. */
 export function CaseForm({
@@ -46,8 +57,11 @@ export function CaseForm({
   const values = kept?.values ?? initial
   // What is typed during a save is not in it, and is dropped with the rest when it ends.
   const locked = busy || kept?.saving === true
+  // Changed elsewhere since the typing began, and saving would put those fields back.
+  const since = kept && !kept.saving ? differing(kept.from, initial) : []
+  const stale = since.length > 0 && differing(values, initial).length > 0
   const [identifiers, setIdentifiers] = useState(!hideIdentifiers)
-  const identifiersId = onCancel ? 'edit-identifiers' : 'add-identifiers'
+  const identifiersId = hideIdentifiers ? 'edit-identifiers' : 'add-identifiers'
 
   const field = (name: keyof CaseValues) => ({
     name,
@@ -60,7 +74,7 @@ export function CaseForm({
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    onSave(values)
+    if (!stale) onSave(values)
   }
 
   function cancel() {
@@ -129,9 +143,26 @@ export function CaseForm({
           </p>
         </div>
       </fieldset>
+      {stale && (
+        <Notice kind="warning">
+          <p>
+            This case has been changed since you started typing:{' '}
+            {since.map((name) => NAMES.get(name)).join(', ')}. To save, choose what to do with
+            your typing. Fields you left alone take the case as it is now.
+          </p>
+          <div className="actions">
+            <button type="button" onClick={() => caseDrafts.rebase(draft, initial)}>
+              Keep my typing
+            </button>
+            <button type="button" onClick={() => caseDrafts.forget(draft)}>
+              Drop my typing
+            </button>
+          </div>
+        </Notice>
+      )}
       {problem && <Notice kind="error">{problem}</Notice>}
       <div className="actions">
-        <button type="submit" disabled={locked || !canSaveCase(values)}>
+        <button type="submit" disabled={locked || stale || !canSaveCase(values)}>
           {label}
         </button>
         {onCancel && (

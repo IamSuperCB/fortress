@@ -9,12 +9,13 @@ import hashlib
 import hmac
 import http.client
 import json
+import math
 import ssl
-import threading
 import time
-from collections import defaultdict
 from dataclasses import dataclass
+from typing import Any
 
+from iamsupercb.turns import turn
 from iamsupercb.vendors.philips.hue.errors import HueCertificateError, HueError
 
 #: The most of a reply that is read. All a large home holds is well under this.
@@ -23,9 +24,6 @@ MAX_REPLY = 4 * 1024 * 1024
 ATTEMPTS = 4
 PAUSE_SECONDS = 0.25
 _BUSY = (429, 503)
-
-#: One request at a time to each bridge.
-_turns: defaultdict[tuple[str, int], threading.Lock] = defaultdict(threading.Lock)
 
 
 @dataclass(frozen=True)
@@ -39,21 +37,51 @@ class Reply:
     fingerprint: str
 
 
-class _Pinned(http.client.HTTPSConnection):
-    """A connection that sends nothing unless the other end shows the pinned certificate."""
+def _left(until: float) -> float:
+    """The seconds until a moment of `time.monotonic`.
 
-    def __init__(self, host: str, port: int, timeout: float, pin: str | None) -> None:
+    Raises:
+        TimeoutError: it is past.
+    """
+    left = until - time.monotonic()
+    if left <= 0:
+        raise TimeoutError
+    return left
+
+
+class _Timed(ssl.SSLSocket):
+    """A socket whose reads are all over by one moment, however little each of them brings. A
+    timeout alone starts anew with every byte."""
+
+    until = math.inf
+
+    def recv_into(self, buffer: Any, nbytes: int | None = None, flags: int = 0) -> int:
+        self.settimeout(_left(self.until))
+        return super().recv_into(buffer, nbytes, flags)
+
+
+class _Pinned(http.client.HTTPSConnection):
+    """A connection that sends nothing unless the other end shows the pinned certificate, and that
+    is over by the moment `until`."""
+
+    def __init__(self, host: str, port: int, until: float, pin: str | None) -> None:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
         # Neither a name nor an authority is checked: the certificate itself is, in `connect`.
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE
-        super().__init__(host, port, timeout=timeout, context=context)
-        self._pin = pin
+        context.sslsocket_class = _Timed
+        super().__init__(host, port, context=context)
+        self._tls, self._until, self._pin = context, until, pin
         self.fingerprint = ""
 
     def connect(self) -> None:
-        super().connect()
+        # In two steps, so that the handshake has only what connecting left.
+        self.timeout = _left(self._until)
+        http.client.HTTPConnection.connect(self)
+        self.sock.settimeout(_left(self._until))
+        self.sock = self._tls.wrap_socket(self.sock, server_hostname=self.host)
+        self.sock.until = self._until
         shown = self.sock.getpeercert(binary_form=True) or b""
         self.fingerprint = hashlib.sha256(shown).hexdigest()
         if self._pin is not None and not hmac.compare_digest(self.fingerprint, self._pin):
@@ -84,22 +112,30 @@ class Bridge:
         return f"{self.host}:{self.port}"
 
     def request(self, method: str, path: str, body: object = None) -> Reply:
-        """Ask the bridge, again for a while if it is too busy.
+        """Ask the bridge, again for a while if it is too busy. All of it takes `timeout` seconds at
+        most.
 
         Raises:
             HueCertificateError: another certificate was shown; nothing was sent.
-            HueError: the bridge can't be reached or did not answer in HTTP.
+            HueError: the bridge can't be reached, did not answer in HTTP, or has too much asked of
+                it at once.
         """
-        with _turns[(self.host, self.port)]:
+        with turn((self.host, self.port), self.timeout, self._too_busy):
+            until = time.monotonic() + self.timeout
             for attempt in range(1, ATTEMPTS + 1):
-                reply = self._once(method, path, body)
-                if reply.status not in _BUSY or attempt == ATTEMPTS:
+                reply = self._once(method, path, body, until)
+                pause = PAUSE_SECONDS * attempt
+                over = time.monotonic() + pause >= until
+                if reply.status not in _BUSY or attempt == ATTEMPTS or over:
                     break
-                time.sleep(PAUSE_SECONDS * attempt)
+                time.sleep(pause)
         return reply
 
-    def _once(self, method: str, path: str, body: object) -> Reply:
-        connection = _Pinned(self.host, self.port, self.timeout, self._pin)
+    def _too_busy(self) -> HueError:
+        return HueError(f"the Hue bridge at {self} is busy with other requests: try again")
+
+    def _once(self, method: str, path: str, body: object, until: float) -> Reply:
+        connection = _Pinned(self.host, self.port, until, self._pin)
         try:
             connection.connect()
             headers = {"Accept": "application/json"}

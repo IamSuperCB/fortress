@@ -8,6 +8,7 @@ from fastapi.responses import RedirectResponse
 from iamsupercb.fastapi.auth.dependencies import (
     CODE_COOKIE_PATH,
     Idp,
+    client_address,
     code_cookie,
     require_method,
 )
@@ -55,7 +56,7 @@ def login(request: Request, idp: Idp) -> RedirectResponse:
     if target.hostname == "localhost" and request.url.hostname in ("127.0.0.1", "::1"):
         return _redirect(f"{target.scheme}://{target.netloc}{PATH}/login")
     try:
-        address, browser = idp.microsoft.start(redirect_uri)
+        address, browser = idp.microsoft.start(redirect_uri, client_address(request))
     except MsalError:
         return _redirect("/?auth_error=failed")
     response = _redirect(address)
@@ -82,7 +83,7 @@ def callback(request: Request, idp: Idp) -> RedirectResponse:
     except MsalError:
         response = _redirect("/?auth_error=failed")
     else:
-        code, browser = idp.one_time_code(who)
+        code, browser = idp.one_time_code(who, client_address(request))
         response = _redirect(f"/?code={code}")
         response.set_cookie(
             code_cookie(request),

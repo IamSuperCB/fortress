@@ -147,7 +147,7 @@ export default function RichEditor({
       <FormatBar
         format={format}
         disabled={readOnly}
-        apply={(action) => editor.current?.apply(action)}
+        apply={(action, left) => editor.current?.apply(action, left)}
         name={(language) => editor.current?.setLanguage(language)}
         settle={() => editor.current?.flush()}
         leave={() => editor.current?.focus()}

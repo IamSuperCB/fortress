@@ -1,12 +1,12 @@
 """Note routes, the same for every location, and how their failures are answered."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, model_validator
+from fastapi.routing import APIRoute
 
 from iamsupercb.errors import (
     NoteConflictError,
@@ -18,9 +18,10 @@ from iamsupercb.errors import (
     NoteTooLargeError,
     NoteTypeError,
 )
-from iamsupercb.fastapi.auth.dependencies import require_auth
+from iamsupercb.fastapi.api.body import RequestBody
+from iamsupercb.fastapi.auth.dependencies import require_auth, signed_in
 from iamsupercb.fastapi.auth.principal import Principal
-from iamsupercb.fastapi.limits import MAX_BODY_KEYS, MAX_IMAGE_BODY_BYTES, MAX_NOTE_BODY_BYTES
+from iamsupercb.fastapi.limits import MAX_IMAGE_BODY_BYTES, MAX_NOTE_BODY_BYTES
 from iamsupercb.notes.store import Note, NoteInfo, Notes, User
 
 _STATUSES: tuple[tuple[type[NoteError], int], ...] = (
@@ -42,21 +43,7 @@ def note_error(request: Request, error: NoteError) -> JSONResponse:
     return JSONResponse({"detail": str(error)}, status_code=status)
 
 
-class _Body(BaseModel):
-    """A request body, which holds nothing unexpected."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _few_keys(cls, data: object) -> object:
-        """One problem for a body of countless unknown keys, not one for each."""
-        if isinstance(data, dict) and len(data) > MAX_BODY_KEYS:
-            raise ValueError("too many keys")
-        return data
-
-
-class NewNote(_Body):
+class NewNote(RequestBody):
     """A note to make."""
 
     path: str
@@ -64,21 +51,21 @@ class NewNote(_Body):
     visibility: str | None = None
 
 
-class ChangedNote(_Body):
+class ChangedNote(RequestBody):
     """A note's new content, and the revision it was made from."""
 
     content: str
     revision: str
 
 
-class NotePlace(_Body):
+class NotePlace(RequestBody):
     """Which note."""
 
     path: str
     visibility: str | None = None
 
 
-class NewVisibility(_Body):
+class NewVisibility(RequestBody):
     """Who should see a note."""
 
     path: str
@@ -108,6 +95,24 @@ def user_of(who: Annotated[Principal, Depends(require_auth)]) -> User:
     return User(who.subject, who.display)
 
 
+class _SignedInFirst(APIRoute):
+    """A route that refuses a caller who is not signed in before the body is read.
+
+    FastAPI reads and parses a body before it runs any dependency, and a note's may be 6 MiB,
+    which costs many times that in memory.
+    """
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        """The usual handler, behind the check."""
+        handle = super().get_route_handler()
+
+        async def checked(request: Request) -> Response:
+            await signed_in(request)
+            return await handle(request)
+
+        return checked
+
+
 async def _sent(request: Request) -> bytes:
     """The request's body as it was sent."""
     return await request.body()
@@ -115,7 +120,7 @@ async def _sent(request: Request) -> bytes:
 
 def note_routes(opened: Callable[..., Notes]) -> APIRouter:
     """The routes of the location `opened` gives, for whoever is asking."""
-    router = APIRouter()
+    router = APIRouter(route_class=_SignedInFirst)
     Opened = Annotated[Notes, Depends(opened)]
 
     @router.get("/files")

@@ -40,7 +40,7 @@ force-push, which you run. `evolution` itself only ever moves forward.
 Every guard stops with a one-line reason and changes nothing (until step 1). Run everything
 from the repository root.
 
-0. **Guards, all read-only.**
+0. **Guards, all read-only, except that a missing local `main` is made.**
    - `git branch --show-current` must be exactly `funday` (empty = detached HEAD).
      Otherwise say "This skill only runs from the `funday` branch; you are on
      `<branch, or detached HEAD>`." and stop. Don't switch branches for the user.
@@ -51,6 +51,9 @@ from the repository root.
      run), `BASE=main`, and step 1 creates `evolution` at `main`. If `origin/evolution`
      exists but the local branch does not, stop: "Create it first:
      `git branch evolution origin/evolution`."
+   - **`main`.** A fresh clone has none, as GitHub's default branch is `evolution`:
+     `.claude/scripts/release.sh from-origin main` makes it at `origin/main`, and does nothing
+     when it is there. It exits 1 when there is neither: stop and show what it said.
    - `main` exists and `git merge-base --is-ancestor main funday` succeeds, and so does
      `git merge-base --is-ancestor $BASE funday`. Otherwise `$BASE` has commits `funday`
      lacks: stop and say so; never resolve that here.
@@ -66,8 +69,9 @@ from the repository root.
      title, and the script lists what changed since that commit outside `docs/`. In a version
      file only the project's own version may differ: a new dependency or permission counts.
      When the docs have not changed since the last release the stamped commit is gone from
-     `funday` (it was squashed), and `$BASE` is the reference, because the docs were proven
-     fresh when they entered it.
+     `funday` (it was squashed), and the last release on `$BASE` (its newest `v*` tag) is the
+     reference, because the docs were proven fresh for it. What reached `$BASE` since, from
+     GitHub, counts.
 
      Exit 1 means stop: name the doc and the files (or the missing stamp) and say "The docs
      are older than the code. Run `/reverse-engineer-repo` on a clean tree, review it, then
@@ -91,15 +95,15 @@ from the repository root.
 
      `git rev-parse -q --verify "refs/tags/v$NEW"` must fail, locally and (after the
      fetch below) for tags from `origin`. Otherwise stop and say the tag already exists.
-   - If a remote named `origin` exists: `git fetch origin --tags`, then `evolution` (when
-     it exists) must not be behind `origin/evolution` (`git rev-list --count
-     evolution..origin/evolution` is 0). Otherwise stop: "origin/evolution has commits
-     you don't have; update evolution first." Then
-     `.claude/scripts/release.sh check-remote funday` (it needs the fetch just made): the
-     release ends in a force-push of `funday`, and it exits 1 when `origin/funday` holds a
-     commit that neither `funday` nor a backup of it has. Stop then, and show what it listed.
-     Otherwise keep the `git push` line it prints for step 6; it prints none when there is
-     no `origin/funday`.
+   - If a remote named `origin` exists: `git fetch origin --tags`, then
+     `.claude/scripts/release.sh check-remote evolution funday` (it needs the fetch just made;
+     on the first run, with no `evolution` yet, name `funday` alone). It exits 1 when
+     `origin/evolution` or `origin/funday` holds a commit that neither the branch nor a backup
+     of it has: for `evolution` that is work to bring in first (see "A commit made on GitHub"
+     below). Stop then, and show what it listed. What a closed generation left on
+     `origin/evolution` is in `evolution-backup`, so it does not stop the release: don't bring it
+     back into `evolution`. Keep the `git push` lines it prints for step 6; it prints none for a
+     branch that `origin` does not have.
 1. **Back up first, and create `evolution` if needed.** Right after the guards pass, this
    is the first change:
    `.claude/scripts/release.sh backup funday` — a local copy of `funday` at its current
@@ -180,15 +184,36 @@ from the repository root.
    ```bash
    git push origin evolution                   # fast-forward (first run: git push -u origin evolution)
    git push origin v<NEW>                      # the tag
-   <the line check-remote printed in step 0>   # funday was rewritten; until then
+   <check-remote's funday line from step 0>    # funday was rewritten; until then
                                                # origin/funday still has the old commits
    ```
 
-   Print that line as it is, `--force-with-lease=funday:<commit>` included: the push then goes
-   through only while `origin/funday` holds what was checked, even if something fetched since.
-   With no line from step 0, print `git push -u origin funday`.
+   When step 0 printed a line for `evolution` and `git merge-base --is-ancestor origin/evolution
+   evolution` fails, a generation was closed and `evolution` not force-pushed since: print that
+   line in place of `git push origin evolution`.
+
+   Print check-remote's lines as they are, `--force-with-lease=<branch>:<commit>` included: the
+   push then goes through only while `origin` holds what was checked, even if something fetched
+   since. With no `funday` line from step 0, print `git push -u origin funday`.
 
    When the generation is finished, `/squash-evolution-to-main` puts it on `main`.
+
+## A commit made on GitHub
+
+`evolution` is GitHub's default branch, so a merged pull request or a web edit lands there, and
+step 0 then stops. Give the user these commands, to run on `funday` with a clean tree. Do not run
+them yourself: the merge can make a commit.
+
+```bash
+git fetch origin
+git fetch . origin/evolution:evolution   # moves evolution forward only, without leaving funday
+git merge evolution                      # into funday
+```
+
+No release has checked that commit, so next come `/reverse-engineer-repo`,
+`/commit-funday-session` and this skill again. If the second command is refused, `evolution` and
+`origin/evolution` have both moved on (for example, a generation was closed and `evolution` not
+force-pushed since): stop there and leave it to the user.
 
 ## Rules
 
@@ -196,8 +221,8 @@ from the repository root.
 - Never touch `main`: no commit, no tag, no reset.
 - Never `--no-verify`, never amend, never delete a branch or a tag.
 - Create no tag other than the one release tag `v$NEW`, and no branch other than
-  `funday-backup`, an older one kept as `funday-backup-<commit>`, and, on the first run,
-  `evolution`.
+  `funday-backup`, an older one kept as `funday-backup-<commit>`, a `main` that was missing
+  (at `origin/main`), and, on the first run, `evolution`.
 - The only forced operations are replacing `funday-backup` in step 1 and the reset of `funday`
   to `evolution` in step 5 (`release.sh` also backs out a failed step 4 with
   `git reset --hard HEAD`). `evolution` is never reset or rewritten here.

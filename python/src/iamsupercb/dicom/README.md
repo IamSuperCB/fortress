@@ -13,7 +13,7 @@ DICOM: one archive per profile, lossless conversion, drawing, and asking and bei
 | `render` | A frame as an image (needs the `imaging` extra) |
 | `tls` | Server and client contexts, TLS 1.2 or later |
 | `remote` | AE titles, allowed callers and destinations |
-| `connection`, `connection_cli` | A profile's connection to another system, as informatics and Sectra keep one: its settings and C-ECHO, and their `settings` and `status` commands |
+| `connection`, `connection_cli` | A profile's connection to another system, as informatics and Sectra keep one, without TLS: its settings, its C-ECHO (one at a time to each system), and their `settings` and `status` commands |
 | `sop_classes`, `status`, `transfer_syntaxes` | The constants of the standard, and naming a transfer syntax |
 | `errors` | What these modules raise, with messages that hold no patient data or path |
 | `netlog` | Stops `pydicom` and `pynetdicom` from logging, as their messages can name a patient |
@@ -59,7 +59,8 @@ Under a profile's `ephemeral/dicom/archive/`, readable by its owner only:
   other is refused.
 - The files are the record. The index is brought up to date before each query, so files added or removed by hand
   are seen, and it can be deleted at any time. One added by hand is found by queries, but can only be retrieved or
-  deleted if it is named `<instance>.dcm` after its SOP Instance UID.
+  deleted if it is named `<instance>.dcm` after its SOP Instance UID: deleting a study or series that holds another
+  counts it as failed.
 - Storing an instance again replaces it, and moves it if its study or series changed.
 - A study or series folder that is a link is not part of the archive: nothing in it is found, and a store into it is
   refused. The archive folder itself may be a link.
@@ -76,13 +77,20 @@ read every file 2.4 s, and the first query, which builds the index, 3.7 s (measu
 
 To store, retrieve, delete or look for one instance, the `hierarchical` layout looks in every series folder, as
 nothing records where each instance is. With 10,000 series that takes 40 to 100 ms an instance (measured
-2026-12-27, with the folders already in the system's cache).
+2026-12-27, with the folders already in the system's cache). A delete, copy or move of many looks through each
+archive once for all of them, except that every instance stored still looks for itself: moving 100 took 0.4 s out of
+an archive of 2,000 series, and 3 s into one (measured 2027-01-01).
 
 ## Conversion
 
 Every transfer syntax can be stored as it is. Conversion makes only uncompressed little endian (implicit and
 explicit) and RLE, and with the `imaging` extra JPEG-LS Lossless and JPEG 2000 Lossless. Lossy compression, big
 endian and deflated are never made.
+
+The listener does not accept Deflated, whatever `transfer_syntaxes` lists: what arrives in it is inflated without a
+limit, so a few hundred kilobytes sent could take gigabytes of memory. A caller that offers nothing else is refused.
+For the same reason `scu get`, `scu move`, searches and status checks don't ask for it, and a system that answers in
+it unasked is hung up on. `scu store` still offers a deflated file the syntax it is in.
 
 - Pixel values and the SOP Instance UID are kept. An instance that can't be converted that way is left as it was.
 - The JPEG codecs keep only the `BitsStored` bits of each pixel. An instance that holds anything else in the other
@@ -222,8 +230,8 @@ A profile's archive is under `/api/profiles/{profile}/dicom/archive`, for the sa
 | `GET /studies/{study}`, `.../series/{series}` | A study with a page of its series; a series with a page of its instances |
 | `GET /instances/{instance}` | `{frames}`, 0 where there is no image |
 | `GET /instances/{instance}/tags` | `{lines, total, page}`: a page of its elements, a sequence's items set in |
-| `GET /instances/{instance}/image?frame=0` | The frame as a PNG (needs the `imaging` extra) |
-| `GET /instances/{instance}/file` | The file as it is kept |
+| `GET /instances/{instance}/image?frame=0` | The frame as a PNG (needs the `imaging` extra), of 40 million values at most |
+| `GET /instances/{instance}/file` | The file as it is kept, sent a piece at a time |
 | `GET /studies/{study}/zip`, `.../series/{series}/zip` | Its files, as `<series>/<instance>.dcm` |
 | `DELETE` on a study, series or instance | `{removed, failed}` |
 | `POST /transfer` | `{destination, study_uid}`, with `series_uid`, `move` and `overwrite` if wanted |
@@ -243,6 +251,9 @@ end is the last one. Each list is sorted by:
 Rows with no value come last either way. `total` counts the rows of the list, `all` every study whatever is searched
 for, and `left_out` the files that can't be listed. A page costs what the whole list does: the index is read and checked
 against the files each time.
+
+To draw a frame, only the file's header and that frame are read. A deflated file, and one whose pixels are not as
+long as its tags say, is read whole.
 
 A study, series or instance is named by its UID and nothing else: anything but digits and dots is refused, so no
 address is a wildcard. Deleting can't be undone. Deletes, copies and moves are logged with who, the profile and how

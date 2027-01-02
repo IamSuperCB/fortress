@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
 import { api } from '../../../api.ts'
+import { ended, joined, type Said } from '../../../dicom/archives/ended.ts'
 import { InstanceView } from '../../../dicom/archives/InstanceView.tsx'
 import { SeriesView } from '../../../dicom/archives/SeriesView.tsx'
 import {
@@ -8,6 +9,7 @@ import {
   NO_SEARCH,
   ROWS,
   sortedBy,
+  type Fail,
   type Place,
   type Search,
   type Table,
@@ -37,7 +39,7 @@ export function Archives({
   const [views, setViews] = useState<Record<string, View>>({})
   const [size, setSize] = useState(ROWS[0]!)
   // What was done, shown where it led to and gone on the way elsewhere.
-  const [said, setSaid] = useState<{ text: string; at: string }>()
+  const [said, setSaid] = useState<Said & { at: string }>()
   useEffect(() => setSaid((was) => (was?.at === here ? was : undefined)), [here])
   const profiles = useApiResource('profiles', () => api<{ names: string[] }>('profiles'))
   const others = (profiles.data?.names ?? []).filter((name) => name !== profile)
@@ -46,19 +48,36 @@ export function Archives({
   const shown = useRef(here)
   shown.current = here
   const up = useUp()
-  const [late, setLate] = useState(0)
+  // Rises when what is listed may be old, here or because of what was asked before the page was.
+  const [anew, setAnew] = useState(0)
+  const away = useSyncExternalStore(ended.subscribe, ended.count)
+  const late = anew + away
 
-  /** How the view at `from` says what it did and where that leads. Only a user still there is
-   * taken on: what ends later takes nobody back, and is said where they now are. */
+  // What ended while no page of this profile was there to hear it.
+  useEffect(() => {
+    const kept = ended.take(profile)
+    if (kept) setSaid({ ...kept, at: shown.current })
+  }, [profile, away])
+
+  /** What ends after the user has moved on takes nobody back: it is said where they now are, or
+   * on their next visit, and what is listed is read anew. */
+  function tellLate(next: Said) {
+    if (!up.current) return ended.keep(profile, next)
+    const at = shown.current
+    setSaid((was) => ({ ...joined(was?.at === at ? was : undefined, next), at }))
+    setAnew((was) => was + 1)
+  }
+
+  const fail: Fail = (text) => tellLate({ text, failed: true })
+
+  /** How the view at `from` says what it did and where that leads. */
   const tellFrom = (from: string): Tell => (text, at: Place) => {
-    if (!up.current) return
-    if (shown.current !== from) {
-      setSaid({ text, at: shown.current })
-      setLate((was) => was + 1)
-      return
-    }
-    setSaid({ text, at: address(at) })
-    window.location.hash = address(at)
+    if (!up.current || shown.current !== from) return tellLate({ text })
+    const next = address(at)
+    setSaid({ text, at: next })
+    // A view that stays reads again, also one made anew since it was asked from.
+    if (next === from) setAnew((was) => was + 1)
+    else window.location.hash = next
   }
 
   /** The list at an address: as it was left, else by this column. */
@@ -93,15 +112,17 @@ export function Archives({
     const tell = tellFrom(here)
     if (study && series && instance) {
       const list = table(here, 'tag')
-      const shown = { profile, study, series, uid: instance, tell, table: list }
+      const shown = { profile, study, series, uid: instance, tell, fail, table: list }
       return <InstanceView key={here} {...shown} />
     }
     if (study && series) {
-      const shown = { profile, study, uid: series, others, tell, table: table(here, 'number') }
+      const list = table(here, 'number')
+      const shown = { profile, study, uid: series, others, tell, fail, table: list }
       return <SeriesView key={here} {...shown} />
     }
     if (study) {
-      const shown = { profile, uid: study, others, tell, table: table(here, 'number') }
+      const list = table(here, 'number')
+      const shown = { profile, uid: study, others, tell, fail, table: list }
       return <StudyView key={here} {...shown} />
     }
     const studies = table(here, 'study_date', true)
@@ -112,7 +133,7 @@ export function Archives({
   return (
     <section>
       <h2>DICOM Archives of {profile}</h2>
-      {said?.at === here && <Notice>{said.text}</Notice>}
+      {said?.at === here && <Notice kind={said.failed ? 'error' : 'info'}>{said.text}</Notice>}
       {view()}
     </section>
   )

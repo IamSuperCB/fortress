@@ -10,15 +10,14 @@ import json
 import socket
 import ssl
 import tempfile
-import threading
 import time
 import uuid
-from collections import defaultdict
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 from iamsupercb import permissions
+from iamsupercb.turns import turn
 from iamsupercb.vendors.base import plain
 from iamsupercb.vendors.lutron.caseta.errors import (
     CasetaCertificateError,
@@ -29,9 +28,9 @@ from iamsupercb.vendors.lutron.caseta.errors import (
 
 #: The most that is read while one answer is waited for. All a large home holds is well under this.
 MAX_REPLY = 4 * 1024 * 1024
-
-#: One connection at a time to each hub.
-_turns: defaultdict[tuple[str, int], threading.Lock] = defaultdict(threading.Lock)
+#: How many `timeout`s one connection may take in all. A look or a change asks many things, and
+#: each answer has a `timeout` of its own.
+TIMEOUTS_IN_ALL = 3
 
 
 @functools.lru_cache(maxsize=8)
@@ -50,10 +49,11 @@ def _context(certificate: str, private_key: str, hub_ca: str) -> ssl.SSLContext:
 
 
 class Connection:
-    """An open connection to a hub."""
+    """An open connection to a hub, which answers nothing after the moment `until`."""
 
-    def __init__(self, secured: ssl.SSLSocket, name: str, timeout: float) -> None:
+    def __init__(self, secured: ssl.SSLSocket, name: str, timeout: float, until: float) -> None:
         self._socket, self._name, self._timeout = secured, name, timeout
+        self._until = until
         self._waiting = bytearray()
 
     def read(self, url: str) -> dict[str, Any]:
@@ -75,7 +75,7 @@ class Connection:
         }
         if body is not None:
             message["Body"] = body
-        deadline = time.monotonic() + self._timeout
+        deadline = min(time.monotonic() + self._timeout, self._until)
         self._socket.settimeout(self._left(deadline))
         self._socket.sendall(json.dumps(message).encode() + b"\r\n")
         header, reply = self._answer(tag, deadline)
@@ -150,40 +150,68 @@ class SmartHub:
     def __str__(self) -> str:
         return f"{self.host}:{self.port}"
 
+    @property
+    def identity(self) -> tuple[str, ...]:
+        """What tells one hub, as one pairing reaches it, from another."""
+        return (str(self), *self._pems)
+
+    @contextlib.contextmanager
+    def turn(self) -> Iterator[None]:
+        """The hub to oneself.
+
+        Raises:
+            CasetaError: too much is asked of it at once.
+        """
+        with turn((self.host, self.port), self.timeout, self._too_busy):
+            yield
+
     @contextlib.contextmanager
     def connection(self) -> Iterator[Connection]:
-        """A connection for one operation, which has the hub to itself until it is done.
+        """A connection for one operation, which has the hub to itself until it is done, and
+        `TIMEOUTS_IN_ALL` times `timeout` at most.
 
         Raises:
             CasetaCertificateError: what answered is not the hub; nothing was sent to it.
-            CasetaError: the hub can't be reached, or what it was told is no longer good.
+            CasetaError: the hub can't be reached, what it was told is no longer good, or too much
+                is asked of it at once.
         """
+        with self.turn(), self.opened() as connection:
+            yield connection
+
+    @contextlib.contextmanager
+    def opened(self) -> Iterator[Connection]:
+        """A connection, for one who has the turn already: see `connection`."""
         context = self._context()
-        with _turns[(self.host, self.port)]:
-            try:
-                with (
-                    socket.create_connection((self.host, self.port), self.timeout) as raw,
-                    context.wrap_socket(raw) as secured,
-                ):
-                    yield Connection(secured, str(self), self.timeout)
-            except ssl.SSLCertVerificationError:
-                raise CasetaCertificateError(
-                    f"what answers at {self} is not the hub that was paired, so nothing was sent "
-                    "to it: if the hub was reset or replaced, pair it again"
-                ) from None
-            except ssl.SSLError as error:
-                raise CasetaError(
-                    f"the Caséta hub at {self} would not make a secure connection "
-                    f"({error.reason}): if it was reset, pair it again"
-                ) from None
-            except TimeoutError:
-                raise CasetaError(
-                    f"the Caséta hub at {self} did not answer in {self.timeout} seconds"
-                ) from None
-            # `UnicodeError`: a name such as `a..b` can't be looked up at all.
-            except (OSError, UnicodeError) as error:
-                reason = getattr(error, "strerror", None) or type(error).__name__
-                raise CasetaError(f"the Caséta hub at {self} can't be reached: {reason}") from None
+        in_all = TIMEOUTS_IN_ALL * self.timeout
+        until = time.monotonic() + in_all
+        try:
+            with (
+                socket.create_connection((self.host, self.port), self.timeout) as raw,
+                context.wrap_socket(raw) as secured,
+            ):
+                yield Connection(secured, str(self), self.timeout, until)
+        except ssl.SSLCertVerificationError:
+            raise CasetaCertificateError(
+                f"what answers at {self} is not the hub that was paired, so nothing was sent "
+                "to it: if the hub was reset or replaced, pair it again"
+            ) from None
+        except ssl.SSLError as error:
+            raise CasetaError(
+                f"the Caséta hub at {self} would not make a secure connection "
+                f"({error.reason}): if it was reset, pair it again"
+            ) from None
+        except TimeoutError:
+            slow = f"did not answer in {self.timeout} seconds"
+            if time.monotonic() >= until:
+                slow = f"did not finish answering in {in_all} seconds"
+            raise CasetaError(f"the Caséta hub at {self} {slow}") from None
+        # `UnicodeError`: a name such as `a..b` can't be looked up at all.
+        except (OSError, UnicodeError) as error:
+            reason = getattr(error, "strerror", None) or type(error).__name__
+            raise CasetaError(f"the Caséta hub at {self} can't be reached: {reason}") from None
+
+    def _too_busy(self) -> CasetaError:
+        return CasetaError(f"the Caséta hub at {self} is busy with other requests: try again")
 
     def _context(self) -> ssl.SSLContext:
         try:

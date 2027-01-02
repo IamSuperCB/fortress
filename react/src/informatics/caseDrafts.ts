@@ -1,10 +1,12 @@
 /** Teaching cases being written. They hold patient identifiers, so they are kept in memory while
  * the app is open and never in the browser's storage: leaving the page loses nothing, and what
  * would lose them, such as closing the tab, is asked about first. */
-import type { CaseValues } from './teaching.ts'
+import { differing, type CaseValues } from './teaching.ts'
 
 export interface CaseDraft {
   values: CaseValues
+  /** The case as it was when typing began: what has changed in it since is not in `values`. */
+  from: CaseValues
   /** On its way to the server, so nothing is to be typed meanwhile. */
   saving: boolean
 }
@@ -44,11 +46,21 @@ export function createCaseDrafts() {
       return () => listeners.delete(listener)
     },
 
-    /** Keep what is typed, unless it is what was there to begin with. */
+    /** Keep what is typed, unless it is what was there to begin with, or is there now. */
     type(key: string, values: CaseValues, initial: CaseValues) {
-      const names = Object.keys(initial) as (keyof CaseValues)[]
-      const same = names.every((name) => values[name] === initial[name])
-      put(key, same ? undefined : { values, saving: false })
+      const from = drafts.get(key)?.from ?? initial
+      const same = !differing(values, initial).length || !differing(values, from).length
+      put(key, same ? undefined : { values, from, saving: false })
+    },
+
+    /** Carry what was typed over to the case as it is now. A field left alone takes the case's. */
+    rebase(key: string, current: CaseValues) {
+      const draft = drafts.get(key)
+      if (!draft) return
+      const values = { ...current }
+      for (const name of differing(draft.from, draft.values)) values[name] = draft.values[name]
+      const same = !differing(values, current).length
+      put(key, same ? undefined : { values, from: current, saving: false })
     },
 
     /** Send what is typed, which is dropped once the server has it, page or no page. */
@@ -67,6 +79,17 @@ export function createCaseDrafts() {
     },
 
     forget: (key: string) => put(key),
+
+    /** Drop what was typed into cases of a profile that are not among these. Says how many. A
+     * case being added is not one of them, and one being saved is left to its answer. */
+    forgetGone(user: string, profile: string, cases: Set<string>): number {
+      const gone = keysOf(user).filter((key) => {
+        const [, of, what] = JSON.parse(key)
+        return of === profile && what !== 'add' && !cases.has(what) && !drafts.get(key)!.saving
+      })
+      for (const key of gone) put(key)
+      return gone.length
+    },
 
     /** Whether anyone, or this user, has typed what is not saved. */
     any: (user?: string) => (user === undefined ? drafts.size : keysOf(user).length) > 0,

@@ -8,9 +8,3 @@ export interface Connection {
   bridge_id: string
   paired: boolean
 }
-
-export interface Reach {
-  vendor: string
-  reachable: boolean
-  detail: string
-}

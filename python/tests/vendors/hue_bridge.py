@@ -5,6 +5,7 @@ import hashlib
 import json
 import ssl
 import threading
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -104,6 +105,8 @@ class StandIn:
     #: Answers given first, in order: a status and a body, as bytes or as what JSON holds. With
     #: status 0 the bytes are sent as they are, in place of an answer in HTTP.
     scripted: list[tuple[int, object]] = field(default_factory=list)
+    #: Seconds before each byte of an answer, which then comes one at a time.
+    drip: float = 0
     resources: dict[str, dict[str, Any]] = field(default_factory=house)
 
     def changes(self) -> list[tuple[str, Any]]:
@@ -201,13 +204,21 @@ def stand_in(folder: Path) -> Iterator[StandIn]:
             status, answer = bridge.answer(asked)
             data = answer if isinstance(answer, bytes) else json.dumps(answer).encode()
             if not status:
-                self.wfile.write(data)
+                self._send(data)
                 return
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
-            self.wfile.write(data)
+            self._send(data)
+
+        def _send(self, data: bytes) -> None:
+            if not bridge.drip:
+                self.wfile.write(data)
+                return
+            for byte in data:
+                time.sleep(bridge.drip)
+                self.wfile.write(bytes([byte]))
 
         do_GET = do_POST = do_PUT = _handle
 

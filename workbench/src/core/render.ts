@@ -10,6 +10,8 @@ export type Status = 'idle' | 'running' | 'passed' | 'failed'
 export interface ServerView {
   state: 'stopped' | 'starting' | 'running' | 'stopping' | 'other'
   url: string
+  /** It serves `/docs`, which it does only when it listens on loopback. */
+  docs: boolean
   /** Started by this window, and so stopped by it. */
   ours: boolean
   /** Why it is `other`. */
@@ -83,7 +85,7 @@ const STATES: Record<ServerView['state'], string> = {
 }
 
 function serverSection({ app, server }: AppView): string {
-  const { state, url, ours, why, hasLog } = server
+  const { state, url, docs, ours, why, hasLog } = server
   const running = state === 'running'
   const said = [
     STATES[state],
@@ -104,9 +106,10 @@ function serverSection({ app, server }: AppView): string {
     button(act('restart'), 'Restart', { icon: 'debug-restart', disabled: !ours || !running }) +
     `</div><div class="actions">` +
     button(act('web'), 'Open', { icon: 'globe', disabled: !running, quiet: true }) +
-    button(act('docs'), 'API docs', { icon: 'book', disabled: !running, quiet: true }) +
+    button(act('docs'), 'API docs', { icon: 'book', disabled: !running || !docs, quiet: true }) +
     button(act('log'), 'Log', { icon: 'output', disabled: !hasLog, quiet: true }) +
-    `</div>`
+    `</div>` +
+    (running && !docs ? '<p class="muted">API docs are off: the server is not on loopback.</p>' : '')
   )
 }
 

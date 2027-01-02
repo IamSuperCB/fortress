@@ -103,9 +103,28 @@ python_ready() {
 }
 get_python_deps() { (cd "$root/python" && run uv sync --locked); }
 
-# `npm ls` rather than file times: a version bump rewrites the lockfile without changing
-# what has to be installed.
-npm_ready() { (cd "$root/$project" && npm ls --depth=0 >/dev/null 2>&1); }
+# Whether what npm records as installed is what the lockfile asks for. An optional package for
+# another system is not installed, and the project's own version is not compared: a version bump
+# rewrites it without changing what has to be installed.
+readonly LOCK_INSTALLED='
+  const { readFileSync } = require("node:fs")
+  const packages = (file) => JSON.parse(readFileSync(file)).packages
+  const wanted = packages("package-lock.json")
+  const there = packages("node_modules/.package-lock.json")
+  delete wanted[""]
+  const same =
+    Object.entries(there).every(([name, each]) => wanted[name]?.version === each.version) &&
+    Object.entries(wanted).every(([name, each]) => each.optional || name in there)
+  process.exit(same ? 0 : 1)
+'
+# Both: `npm ls` takes any version `package.json` allows, so it misses an upgrade that only the
+# lockfile records; the comparison doesn't see a package that was deleted from `node_modules`.
+npm_ready() {
+  (
+    cd "$root/$project" && npm ls --depth=0 >/dev/null 2>&1 &&
+      node -e "$LOCK_INSTALLED" >/dev/null 2>&1
+  )
+}
 get_npm_deps() { (cd "$root/$project" && run npm ci); }
 
 need git has_git get_git

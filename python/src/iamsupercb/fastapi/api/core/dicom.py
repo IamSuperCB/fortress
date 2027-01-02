@@ -4,16 +4,16 @@ command line makes, and no answer holds a server path."""
 from collections.abc import Callable
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict
+from fastapi import APIRouter, HTTPException, Query, Request
 
 from iamsupercb.dicom.remote import AllowedCaller, Destination
 from iamsupercb.dicom.repo.factory import RepoType
 from iamsupercb.dicom.scp import ae_titles
 from iamsupercb.dicom.scp.service import ScpStatus, restarts_listener
 from iamsupercb.dicom.scp.settings import AeTitle, ScpSettings, load_scp_settings
+from iamsupercb.fastapi.api.body import RequestBody
 from iamsupercb.fastapi.api.dicom import answered
-from iamsupercb.fastapi.auth.dependencies import require_auth
+from iamsupercb.fastapi.auth.dependencies import Who
 from iamsupercb.fastapi.auth.principal import Principal
 from iamsupercb.log import get_logger
 
@@ -23,16 +23,8 @@ _TLS_FILES = ("tls_certfile", "tls_keyfile", "tls_cafile")
 logger = get_logger(__name__)
 router = APIRouter()
 
-Who = Annotated[Principal, Depends(require_auth)]
 
-
-class _Body(BaseModel):
-    """A request body, which holds nothing unexpected."""
-
-    model_config = ConfigDict(extra="forbid")
-
-
-class SettingsChange(_Body):
+class SettingsChange(RequestBody):
     """The settings to change: what is left out stays."""
 
     enabled: bool | None = None
@@ -47,19 +39,27 @@ class SettingsChange(_Body):
     min_free_mb: int | None = None
 
 
-class NewAeTitle(AeTitle):
+class NewAeTitle(AeTitle, RequestBody):
     """An AE title to add."""
 
     ae_title: str
 
 
-class ServedProfile(_Body):
+class NewCaller(AllowedCaller, RequestBody):
+    """A caller to accept."""
+
+
+class NewDestination(Destination, RequestBody):
+    """Somewhere C-MOVE may send."""
+
+
+class ServedProfile(RequestBody):
     """The profile an AE title is to serve."""
 
     profile: str
 
 
-class AnyCaller(_Body):
+class AnyCaller(RequestBody):
     """Whether anyone who can reach the port may use an AE title."""
 
     allow: bool
@@ -172,7 +172,7 @@ def remove_title(request: Request, who: Who, ae_title: str) -> None:
 
 
 @router.post("/scp/ae-titles/{ae_title}/callers")
-def add_caller(request: Request, who: Who, ae_title: str, body: AllowedCaller) -> dict[str, Any]:
+def add_caller(request: Request, who: Who, ae_title: str, body: NewCaller) -> dict[str, Any]:
     """Let a caller use an AE title."""
     _, after = _change(
         request,
@@ -217,7 +217,9 @@ def allow_any_caller(request: Request, who: Who, ae_title: str, body: AnyCaller)
 
 
 @router.post("/scp/ae-titles/{ae_title}/destinations")
-def add_destination(request: Request, who: Who, ae_title: str, body: Destination) -> dict[str, Any]:
+def add_destination(
+    request: Request, who: Who, ae_title: str, body: NewDestination
+) -> dict[str, Any]:
     """Let C-MOVE send somewhere."""
     _, after = _change(
         request,

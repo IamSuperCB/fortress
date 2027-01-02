@@ -10,8 +10,7 @@ from pydantic import BaseModel
 
 from iamsupercb.dicom.connection import Reach, check_connection
 from iamsupercb.fastapi.api.profiles.informatics import studies, teaching, worklists
-from iamsupercb.fastapi.api.profiles.scope import Profile, profile_folder
-from iamsupercb.fastapi.api.profiles.vendors.common import readable_settings
+from iamsupercb.fastapi.api.profiles.scope import Profile, profile_folder, readable_settings
 from iamsupercb.informatics.settings import InformaticsSettings
 
 # The profile must be there, also for a route that asks nothing of it.

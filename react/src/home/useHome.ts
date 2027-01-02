@@ -2,11 +2,19 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { api, messageOf } from '../api.ts'
+import { session } from '../auth.ts'
 import { useApiResource, type Resource } from '../useApiResource.ts'
 import { inTurn, merged } from './changes.ts'
 import type { Change, Hub } from './types.ts'
 
 const AGAIN_MS = 5000
+
+// One for the whole app: a page left and come back to must not get ahead of what it asked before.
+const send = inTurn()
+// What waits was asked by whoever is leaving, and is not to be sent as whoever comes next.
+session.subscribe(() => {
+  if (!session.get().tokens) send.forget()
+})
 
 export type Kind = 'rooms' | 'lights' | 'fans' | 'shades'
 
@@ -62,7 +70,6 @@ export function useHome(profile: string, vendor: string): HomeState {
   const unanswered = useRef(0)
   const [asked, setAsked] = useState<Record<string, Asked>>({})
   const [problems, setProblems] = useState<Record<string, string>>({})
-  const [send] = useState(inTurn)
   const answer = useApiResource(`home:${profile}:${vendor}`, async (): Promise<Answer> => {
     const request = ++sent.current
     unanswered.current += 1
@@ -83,6 +90,21 @@ export function useHome(profile: string, vendor: string): HomeState {
     return () => clearInterval(timer)
   }, [again])
 
+  /** The hub's name in the queue, which every profile and page shares. */
+  const at = (vendor: string) => JSON.stringify([profile, vendor])
+
+  /** What a change to this reaches, as far as the hub has told: a room is its lights too. */
+  function reached(thing: string): string[] {
+    const room = answer.data?.hub.rooms.find((each) => thing === `rooms/${each.id}`)
+    return [thing, ...(room?.lights.map((light) => `lights/${light.id}`) ?? [])]
+  }
+
+  /** A room's scene reaches that room and its lights, and one of the whole home anything. */
+  function reachedByScene(id: string): string[] | null {
+    const room = answer.data?.hub.rooms.find((each) => each.scenes.some((own) => own.id === id))
+    return room ? [`scenes/${id}`, ...reached(`rooms/${room.id}`)] : null
+  }
+
   const said = (card: string, problem: string) =>
     setProblems((was) => ({ ...was, [card]: problem }))
 
@@ -101,8 +123,10 @@ export function useHome(profile: string, vendor: string): HomeState {
     said(card, '')
     const [name, ident] = CHANGED[kind]
     const params = { profile, vendor, [ident]: id }
+    const thing = `${kind}/${id}`
+    const target = { hub: at(vendor), thing, reaches: reached(thing) }
     try {
-      if (!(await send(key, change, (body) => api(name, { params, body })))) return
+      await send(target, change, (body) => api(name, { params, body }))
       const until = sent.current
       // Not there any more if the shade was stopped meanwhile.
       setAsked((was) => (was[key] ? { ...was, [key]: { change: was[key].change, until } } : was))
@@ -116,7 +140,7 @@ export function useHome(profile: string, vendor: string): HomeState {
   async function stopping(vendor: string, id: string, card: string) {
     const key = `${vendor}/shades/${id}`
     // A position not yet sent is not sent, and the hub says where the shade stopped.
-    send.drop(key)
+    send.drop({ hub: at(vendor), thing: `shades/${id}` })
     setAsked(({ [key]: _stopped, ...rest }) => rest)
     said(card, '')
     try {
@@ -129,8 +153,10 @@ export function useHome(profile: string, vendor: string): HomeState {
 
   async function recall(vendor: string, id: string, card: string) {
     said(card, '')
+    const target = { hub: at(vendor), thing: `scenes/${id}`, reaches: reachedByScene(id) }
     try {
-      await api('homeScene', { params: { profile, vendor, scene_id: id } })
+      // After what was asked of its lights before it, which would otherwise undo it.
+      await send(target, {}, () => api('homeScene', { params: { profile, vendor, scene_id: id } }))
     } catch (error) {
       said(card, messageOf(error))
     }

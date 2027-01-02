@@ -55,5 +55,8 @@ on, but only the server's own account may launch as another PACS user than thems
 
 ## Over the web
 
-Settings, folders and documents can be read over the web only by the server's own account, signed in with its
-password. Others get `403`, and can still list the profiles and see which system the server runs on.
+The server's settings, the folders and the documents can be read over the web only by the server's own account,
+signed in with its password. Others get `403`. Everyone signed in can list the profiles, see which system the server
+runs on, and read how a profile's Informatics archive and vendors are connected to: hosts, ports and titles, never a
+key or a secret. Sectra's `unseal` needs no sign-in at all: see
+[why](../iamsupercb/vendors/README.md#the-route-without-sign-in).

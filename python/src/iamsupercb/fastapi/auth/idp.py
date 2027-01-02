@@ -59,23 +59,22 @@ class IdentityProvider:
         logger.info("signed in: %s", principal.subject)
         return self.tokens.issue_pair(principal)
 
-    def password_sign_in(self, password: str) -> TokenPair:
+    def password_sign_in(self, password: str, address: str = "") -> TokenPair:
         """Sign in as the account the server runs as."""
         username = os_user.server_account()
         if username is None or not os_user.info(True).available:
             raise MethodUnavailable
-        self.lockout.begin()
+        self.lockout.begin(address)
         if not os_user.authenticate(username, password):
             logger.info("a password was refused")
             raise SignInFailed
-        self.lockout.succeeded()
+        self.lockout.succeeded(address)
         return self._signed_in(os_user.principal(username))
 
-    def key_challenge(self, key_id: str) -> ed25519.Challenge:
+    def key_challenge(self, key_id: str, address: str = "") -> ed25519.Challenge:
         """Something for the holder of a key to sign."""
-        return ed25519.start_challenge(
-            key_id, self.issuer, self._challenges, self.settings.challenge_ttl_seconds
-        )
+        seconds = self.settings.challenge_ttl_seconds
+        return ed25519.start_challenge(key_id, self.issuer, self._challenges, seconds, address)
 
     def key_sign_in(self, challenge_id: str, signature: str) -> TokenPair:
         """Sign in with a signed challenge."""
@@ -84,10 +83,10 @@ class IdentityProvider:
             raise SignInFailed
         return self._signed_in(principal)
 
-    def one_time_code(self, principal: Principal) -> tuple[str, str]:
+    def one_time_code(self, principal: Principal, address: str = "") -> tuple[str, str]:
         """A code to trade once for tokens, and the value its browser's cookie must bring."""
         code, browser = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-        self._codes.put(code, (principal, browser), CODE_SECONDS)
+        self._codes.put(code, (principal, browser), CODE_SECONDS, address)
         return code, browser
 
     def redeem(self, code: str, browser: str | None) -> TokenPair:

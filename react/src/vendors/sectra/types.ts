@@ -9,13 +9,6 @@ export interface Connection {
   timeout: number
 }
 
-export interface Reach {
-  vendor: string
-  reachable: boolean
-  status_code: number | null
-  detail: string
-}
-
 /** What a sealed query held. The values are patient identifiers. */
 export interface Unsealed {
   parameters: Record<string, string>

@@ -93,6 +93,20 @@ def _explain(association: "Association", remote: Remote) -> DicomError:
     )
 
 
+def _deflated_unasked(association: "Association") -> bool:
+    """Whether a context was accepted in a deflated syntax that was not offered for it. The
+    network library takes whatever the other side names, offered or not."""
+    offered = {
+        context.context_id: context.transfer_syntax
+        for context in association.requestor.requested_contexts
+    }
+    return any(
+        uid.is_transfer_syntax and uid.is_deflated and uid not in offered[context.context_id]
+        for context in association.accepted_contexts
+        for uid in context.transfer_syntax
+    )
+
+
 @contextlib.contextmanager
 def open_association(
     settings: ScuSettings,
@@ -102,8 +116,20 @@ def open_association(
     **options: Any,
 ) -> Iterator["Association"]:
     """An association with a remote, released when the block ends."""
-    from pynetdicom import AE
+    from pynetdicom import AE, evt
+    from pynetdicom.association import Association
 
+    unasked = []
+
+    def check_the_answer(event: Any) -> None:
+        if _deflated_unasked(event.assoc):
+            unasked.append(True)
+            # The class's own: in a handler the instance's does not wait, and what the other side
+            # sends would be served meanwhile.
+            Association.abort(event.assoc)
+
+    # Run before the association starts to serve what comes on it.
+    handlers = [*options.pop("evt_handlers", []), (evt.EVT_ESTABLISHED, check_the_answer)]
     quiet()
     entity = AE(ae_title=validate_ae_title(calling or settings.ae_title))
     for name in ("acse_timeout", "dimse_timeout", "network_timeout", "connection_timeout"):
@@ -120,10 +146,15 @@ def open_association(
             contexts,
             ae_title=remote.ae_title,
             max_pdu=settings.max_pdu_length,
+            evt_handlers=handlers,
             **options,
         )
     except (OSError, ValueError, RuntimeError):  # a host that can't be a host, and the like
         raise DicomError(f"no association with {remote}: that address can't be used") from None
+    if unasked:
+        raise DicomError(
+            f"{remote} accepted a deflated syntax that was not offered, so nothing was asked of it"
+        )
     if not association.is_established:
         raise _explain(association, remote)
     try:

@@ -2,8 +2,9 @@
 
 One file per teaching file, `<profile>/ephemeral/informatics/teaching/<id>.json`, private to the
 server's account: a case holds patient identifiers. Everyone may read every teaching file; only
-its owner (the `owner` the API passes, the signed-in subject) may change it. Deleting or
-resetting the profile removes them; cloning it does not copy them.
+its owner (the `owner` the API passes, the signed-in subject) may change it. Whoever the caller
+says may delete any, which the API says of the server's account, may remove another's whole.
+Deleting or resetting the profile removes them; cloning it does not copy them.
 
 A case is what a launch needs (a patient and/or an accession, not a PACS user: each reader launches
 as themselves) and what makes it worth teaching from. The write-up is meant to be free of patient
@@ -100,6 +101,11 @@ class TeachingForbiddenError(TeachingError):
     """Only the owner of a teaching file may change it."""
 
 
+class TeachingStorageError(TeachingError):
+    """A teaching file is damaged, or can't be moved, read or saved: nothing the caller can put
+    right."""
+
+
 class CaseFields(BaseModel):
     """What the author of a case says about it. A blank field is None."""
 
@@ -145,7 +151,9 @@ def _directory(profile: str | None) -> Path:
     try:
         return _store.directory("teaching", profile)
     except OSError as error:
-        raise TeachingError(f"Could not move the teaching files here: {error.strerror}") from None
+        raise TeachingStorageError(
+            f"Could not move the teaching files here: {error.strerror}"
+        ) from None
 
 
 def _path(file_id: str, profile: str | None) -> Path:
@@ -162,13 +170,13 @@ def _read(file_id: str, profile: str | None) -> TeachingFile:
     except FileNotFoundError:
         raise TeachingNotFoundError("No such teaching file.") from None
     except OSError as error:
-        raise TeachingError(f"Could not read the teaching file: {error.strerror}") from None
+        raise TeachingStorageError(f"Could not read the teaching file: {error.strerror}") from None
     try:
         document = TeachingFile.model_validate_json(data)
     except ValidationError:  # its text would quote identifiers, so it is not passed on
         document = None
     if document is None or document.id != file_id:
-        raise TeachingError(f"Could not read the teaching file: {path.name} is damaged.")
+        raise TeachingStorageError(f"Could not read the teaching file: {path.name} is damaged.")
     return document
 
 
@@ -192,7 +200,7 @@ def _changing(profile: str | None) -> Iterator[None]:
         with _store.changing(_directory(profile)):
             yield
     except OSError as error:
-        raise TeachingError(f"Could not save the teaching file: {error.strerror}") from None
+        raise TeachingStorageError(f"Could not save the teaching file: {error.strerror}") from None
 
 
 def _line(field: str, value: str | None, limit: int) -> str | None:
@@ -235,14 +243,6 @@ def _tags(values: list[str]) -> list[str]:
     return list(tags.values())
 
 
-def _identifier(field: str, value: str | None) -> str | None:
-    cleaned = (value or "").strip()
-    problem = _store.identifier_problem(cleaned)
-    if problem:
-        raise TeachingError(f"{field}: {problem}")
-    return cleaned or None
-
-
 def _cleaned(fields: CaseFields) -> CaseFields:
     """The fields as they are kept, or TeachingError saying which is unusable."""
     given = fields.model_dump()
@@ -255,7 +255,10 @@ def _cleaned(fields: CaseFields) -> CaseFields:
         tags=_tags(given["tags"]),
         **{field: _choice(field, given[field]) for field in CHOICES},
         **{field: _text(field, given[field]) for field in TEXT_FIELDS},
-        **{field: _identifier(field, given[field]) for field in IDENTIFIER_FIELDS},
+        **{
+            field: _store.identifier(field, given[field], TeachingError)
+            for field in IDENTIFIER_FIELDS
+        },
     )
     if not (cleaned.patient_id or cleaned.accession_number):
         raise TeachingError("Give a patient_id or an accession_number.")
@@ -308,15 +311,20 @@ def create_file(owner: str, author: str, name: str, profile: str | None = None) 
     return document
 
 
-def delete_file(owner: str, file_id: str, profile: str | None = None) -> None:
-    """Delete a teaching file and its cases.
+def delete_file(
+    owner: str, file_id: str, profile: str | None = None, *, any_owner: bool = False
+) -> None:
+    """Delete a teaching file and its cases. With `any_owner` it may be another's.
 
     Raises:
         TeachingNotFoundError: If there is no such teaching file.
-        TeachingForbiddenError: If `owner` is not its owner.
+        TeachingForbiddenError: If `owner` is not its owner, and `any_owner` is not given.
     """
     with _changing(profile):
-        _owned(owner, file_id, profile)
+        if any_owner:
+            _read(file_id, profile)  # it has to be one
+        else:
+            _owned(owner, file_id, profile)
         _path(file_id, profile).unlink()
 
 

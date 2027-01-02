@@ -1,11 +1,13 @@
 """One user's view of the notes in one location."""
 
 import contextlib
+import errno
 import hashlib
 import json
 import os
 import re
 import secrets
+import shutil
 import stat
 import time
 from collections.abc import Callable, Iterator
@@ -264,8 +266,15 @@ class Notes:
         if creator is not None and creator != self.user.subject:
             raise NoteForbiddenError("only the note's creator can do that")
 
-    def _make_folder(self, folder: Path) -> None:
-        """Make the folder a file goes in."""
+    def _make_folder(self, folder: Path, root: Path) -> None:
+        """Make the folder a file goes in. `root` is the notes folder that holds it, by name."""
+        # A link to a disk that isn't mounted: what is made there lands beside the disk, and is
+        # hidden by it later. `folder` has its links followed, so `root` is what shows them.
+        if any(part.is_symlink() and not part.exists() for part in (root, *root.parents)):
+            raise StorageError(
+                "the notes folder is a link to something that is not there, such as a disk "
+                "that is not mounted"
+            )
         if self.location.external:
             folder.mkdir(parents=True, exist_ok=True)
             return
@@ -280,17 +289,12 @@ class Notes:
         else:
             raise NoteNotFoundError("there are no notes here any more")
 
-    def _write(self, file: Path, data: bytes) -> None:
+    def _write(self, file: Path, data: bytes, visibility: str | None) -> None:
         """Replace a file whole."""
-        self._make_folder(file.parent)
+        self._make_folder(file.parent, self._root(visibility))
         if not self.location.external:
-            try:
-                with staged(file, data) as temp:
-                    temp.replace(file)
-            except StorageError as error:  # it names the file, which may say something private
-                if isinstance(cause := error.__cause__, OSError):
-                    raise StorageError(f"the note could not be written: {cause.strerror}") from None
-                raise StorageError("the data folder can't keep that file private") from None
+            with _private(file, data) as temp:
+                temp.replace(file)
             return
         # The owner's own folder: keep who may read a file, and let the umask rule a new one.
         temp = file.with_name(f".{secrets.token_hex(8)}.tmp")
@@ -356,7 +360,7 @@ class Notes:
             file = inside(self._root(visibility), parts, note_parts)
             shared = visibility == SHARED
             with self._claiming(self._owned_as(file)) if shared else contextlib.nullcontext():
-                self._write(file, data)
+                self._write(file, data, visibility)
             return self._note(path, visibility, file)
 
     def save(self, path: str, content: str, revision: str, visibility: str | None = None) -> Note:
@@ -367,7 +371,7 @@ class Notes:
             self._require_checkout(file)
             if _revision(read_inside(self._root(visibility), file, MAX_NOTE_BYTES)) != revision:
                 raise NoteConflictError("the note has changed since you read it")
-            self._write(file, data)
+            self._write(file, data, visibility)
             return self._note(path, visibility, file)
 
     def delete(self, path: str, visibility: str | None = None) -> None:
@@ -410,11 +414,11 @@ class Notes:
             new_pictures = _pictures_of(new_named)
             if os.path.lexists(new_named) or (new_pictures and os.path.lexists(new_pictures)):
                 raise NoteExistsError(f"there is a {visibility} note {path} already")
-            self._make_folder(new_named.parent)
+            self._make_folder(new_named.parent, new_root)
             shared = visibility == SHARED
             with self._claiming(self._owned_as(target)) if shared else contextlib.nullcontext():
-                named.replace(new_named)
-            if pictures and pictures.is_dir():
+                _move(named, new_named, pictures, new_pictures)
+            if pictures and pictures.is_dir():  # a move across filesystems has taken them
                 pictures.replace(new_pictures)
             locks.move(self.location.locks, file, target)
             if visibility == PRIVATE:  # only now that it is no longer there for others
@@ -446,7 +450,7 @@ class Notes:
                 number += 1
                 candidate = f"{stem}-{number}{suffix}"
             image = "/".join((*folders, assets, candidate))
-            self._write(inside(root, split(image), image_parts), data)
+            self._write(inside(root, split(image), image_parts), data, visibility)
         label = re.sub(r"([\[\]\\])", r"\\\1", stem)
         return f"![{label}]({quote(f'{assets}/{candidate}')})", image
 
@@ -492,6 +496,82 @@ class Notes:
                 raise NoteLockedError(f"the note is checked out by {lock.user}")
             locks.clear(self.location.locks, file)
             return self._note(path, visibility, file)
+
+
+@contextlib.contextmanager
+def _private(path: Path, data: bytes) -> Iterator[Path]:
+    """`staged`, whose failure doesn't name the file, which may say something private."""
+    try:
+        with staged(path, data) as temp:
+            yield temp
+    except StorageError as error:
+        if isinstance(cause := error.__cause__, OSError):
+            raise StorageError(f"the note could not be written: {cause.strerror}") from None
+        raise StorageError("the data folder can't keep that file private") from None
+
+
+def _copy(source: Path, target: Path) -> None:
+    """Copy a file, a link or a folder to a name that is free, keeping each file's date."""
+    if source.is_symlink():
+        target.symlink_to(os.readlink(source))
+    elif source.is_dir():
+        target.mkdir(mode=0o700)
+        for entry in source.iterdir():
+            _copy(entry, target / entry.name)
+    elif source.is_file():
+        found = source.stat()
+        with _private(target, source.read_bytes()) as temp:
+            os.utime(temp, ns=(found.st_atime_ns, found.st_mtime_ns))
+            temp.replace(target)
+    else:  # reading a pipe would never end
+        raise StorageError("a pipe or a device can't be moved to another filesystem")
+
+
+def _discard(path: Path) -> None:
+    """Remove a copy that is not to stay, if it is there."""
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path, ignore_errors=True)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def _copy_whole(source: Path, target: Path) -> None:
+    """Copy to a name that is free, which holds nothing until it holds all of `source`."""
+    temp = target.with_name(f".{secrets.token_hex(8)}.tmp")
+    try:
+        _copy(source, temp)
+        temp.replace(target)
+    finally:
+        _discard(temp)  # only there still if the copy failed
+
+
+def _move(note: Path, new_note: Path, pictures: Path | None, new_pictures: Path | None) -> None:
+    """Move a note to a name that is free. No rename reaches another filesystem: there the note and
+    its pictures are both copied before either original is removed, so that a full disk leaves them
+    together where they were. Otherwise the pictures are the caller's to move."""
+    try:
+        note.replace(new_note)
+        return
+    except OSError as error:
+        if error.errno != errno.EXDEV:
+            raise
+    carried = pictures if pictures and pictures.is_dir() else None
+    copies: list[Path] = []
+    try:
+        _copy_whole(note, new_note)
+        copies.append(new_note)
+        if carried:
+            _copy_whole(carried, new_pictures)
+            copies.append(new_pictures)
+        note.unlink()
+    except BaseException:
+        for copy in copies:
+            _discard(copy)
+        raise
+    if carried and carried.is_symlink():
+        carried.unlink()
+    elif carried:
+        shutil.rmtree(carried)  # should this stop halfway, the whole copy stays
 
 
 def _sorted(found: list[NoteInfo]) -> list[NoteInfo]:

@@ -14,8 +14,12 @@ import {
   caseLaunch,
   caseRows,
   caseValues,
+  CHANGED_SINCE,
   confirmDeleteFile,
   confirmRemoveCase,
+  differing,
+  DISCARD_CASE,
+  droppedCases,
   EMPTY_CASE,
   filterRows,
   NO_FILTERS,
@@ -88,6 +92,18 @@ export function Teaching({
   const [byForm, setByForm] = useState(false)
   const viewer = useViewerLaunch(profile)
   const { busy, problem, run, clear } = useAction(() => {})
+  /** Cases that were being changed and have gone, whose typing went with them. */
+  const [dropped, setDropped] = useState(0)
+
+  // Typing into a case removed elsewhere could be neither opened nor dropped.
+  const read = library.waiting ? undefined : library.data
+  useEffect(() => {
+    // A file that can't be read for now is not gone.
+    if (!read || read.unreadable > 0) return
+    const cases = new Set(caseRows(read.files, '').map((row) => row.entry.id))
+    const gone = caseDrafts.forgetGone(user, profile, cases)
+    if (gone) setDropped(gone)
+  }, [read, user, profile])
 
   // The question holds the page still, so it waits until the new case and the emptied fields
   // have been painted. Leaving the page drops it.
@@ -109,6 +125,7 @@ export function Teaching({
     setOpenId(id)
     // Back to the typing, where some is kept.
     setEditing(caseDrafts.get(editKey(id)) !== undefined)
+    setDropped(0)
     clear()
     viewer.dismiss()
   }
@@ -117,6 +134,7 @@ export function Teaching({
    * elsewhere. Says whether the change was made. */
   async function change(action: () => Promise<unknown>, fromForm = false) {
     viewer.dismiss()
+    setDropped(0)
     setByForm(fromForm)
     const done = await run(action)
     library.reload()
@@ -151,8 +169,21 @@ export function Teaching({
 
   async function save(row: CaseRow, values: CaseValues) {
     const params = { profile, file_id: row.file.id, case_id: row.entry.id }
-    const send = () => api('informaticsCaseChange', { params, body: caseBody(values) })
-    const done = await change(() => caseDrafts.save(editKey(row.entry.id), send), true)
+    const key = editKey(row.entry.id)
+    // What the form was filled from, as far as this page has read it.
+    const from = caseDrafts.get(key)?.from ?? caseValues(row.entry)
+    const send = async () => {
+      // It may have been changed since: in another tab, or from another machine.
+      const now = await api<TeachingLibrary>('informaticsTeaching', { params: { profile } })
+      const found = caseRows(now.files, '').find((each) => each.entry.id === row.entry.id)
+      if (found) {
+        const current = caseValues(found.entry)
+        const changed = differing(from, current).length && differing(values, current).length
+        if (changed) throw new Error(CHANGED_SINCE)
+      }
+      await api('informaticsCaseChange', { params, body: caseBody(values) })
+    }
+    const done = await change(() => caseDrafts.save(key, send), true)
     if (done) setEditing(false)
   }
 
@@ -188,6 +219,7 @@ export function Teaching({
           </Notice>
         )}
         {!beside && problem && <Notice kind="error">{problem}</Notice>}
+        {dropped > 0 && <Notice kind="warning">{droppedCases(dropped)}</Notice>}
         {launches && <ViewerControls viewer={viewer} />}
         {open &&
           (editing && open.file.mine ? (
@@ -257,7 +289,7 @@ export function Teaching({
                   Create file
                 </button>
               </form>
-              {file?.mine && (
+              {file?.deletable && (
                 <button className="danger" disabled={busy} onClick={() => deleteFile(file)}>
                   Delete file
                 </button>
@@ -309,7 +341,26 @@ export function Teaching({
               Add a case
             </Toggle>
           )}
-          {file && !file.mine && <p>Only {file.author} can change this teaching file.</p>}
+          {file && !file.mine && (
+            <p>
+              Only {file.author} can change this teaching file.
+              {file.deletable && ' You can delete it under Manage files.'}
+            </p>
+          )}
+          {/* With no file of their own, the form and its Cancel are nowhere to be found. */}
+          {caseDrafts.get(addKey) && !files.some((each) => each.mine) && (
+            <Notice kind="warning">
+              What you typed into a new case is still here, with no teaching file of yours for it
+              to go into. Create one under Manage files, or{' '}
+              <button
+                type="button"
+                onClick={() => window.confirm(DISCARD_CASE) && caseDrafts.forget(addKey)}
+              >
+                drop it
+              </button>
+              .
+            </Notice>
+          )}
           {!file && files.some((each) => each.mine) && (
             <p className="muted">To add a case, choose one of your teaching files.</p>
           )}
@@ -323,6 +374,10 @@ export function Teaching({
               busy={busy}
               problem={open ? '' : beside}
               onSave={(values) => file && void add(file, values)}
+              onCancel={() => {
+                setAdding(false)
+                clear()
+              }}
             />
           </div>
           {files.length === 0 && (

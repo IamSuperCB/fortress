@@ -11,12 +11,6 @@ export interface Connection {
   issuer_of_patient_id: string
 }
 
-export interface Reach {
-  reachable: boolean
-  status_code: number | null
-  detail: string
-}
-
 export interface Study {
   id: string
   patient_id: string | null
@@ -66,6 +60,8 @@ export interface TeachingFile {
   author: string
   /** Only the author may change it. */
   mine: boolean
+  /** Whether the caller may delete it: the author, or the server's account. */
+  deletable: boolean
   created: string
   cases: Case[]
 }

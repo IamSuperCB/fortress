@@ -2,7 +2,9 @@
 
 import struct
 from collections.abc import Sequence
+from pathlib import Path
 
+import pytest
 from pydicom.dataset import Dataset, FileMetaDataset
 from pydicom.sequence import Sequence as Items
 from pydicom.uid import ExplicitVRLittleEndian
@@ -51,6 +53,21 @@ def instance(
     for keyword, value in attributes.items():
         setattr(dataset, keyword, value)
     return dataset
+
+
+def walks_of(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    """From now on, each archive whose series folders are gone through, once for each time."""
+    from iamsupercb.dicom.repo import hierarchical
+
+    walked: list[Path] = []
+    real = hierarchical._folders
+
+    def folders(path: Path | str):
+        walked.append(Path(path))  # the archive's own folder, and then each study's
+        return real(path)
+
+    monkeypatch.setattr(hierarchical, "_folders", folders)
+    return walked
 
 
 def lookup_table(

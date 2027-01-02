@@ -5,8 +5,8 @@ whether it answers. Its rooms and lights are Home Automation's, under `home`.
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
-from iamsupercb.fastapi.api.profiles.scope import Profile
-from iamsupercb.fastapi.api.profiles.vendors.common import only_if_enabled, readable_settings
+from iamsupercb.fastapi.api.profiles.scope import Profile, readable_settings
+from iamsupercb.fastapi.api.profiles.vendors.common import only_if_enabled
 from iamsupercb.vendors.base import VendorStatus
 from iamsupercb.vendors.philips.hue.bridge import check_bridge
 from iamsupercb.vendors.philips.hue.settings import HueSettings

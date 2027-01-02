@@ -68,15 +68,50 @@ export function toJson(row: CaseRow): string {
   return `${JSON.stringify(exportedCase(row), null, 2)}\n`
 }
 
-/** One line of typed text as Markdown that shows it as typed: nothing in it is read as markup,
- * and its indentation stays. Web addresses are left alone, so that they still work. */
-function markdownLine(line: string, index: number): string {
-  const indent = /^[ \t]*/.exec(line)?.[0] ?? ''
-  const body = line
-    .slice(indent.length)
-    .split(/(https?:\/\/[^\s<>\\`]+)/)
-    .map((part, index) => (index % 2 ? part : part.replace(/[\\`*_[\]<>&~|#]/g, '\\$&')))
+/** A web address in typed text. */
+const ADDRESS = /(https?:\/\/[^\s<>\\`]+)/
+
+/** Whether it ends with a `)` that closes no `(` of its own. */
+const unopened = (text: string) =>
+  text.endsWith(')') && text.split(')').length > text.split('(').length
+
+/** The address in what was found: up to a `]` that closes no `[` of its own, and without the
+ * punctuation of the sentence around it. */
+function addressIn(found: string): string {
+  let open = 0
+  let end = 0
+  for (; end < found.length; end++) {
+    if (found[end] === '[') open++
+    else if (found[end] === ']' && !open--) break
+  }
+  let address = found.slice(0, end)
+  while (/[?!.,:;*_~'"]$/.test(address) || unopened(address)) address = address.slice(0, -1)
+  return address
+}
+
+/** Text with nothing of it read as markup, and web addresses that still work. `after` is what
+ * will be written next. */
+function asTyped(text: string, after: string): string {
+  const parts = text.split(ADDRESS)
+  return parts
+    .map((part, index) => {
+      if (!(index % 2)) return part.replace(/[\\`*_[\]<>&~|#]/g, '\\$&')
+      const next = parts[index + 1] || after
+      // A bare address would take in the backslash of what is escaped right after it, and
+      // brackets in one can be read as a link or a picture. As <address>, it is read whole.
+      if (!/[[\]]/.test(part) && !/^[<>\\`]/.test(next)) return part
+      const address = addressIn(part)
+      return `<${address}>${asTyped(part.slice(address.length), next)}`
+    })
     .join('')
+}
+
+/** One line of typed text as Markdown that shows it as typed: nothing in it is read as markup,
+ * and its indentation stays. */
+function markdownLine(line: string, index: number, lines: string[]): string {
+  const indent = /^[ \t]*/.exec(line)?.[0] ?? ''
+  const broken = index < lines.length - 1 ? '\\' : '' // what ends a line that another follows
+  const body = asTyped(line.slice(indent.length), broken)
     .replace(/^[=+\-:]/, '\\$&') // a list, a rule or an underlined heading
     .replace(/^(\d+)([.)])/, '$1\\$2') // a numbered list
   // Some readers trim even a no-break space off the start of a paragraph, but not the entity.

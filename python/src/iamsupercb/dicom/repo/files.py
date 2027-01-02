@@ -5,7 +5,7 @@ from collections.abc import Iterable
 from contextlib import suppress
 from io import BytesIO
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, BinaryIO
 
 from iamsupercb.dicom.errors import DicomError, DicomStoreError
 from iamsupercb.dicom.netlog import quiet
@@ -82,9 +82,10 @@ def _signed_without_vrs(dataset: "Dataset") -> bool:
 
 
 def read(
-    path: Path, *, headers_only: bool = False, tags: tuple[str, ...] | None = None
+    path: Path | BinaryIO, *, headers_only: bool = False, tags: tuple[str, ...] | None = None
 ) -> "Dataset":
-    """The instance in a file."""
+    """The instance in a file, which may be open already. An open one read for its headers only
+    is left where the pixels begin."""
     from pydicom import dcmread
 
     quiet()

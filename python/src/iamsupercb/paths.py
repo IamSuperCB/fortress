@@ -1,7 +1,10 @@
 """Where the apps keep their data."""
 
+import contextlib
 import os
 import re
+from collections.abc import Iterator
+from contextvars import ContextVar
 from pathlib import Path
 from typing import NamedTuple
 
@@ -29,6 +32,8 @@ _app: str | None = None
 _profile = DEFAULT_PROFILE
 #: The app folder whose layout has been made, so that it is made once.
 _made: Path | None = None
+#: Set while someone only asks where things are (see `looking`).
+_looking: ContextVar[bool] = ContextVar("looking", default=False)
 
 
 class Dirs(NamedTuple):
@@ -96,11 +101,21 @@ def app_name() -> str:
     return _app
 
 
+@contextlib.contextmanager
+def looking() -> Iterator[None]:
+    """Within this, asking where things are makes no folder, so some of them may not be there."""
+    before = _looking.set(True)
+    try:
+        yield
+    finally:
+        _looking.reset(before)
+
+
 def app_root() -> Path:
     """The folder of the chosen app, with the core's and the default profile's folders in it."""
     global _made
     root = _folder_of(app_name())
-    if _made != root:
+    if _made != root and not _looking.get():
         profiles = root / "profiles"
         try:
             default = find_folder(profiles, DEFAULT_PROFILE) or DEFAULT_PROFILE

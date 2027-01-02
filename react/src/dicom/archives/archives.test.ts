@@ -480,15 +480,16 @@ test('after a delete the page goes to the nearest place that is left', async (co
   assert.equal(page.changes().at(-1)?.address, `${BASE}/studies/1.2/series/1.2.1`)
 })
 
-/** Holds back the answer to what changes something, until told. */
-function held() {
+/** Holds back the answer to what changes something, until told, and may then refuse it. */
+function held(refusal?: string) {
   const answer = globalThis.fetch
   let release = () => {}
   const gate = new Promise<void>((resolve) => (release = resolve))
   globalThis.fetch = async (input, init) => {
     const made = await answer(input, init)
-    if (init?.method === 'DELETE' || String(input).endsWith('/transfer')) await gate
-    return made
+    if (init?.method !== 'DELETE' && !String(input).endsWith('/transfer')) return made
+    await gate
+    return refusal ? Response.json({ detail: refusal }, { status: 409 }) : made
   }
   return release
 }
@@ -533,4 +534,71 @@ test('a move that ends after the archive was left changes no page', async (conte
   release()
   for (let turn = 0; turn < 5; turn += 1) await page.pause()
   assert.equal(window.location.hash, '#/core/health')
+})
+
+/** Leave the archive for another page. */
+async function leave(page: Awaited<ReturnType<typeof opened>>) {
+  window.location.hash = '#/core/health'
+  await page.until(() => page.heading()?.startsWith('DICOM') !== true)
+}
+
+// Where the user is when the refusal comes: elsewhere, or back where it was asked from.
+for (const [where, via] of [
+  [HOME, SERIES_AT],
+  [STUDY, SERIES_AT],
+]) {
+  test(`a delete refused after moving on is said at ${where}`, async (context) => {
+    const page = await opened(context, STUDY)
+    context.mock.method(window, 'confirm', () => true)
+    const release = held('the study is in use')
+    await page.press('Delete')
+    await page.until(() => page.changes().length === 1)
+    window.location.hash = via!
+    await page.until(() => page.texts('main .trail')[0]?.includes('Series 1') === true)
+    window.location.hash = where!
+    await page.until(() => page.rows().length === 2 && window.location.hash === where)
+    await page.pause()
+    release()
+    const alerts = () => page.texts('main [role=alert]')
+    await page.until(() => alerts().length > 0)
+    assert.deepEqual(alerts(), ['Deleting the study failed: the study is in use'])
+    assert.equal(window.location.hash, where)
+  })
+}
+
+test('a move that ends after the archive was come back to reads it anew', async (context) => {
+  const page = await opened(context, STUDY)
+  context.mock.method(window, 'confirm', () => true)
+  const release = held()
+  await page.press('Move')
+  await page.until(() => page.changes().length === 1)
+  await leave(page)
+  window.location.hash = HOME
+  const searched = () => page.sent.filter((each) => each.address.endsWith('/search')).length
+  await page.until(() => page.rows().length === 2)
+  const before = searched()
+  release()
+  await page.until(() => page.said().includes('Moved 3 instances to research.'))
+  await page.until(() => searched() > before)
+  assert.equal(window.location.hash, HOME)
+})
+
+test('a copy that fails after the archive was left is said on the next visit', async (context) => {
+  const page = await opened(context, STUDY)
+  const release = held('the other archive is full')
+  await page.press('Copy')
+  await page.until(() => page.changes().length === 1)
+  await leave(page)
+  release()
+  await page.pause()
+  window.location.hash = HOME
+  const alerts = () => page.texts('main [role=alert]')
+  await page.until(() => alerts().length > 0)
+  assert.deepEqual(alerts(), ['Copying the study to research failed: the other archive is full'])
+  // Once.
+  window.location.hash = STUDY
+  await page.until(() => page.rows().length === 2 && alerts().length === 0)
+  window.location.hash = HOME
+  await page.until(() => page.rows().length === 2)
+  assert.deepEqual(alerts(), [])
 })

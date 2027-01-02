@@ -7,7 +7,7 @@ import time
 from iamsupercb import osinfo
 from iamsupercb.errors import CoreError
 from iamsupercb.fastapi.auth.principal import MethodInfo, Principal
-from iamsupercb.fastapi.auth.stores import Clock
+from iamsupercb.fastapi.auth.stores import TOGETHER, Clock
 
 
 class LockedOut(CoreError):
@@ -18,31 +18,31 @@ class LockedOut(CoreError):
 
 
 class LoginLockout:
-    """Counts attempts on the one account, and shuts the door for a while after too many."""
+    """Limits the attempts on the one account: `attempts` from one address in any `seconds`, and
+    `TOGETHER` times that from all addresses, so that one who guesses shuts only themselves out."""
 
     def __init__(self, attempts: int, seconds: float, clock: Clock = time.monotonic) -> None:
         self._attempts = attempts
         self._seconds = seconds
         self._clock = clock
-        self._count = 0
-        self._until = 0.0
+        #: When each attempt that still counts was made, and from where.
+        self._recent: list[tuple[float, str]] = []
         self._lock = threading.Lock()
 
-    def begin(self) -> None:
+    def begin(self, address: str = "") -> None:
         """Count an attempt before it is tried, so that parallel ones can't slip through."""
         with self._lock:
-            if self._count >= self._attempts:
-                if self._clock() < self._until:
-                    raise LockedOut
-                self._count = 0
-            self._count += 1
-            if self._count >= self._attempts:
-                self._until = self._clock() + self._seconds
+            now = self._clock()
+            self._recent = [each for each in self._recent if now - each[0] < self._seconds]
+            own = sum(1 for _, other in self._recent if other == address)
+            if own >= self._attempts or len(self._recent) >= self._attempts * TOGETHER:
+                raise LockedOut
+            self._recent.append((now, address))
 
-    def succeeded(self) -> None:
-        """Forget the count."""
+    def succeeded(self, address: str = "") -> None:
+        """Forget what came from the address."""
         with self._lock:
-            self._count = 0
+            self._recent = [each for each in self._recent if each[1] != address]
 
 
 def server_account() -> str | None:

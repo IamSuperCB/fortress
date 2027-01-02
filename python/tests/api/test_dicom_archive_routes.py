@@ -2,6 +2,7 @@
 
 import io
 import logging
+import tracemalloc
 import zipfile
 from collections.abc import Iterator
 from typing import Any
@@ -303,6 +304,48 @@ def test_what_cannot_be_drawn(owner: TestClient, archive: LazyArchive) -> None:
     for part in ("", "/image", "/tags"):
         address = f"{BASE}/instances/5.5{part}"
         assert "can't be read" in answered(owner.get(address), 422)["detail"]
+
+
+def test_a_download_is_sent_a_piece_at_a_time(
+    app: FastAPI, owner: TestClient, archive: LazyArchive
+) -> None:
+    """An instance can be hundreds of megabytes, which are not held to be sent."""
+    large = instance("7.7")
+    large.PixelData = bytes(3 * 1024 * 1024 + 7)
+    archive.store(large)
+    sizes: list[int] = []
+
+    async def measured(scope, receive, send):
+        async def noted(message):
+            if message["type"] == "http.response.body":
+                sizes.append(len(message.get("body", b"")))
+            await send(message)
+
+        await app(scope, receive, noted)
+
+    client = client_of(measured)
+    client.headers["Authorization"] = owner.headers["Authorization"]
+    response = client.get(f"{BASE}/instances/7.7/file")
+    kept = next(archive.root.rglob("7.7.dcm")).read_bytes()
+    assert response.content == kept
+    assert response.headers["content-length"] == str(len(kept))
+    assert len([size for size in sizes if size]) == 4 and max(sizes) == 1024 * 1024
+
+
+def test_a_frame_is_drawn_without_the_whole_file(owner: TestClient, archive: LazyArchive) -> None:
+    """A file can hold hundreds of frames."""
+    pytest.importorskip("numpy")
+    archive.store(instance("6.6", frames=64, rows=256, columns=256))
+    image = f"{BASE}/instances/6.6/image"
+    assert owner.get(image).status_code == 200  # what is imported and made once
+    size = next(archive.root.rglob("6.6.dcm")).stat().st_size
+    tracemalloc.start()
+    try:
+        response = owner.get(f"{image}?frame=5")
+        _, most = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert response.status_code == 200 and most < size / 2
 
 
 def test_downloading_an_instance(owner: TestClient, archive: LazyArchive) -> None:

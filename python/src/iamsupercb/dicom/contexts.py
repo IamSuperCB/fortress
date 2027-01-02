@@ -4,7 +4,7 @@ from collections.abc import Collection, Iterable
 from typing import TYPE_CHECKING
 
 from iamsupercb.dicom.transcode import LITTLE_ENDIAN, LOSSLESS_COMPRESSED, can_encode
-from iamsupercb.dicom.transfer_syntaxes import MAX_REQUESTED_CONTEXTS
+from iamsupercb.dicom.transfer_syntaxes import MAX_REQUESTED_CONTEXTS, without_deflated
 from iamsupercb.log import get_logger
 
 if TYPE_CHECKING:
@@ -12,6 +12,15 @@ if TYPE_CHECKING:
     from pynetdicom.presentation import PresentationContext
 
 logger = get_logger(__name__)
+
+
+def query_context(sop_class: str) -> "PresentationContext":
+    """What to ask for to echo or to query: the usual syntaxes, less the deflated one, as the
+    answers come in whichever the other side picks."""
+    from pynetdicom import DEFAULT_TRANSFER_SYNTAXES
+    from pynetdicom.presentation import build_context
+
+    return build_context(sop_class, without_deflated(DEFAULT_TRANSFER_SYNTAXES))
 
 
 def store_contexts(

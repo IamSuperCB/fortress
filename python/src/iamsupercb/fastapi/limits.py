@@ -9,7 +9,8 @@ MAX_BODY_BYTES = 512 * 1024
 MAX_IMAGE_BODY_BYTES = MAX_IMAGE_BYTES + 1024 * 1024
 #: The largest body that holds a note: 1 MiB of text, which JSON can make six times as long.
 MAX_NOTE_BODY_BYTES = 6 * 1024 * 1024 + 64 * 1024
-#: The most keys of a note route's body, whose unknown ones would each be a problem.
+#: The most keys of a request body, or twice its fields if that is more (`api.body`): each
+#: unknown one would be a problem of its own.
 MAX_BODY_KEYS = 16
 #: The most problems a refusal of a request lists.
 MAX_ERRORS = 20

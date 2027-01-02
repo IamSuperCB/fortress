@@ -9,6 +9,7 @@ import {
   seriesName,
   type Instance,
   type SeriesDetail,
+  type Fail,
   type Table,
   type Tell,
 } from './state.ts'
@@ -21,6 +22,7 @@ export function SeriesView({
   uid,
   others,
   tell,
+  fail,
   table,
 }: {
   profile: string
@@ -28,6 +30,7 @@ export function SeriesView({
   uid: string
   others: string[]
   tell: Tell
+  fail: Fail
   table: Table
 }) {
   const params = { profile, study_uid: study, series_uid: uid }
@@ -69,6 +72,7 @@ export function SeriesView({
                 .join(' · ')}
             </p>
             <Actions
+              fail={fail}
               profile={profile}
               what="series"
               instances={series.instances}
@@ -80,19 +84,16 @@ export function SeriesView({
                 const text = `Deleted ${counted(removed, 'instance')}.`
                 if (!failed) return tell(text, above())
                 tell(`${text} ${failed} couldn’t be deleted.`, here)
-                found.reload()
               }}
             />
             <Send
+              fail={fail}
               profile={profile}
               others={others}
               study={study}
               series={uid}
               instances={series.instances}
-              onSent={(text, allGone) => {
-                tell(text, allGone ? above() : here)
-                if (!allGone) found.reload()
-              }}
+              onSent={(text, allGone) => tell(text, allGone ? above() : here)}
             />
             <DataTable
               columns={columns}

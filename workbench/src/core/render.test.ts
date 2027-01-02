@@ -32,7 +32,15 @@ const app = (server: Partial<ServerView>, more: Partial<AppView> = {}): AppView 
   overview,
   problem: '',
   listening: true,
-  server: { state: 'stopped', url: 'http://127.0.0.1:8000/', ours: false, why: '', hasLog: false, ...server },
+  server: {
+    state: 'stopped',
+    url: 'http://127.0.0.1:8000/',
+    docs: true,
+    ours: false,
+    why: '',
+    hasLog: false,
+    ...server,
+  },
   ...more,
 })
 
@@ -90,6 +98,17 @@ test('a server started here can be stopped, one started elsewhere cannot', () =>
   assert.ok(!enabled(elsewhere, act('stop')))
   assert.ok(enabled(elsewhere, act('web')))
   assert.match(elsewhere, /started elsewhere/)
+})
+
+test('API docs is off for a server that serves none, and says why', () => {
+  const html = render(view([app({ state: 'running', docs: false })]))
+  assert.ok(!enabled(html, act('docs')))
+  assert.ok(enabled(html, act('web')))
+  assert.match(html, /API docs are off: the server is not on loopback/)
+
+  for (const server of [{ state: 'running' } as const, { docs: false }]) {
+    assert.doesNotMatch(render(view([app(server)])), /API docs are off/)
+  }
 })
 
 test('without an address there is nothing to start', () => {

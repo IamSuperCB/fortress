@@ -4,9 +4,10 @@ path."""
 
 import contextlib
 import dataclasses
+import os
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, BinaryIO, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
@@ -15,7 +16,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from iamsupercb import paths
 from iamsupercb.dicom.errors import DicomError, DicomStoreError
 from iamsupercb.dicom.filter_options import query_from
-from iamsupercb.dicom.render import render_png
+from iamsupercb.dicom.render import render_png_file
 from iamsupercb.dicom.repo import browse, files
 from iamsupercb.dicom.repo.factory import (
     archive_dir,
@@ -23,19 +24,20 @@ from iamsupercb.dicom.repo.factory import (
     transfer_between_profiles,
 )
 from iamsupercb.dicom.repo.filesystem import FilesystemRepo, reading
+from iamsupercb.fastapi.api.body import RequestBody
 from iamsupercb.fastapi.api.dicom import answered
 from iamsupercb.fastapi.api.profiles.scope import Profile, profile_folder
-from iamsupercb.fastapi.auth.dependencies import require_auth
+from iamsupercb.fastapi.auth.dependencies import Who
 from iamsupercb.fastapi.auth.principal import Principal
 from iamsupercb.log import get_logger
 
 #: For patient data, on a response that is made here: the router's header does not reach one.
 _PRIVATE = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
+#: How much of a file is in memory while it is downloaded.
+_PIECE = 1024 * 1024
 
 logger = get_logger(__name__)
 router = APIRouter()
-
-Who = Annotated[Principal, Depends(require_auth)]
 
 
 def _checked(value: str) -> str:
@@ -69,7 +71,7 @@ class Listing(BaseModel):
 Typed = Annotated[str, Field(max_length=200)]
 
 
-class StudySearch(Listing):
+class StudySearch(Listing, RequestBody):
     """The studies that have what is typed."""
 
     sort: Literal[
@@ -106,10 +108,8 @@ def _order(listing: StudySearch | SeriesListing | InstanceListing | TagListing) 
     return browse.Order(listing.sort, listing.descending, listing.page, listing.size)
 
 
-class Transfer(BaseModel):
+class Transfer(RequestBody):
     """A study, or one of its series, to copy or move to another profile."""
-
-    model_config = ConfigDict(extra="forbid")
 
     destination: str
     study_uid: Uid
@@ -239,18 +239,32 @@ def image(archive: Archive, instance_uid: Uid, frame: Annotated[int, Query(ge=0)
     """A frame as a picture."""
     path = _file(archive, instance_uid)
     with _shown():
-        picture = render_png(files.read(path), frame)
+        picture = render_png_file(path, frame)
     return Response(picture, media_type="image/png", headers=_PRIVATE)
 
 
+def _pieces(file: BinaryIO) -> Iterator[bytes]:
+    """An open file a piece at a time, closed after the last."""
+    with file:
+        while piece := file.read(_PIECE):
+            yield piece
+
+
 @router.get("/instances/{instance_uid}/file")
-def download_instance(archive: Archive, instance_uid: Uid) -> Response:
-    """An instance's file, as it is kept."""
+def download_instance(archive: Archive, instance_uid: Uid) -> StreamingResponse:
+    """An instance's file, as it is kept, sent a piece at a time."""
     path = _file(archive, instance_uid)
+    # Opened here, so that one that is gone is still a `404`; and what is sent is this file, also
+    # if the instance is stored again meanwhile.
     with _shown(), reading():
-        data = path.read_bytes()
-    disposition = {"Content-Disposition": f'attachment; filename="{instance_uid}.dcm"'}
-    return Response(data, media_type="application/dicom", headers=_PRIVATE | disposition)
+        file = path.open("rb")
+    headers = {
+        "Content-Disposition": f'attachment; filename="{instance_uid}.dcm"',
+        "Content-Length": str(os.fstat(file.fileno()).st_size),
+    }
+    return StreamingResponse(
+        _pieces(file), media_type="application/dicom", headers=_PRIVATE | headers
+    )
 
 
 @router.delete("/studies/{study_uid}")

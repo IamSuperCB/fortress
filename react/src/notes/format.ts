@@ -4,12 +4,13 @@
  * where one of those would lose text.
  */
 import { toggleLinkCommand } from '@milkdown/kit/component/link-tooltip'
-import { commandsCtx } from '@milkdown/kit/core'
+import { commandsCtx, inputRulesCtx } from '@milkdown/kit/core'
 import type { Ctx } from '@milkdown/kit/ctx'
 import {
   codeBlockSchema,
   headingSchema,
   hrSchema,
+  inlineCodeSchema,
   linkSchema,
   paragraphSchema,
   toggleBlockquoteCommand,
@@ -26,6 +27,7 @@ import {
   toggleTaskListCommand,
 } from '@milkdown/kit/preset/gfm'
 import { setBlockType } from '@milkdown/kit/prose/commands'
+import { keydownHandler } from '@milkdown/kit/prose/keymap'
 import type { Node } from '@milkdown/kit/prose/model'
 import {
   NodeSelection,
@@ -33,6 +35,7 @@ import {
   TextSelection,
   type Command,
   type EditorState,
+  type Transaction,
 } from '@milkdown/kit/prose/state'
 import type { $Command } from '@milkdown/kit/utils'
 
@@ -133,8 +136,13 @@ export function commandFor(ctx: Ctx, action: Action): Command {
     case 'h3':
     case 'h4':
     case 'h5':
-    case 'h6':
-      return setBlockType(headingSchema.type(ctx), { level: Number(action[1]) })
+    case 'h6': {
+      const level = Number(action[1])
+      const set = setBlockType(headingSchema.type(ctx), { level })
+      // The first two levels can be marked by a line under the text, which may then be several.
+      return (state, dispatch) =>
+        (level < 3 || !some(state, severalLines)) && set(state, dispatch)
+    }
     case 'bold':
       return own(toggleStrongCommand)
     case 'italic':
@@ -180,13 +188,126 @@ function link(ctx: Ctx): Command {
   }
 }
 
-/** Whether a block holds nothing a code block would drop, as it would a picture. */
-function onlyText(block: Node): boolean {
-  let plain = true
-  block.forEach((child) => {
-    plain &&= child.isText || child.type.name === 'hardbreak'
+/** Whether any block of text at the selection is one that `is` says. */
+function some({ doc, selection }: EditorState, is: (block: Node) => boolean): boolean {
+  let found = false
+  doc.nodesBetween(selection.from, selection.to, (node) => {
+    if (node.isTextblock) found ||= is(node)
+    return !node.isTextblock
   })
-  return block.isTextblock && plain
+  return found
+}
+
+/** Whether it is of several lines, which a heading of the third level or below can't be. */
+function severalLines(block: Node): boolean {
+  let breaks = block.textContent.includes('\n')
+  block.forEach((child) => {
+    breaks ||= child.type.name === 'hardbreak'
+  })
+  return breaks
+}
+
+/** Whether it links to an address that its own text is not. */
+function hidesAddress({ text, marks }: Node): boolean {
+  const link = marks.find((mark) => mark.type.name === 'link')
+  if (!link) return false
+  const { href, title } = link.attrs as { href: string; title: string | null }
+  return Boolean(title) || ![text, `http://${text}`, `mailto:${text}`].includes(href)
+}
+
+/** Whether a code block would drop any of it: a picture, or an address its text does not show. */
+function dropsInCode(block: Node): boolean {
+  let drops = false
+  block.forEach((child) => {
+    const line = child.type.name === 'hardbreak'
+    drops ||= !(line || child.isText) || hidesAddress(child)
+  })
+  return drops
+}
+
+/**
+ * The editor's own shortcuts change a block whatever it holds. Where that would lose some of it,
+ * these take the key and do nothing, as the bar's buttons are greyed out there.
+ */
+export const keepWhole = keydownHandler({
+  'Mod-Alt-c': (state) => some(state, dropsInCode),
+  ...Object.fromEntries(
+    [3, 4, 5, 6].map((level) => [
+      `Mod-Alt-${level}`,
+      (state: EditorState) => some(state, severalLines),
+    ]),
+  ),
+})
+
+/** Code is written as its text alone, so what is not text, as a picture or the break of a wrapped
+ * line, is left out of it: marked as code, it would be written as nothing. */
+function onlyTextAsCode(ctx: Ctx, tr: Transaction, from: number, to: number): Transaction {
+  const code = inlineCodeSchema.type(ctx)
+  tr.doc.nodesBetween(from, to, (node, pos) => {
+    if (node.isInline && !node.isText) tr.removeMark(pos, pos + node.nodeSize, code)
+  })
+  return tr
+}
+
+/**
+ * The library's inline code takes every other mark off, a link with its address too, and marks
+ * what is not text. This stands in its place, for the bar's button, the shortcut and the button
+ * over a selection.
+ */
+export function replaceInlineCode(ctx: Ctx): void {
+  const commands = ctx.get(commandsCtx)
+  const { key } = toggleInlineCodeCommand
+  const own = commands.get(key)
+  commands.create(key, () => (state, dispatch, view) => {
+    const { from, to } = state.selection
+    const kept = (tr: Transaction) => {
+      state.doc.nodesBetween(from, to, (node, pos) => {
+        const link = linkSchema.type(ctx).isInSet(node.marks)
+        // An address that is all its text says goes into the code as that text.
+        const whole = pos >= from && pos + node.nodeSize <= to
+        if (link && (!whole || hidesAddress(node))) {
+          tr.addMark(Math.max(pos, from), Math.min(pos + node.nodeSize, to), link)
+        }
+      })
+      return onlyTextAsCode(ctx, tr, from, to)
+    }
+    return own()(state, dispatch && ((tr) => dispatch(kept(tr))), view)
+  })
+}
+
+/** What a rule for typed Markdown does, which the library's types keep to itself. */
+interface Rule {
+  handler: (
+    state: EditorState,
+    match: RegExpMatchArray,
+    start: number,
+    end: number,
+  ) => Transaction | null
+}
+
+/**
+ * Typed Markdown, as `### ` or a code fence at the start of a block, changes the block whatever it
+ * holds too. Where that would lose some of it, what was typed is left as text. Typed backticks make
+ * code of text alone.
+ */
+export function holdRules(ctx: Ctx): void {
+  for (const rule of ctx.get(inputRulesCtx) as unknown as Rule[]) {
+    const { handler } = rule
+    rule.handler = (state, match, start, end) => {
+      const tr = handler(state, match, start, end)
+      if (!tr) return tr
+      const block = state.doc.resolve(start).parent
+      const $made = tr.doc.resolve(tr.mapping.map(start, -1))
+      const made = $made.parent
+      const lost =
+        made.type === codeBlockSchema.type(ctx)
+          ? dropsInCode(block)
+          : made.type === headingSchema.type(ctx) &&
+            made.attrs.level > 2 &&
+            severalLines(block)
+      return lost ? null : onlyTextAsCode(ctx, tr, $made.start(), $made.end())
+    }
+  }
 }
 
 /** Make the blocks at the cursor one code block, or a code block a paragraph of the same lines. */
@@ -200,7 +321,7 @@ function codeBlock(ctx: Ctx): Command {
     const lines: string[] = []
     for (let index = range.startIndex; index < range.endIndex; index += 1) {
       const block = range.parent.child(index)
-      if (!onlyText(block)) return false
+      if (!block.isTextblock || dropsInCode(block)) return false
       lines.push(block.textBetween(0, block.content.size))
     }
     const text = lines.join('\n')

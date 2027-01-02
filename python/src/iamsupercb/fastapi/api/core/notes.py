@@ -2,14 +2,12 @@
 users are the server account's alone."""
 
 from dataclasses import dataclass
-from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Request
 
 from iamsupercb.errors import NoteError, NoteNotFoundError
 from iamsupercb.fastapi.api.notes import note_routes, user_of
-from iamsupercb.fastapi.auth.dependencies import acts_as_owner, require_auth, require_owner
-from iamsupercb.fastapi.auth.principal import Principal
+from iamsupercb.fastapi.auth.dependencies import Who, acts_as_owner, require_owner
 from iamsupercb.log import get_logger
 from iamsupercb.notes.locations import (
     CORE_ID,
@@ -22,8 +20,6 @@ from iamsupercb.notes.store import Notes
 
 logger = get_logger(__name__)
 router = APIRouter()
-
-Who = Annotated[Principal, Depends(require_auth)]
 
 
 @dataclass

@@ -114,10 +114,17 @@ def survey(
     and the status of each zone, or only of the zones of devices of these kinds. It blocks until
     they are all in."""
     with connected(settings).connection() as connection:
-        found = {url: connection.read(url) for url in ("/area", "/device", "/virtualbutton")}
-        for device in inventory(found).devices:
-            if device.zone and (kinds is None or device.kind in kinds):
-                found |= zone_status(connection, device.zone)
+        return read_all(connection, kinds)
+
+
+def read_all(
+    connection: Connection, kinds: Collection[str] | None = None
+) -> dict[str, dict[str, Any]]:
+    """What `survey` gives, from a connection that is open."""
+    found = {url: connection.read(url) for url in ("/area", "/device", "/virtualbutton")}
+    for device in inventory(found).devices:
+        if device.zone and (kinds is None or device.kind in kinds):
+            found |= zone_status(connection, device.zone)
     return found
 
 

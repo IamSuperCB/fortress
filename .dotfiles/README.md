@@ -17,4 +17,7 @@ checks first and installs only what is missing.
 | Node 22.18+ | `react/`, `chromium/`, `workbench/` | NodeSource (an existing new-enough Node is left alone) |
 | Project dependencies | each project | `uv sync --locked`, `npm ci` |
 
+A Node project's dependencies are present when `npm ls` passes and what `node_modules` records is
+what `package-lock.json` asks for, so an upgrade that only the lockfile holds is installed too.
+
 There are no macOS or Windows scripts yet.

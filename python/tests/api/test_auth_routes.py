@@ -19,6 +19,7 @@ from api.webapp import (
 from iamsupercb import paths
 from iamsupercb.fastapi.app import create_app
 from iamsupercb.fastapi.auth.methods import ed25519, os_user
+from iamsupercb.fastapi.auth.stores import ExpiringStore
 from iamsupercb.fastapi.settings import FastapiSettings
 
 
@@ -333,6 +334,20 @@ def test_which_claims_can_name_someone_on_the_list(claim: str, admitted: bool) -
     assert location.startswith("/?code=") if admitted else location == "/?auth_error=forbidden"
 
 
+@pytest.mark.parametrize(
+    "listed", [["1234", "ann@corp.test"], ["ann@corp.test", "1234"]], ids=["oid-first", "upn-first"]
+)
+def test_someone_listed_by_both_claims_is_admitted_by_name(listed: list[str]) -> None:
+    """The name is what PACS can be told, so that is what they launch as."""
+    app = microsoft_app(upn="ann@corp.test")
+    app.state.idp.settings.msal_allowed_users[:] = listed
+    client = client_of(app)
+    client.get(f"{AUTH}/methods/msal/login")
+    code = parse_qs(urlsplit(client.get(CALLBACK).headers["location"]).query)["code"][0]
+    tokens = post(client, "tokens/exchange", code=code).json()
+    assert app.state.idp.authenticate(tokens["access_token"]).admitted_as == "ann@corp.test"
+
+
 @pytest.mark.parametrize(("oid", "logged"), [("9999", "9999"), ("x\nFORGED", "unknown")])
 def test_a_refusal_says_which_object_id_to_list(
     oid: str, logged: str, caplog: pytest.LogCaptureFixture
@@ -440,7 +455,7 @@ def test_where_microsoft_sends_the_browser_back(server: dict, auth: dict, expect
     app.state.idp.microsoft.client_factory = lambda settings: Microsoft()
     sent: list[str] = []
     start = app.state.idp.microsoft.start
-    app.state.idp.microsoft.start = lambda uri: (sent.append(uri), start(uri))[1]
+    app.state.idp.microsoft.start = lambda uri, by: (sent.append(uri), start(uri, by))[1]
     host = server.get("host", "127.0.0.1")
     name = "localhost" if host in ("127.0.0.1", "0.0.0.0") else f"[{host}]"
     response = client_of(app, f"http://{name}:8000").get(f"{AUTH}/methods/msal/login")
@@ -448,3 +463,53 @@ def test_where_microsoft_sends_the_browser_back(server: dict, auth: dict, expect
         expected += f"{AUTH}/methods/msal/callback"
     assert sent == [expected]
     assert ("secure" in response.headers["set-cookie"].lower()) == expected.startswith("https")
+
+
+def from_address(app: FastAPI, address: str) -> TestClient:
+    """A browser on another machine."""
+    return TestClient(app, base_url="http://localhost", follow_redirects=False, client=(address, 1))
+
+
+def test_wrong_passwords_from_one_address_do_not_lock_another_out(passwords: list) -> None:
+    """Anyone who reaches the server could otherwise keep its owner out."""
+    app = make_app()
+    stranger, owner = from_address(app, "192.0.2.7"), client_of(app)
+    for _ in range(5):
+        post(stranger, "methods/os_user/token", password="wrong")
+    assert post(stranger, "methods/os_user/token", password=PASSWORD).status_code == 429
+    assert post(owner, "methods/os_user/token", password=PASSWORD).status_code == 200
+
+
+def test_a_flood_of_challenges_ends_only_the_senders_own() -> None:
+    """The ones others are about to sign stay."""
+    app = make_app()
+    app.state.idp._challenges = ExpiringStore(capacity=3)
+    private, key_id = register_key(app)
+    owner, stranger = client_of(app), from_address(app, "192.0.2.7")
+    signed = signed_challenge(owner, private, key_id)
+    for _ in range(10):
+        post(stranger, "methods/ed25519/challenge", key_id=key_id)
+    assert post(owner, "methods/ed25519/token", **signed).status_code == 200
+
+
+def test_a_flood_of_microsoft_sign_ins_ends_only_the_senders_own() -> None:
+    """Anyone can start one."""
+
+    class Counting(Microsoft):
+        started = 0
+
+        def initiate_auth_code_flow(self, scopes: list, **options: str) -> dict[str, str]:
+            self.started += 1
+            state = str(self.started)
+            return {"auth_uri": f"https://login.example/authorize?state={state}", "state": state}
+
+    app = make_app(**MSAL)
+    microsoft = Counting()
+    app.state.idp.microsoft.client_factory = lambda settings: microsoft
+    app.state.idp.microsoft._flows = ExpiringStore(capacity=3)
+    owner, stranger = client_of(app), from_address(app, "192.0.2.7")
+    owner.get(f"{AUTH}/methods/msal/login")
+    for _ in range(10):
+        stranger.get(f"{AUTH}/methods/msal/login")
+    back = owner.get(f"{AUTH}/methods/msal/callback?state=1&code=granted")
+    assert back.headers["location"].startswith("/?code=")

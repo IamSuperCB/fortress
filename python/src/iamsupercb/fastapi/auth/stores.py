@@ -14,6 +14,10 @@ from iamsupercb.permissions import make_private_dirs, staged
 
 Clock = Callable[[], float]
 
+#: How much all senders together may do or keep, as a multiple of what one may: one who floods or
+#: guesses is then stopped before anyone else is.
+TOGETHER = 10
+
 #: Marks an ended sign-in in the record. A token's id has no colon.
 _ENDED = "ended:"
 
@@ -21,28 +25,33 @@ logger = get_logger(__name__)
 
 
 class ExpiringStore[T]:
-    """Values that are taken once and expire, at most `capacity` of them."""
+    """Values that are taken once and expire. One owner, such as a client's address, has at most
+    `capacity` of them, and all owners together `TOGETHER` times that."""
 
     def __init__(self, capacity: int = 1000, clock: Clock = time.monotonic) -> None:
         self._capacity = capacity
         self._clock = clock
-        self._items: dict[str, tuple[float, T]] = {}
+        self._items: dict[str, tuple[float, T, str]] = {}
         self._lock = threading.Lock()
 
-    def put(self, key: str, value: T, seconds: float) -> None:
-        """Keep a value for a while, dropping the oldest if there is no room."""
+    def put(self, key: str, value: T, seconds: float, owner: str = "") -> None:
+        """Keep a value for a while. With no room, the owner's oldest is dropped, or the oldest
+        of all when it is the owners that are too many."""
         with self._lock:
             now = self._clock()
             self._items = {k: item for k, item in self._items.items() if item[0] > now}
             self._items.pop(key, None)
-            self._items[key] = (now + seconds, value)
-            while len(self._items) > self._capacity:
+            self._items[key] = (now + seconds, value, owner)
+            own = [k for k, item in self._items.items() if item[2] == owner]
+            for oldest in own[: -self._capacity]:
+                del self._items[oldest]
+            while len(self._items) > self._capacity * TOGETHER:
                 del self._items[next(iter(self._items))]
 
     def take(self, key: str) -> T | None:
         """The value, once, if it has not expired."""
         with self._lock:
-            expires, value = self._items.pop(key, (0.0, None))
+            expires, value, _ = self._items.pop(key, (0.0, None, ""))
             return value if expires > self._clock() else None
 
     def __len__(self) -> int:

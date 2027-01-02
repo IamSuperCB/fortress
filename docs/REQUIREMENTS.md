@@ -127,3 +127,47 @@ A step is accepted when its boxes below are ticked, the checks are clean and the
 - [x] On a fresh data folder, both apps run side by side: sign in, edit a note, exchange a DICOM instance and open
       the Workbench panel.
 - [x] `v0.1.0` is tagged on `evolution`.
+
+# Since `v0.1.0`
+
+What was added after the generation's build steps, written down on 2027-01-01 from what it does. Each is accepted
+like a step. The boxes left open have not been tried.
+
+Their pages, and DICOM Archives, show patient identifiers to those who may use them. The rule above on responses
+holds for everything else, and the rule on logs and errors for all of it.
+
+## Sectra (`v0.3.0`)
+
+A vendor is a named integration with another company's system.
+
+- [x] A profile has no vendor until its `vendors` document lists it, and a vendor's routes answer `404` until then.
+- [x] Sectra keeps its connection and launch settings in the profile's `vendor_sectra` document, shows them with the
+      secret hidden, and checks the connection with a C-ECHO.
+- [x] A launch URL is sealed as the Sectra reference SDK seals it. A value that would change how the receiver reads it
+      is refused.
+- [x] `unseal` needs no sign-in, opens a query only while it is young enough, and is left out of the access log.
+- [x] Everyone signed in may launch. In `multitude` only the server's own account may name another PACS user.
+- [x] A launch URL from any implementation can be validated, each check reported on its own (`v0.4.0`).
+- [ ] A real Sectra system and Uniview accept the URLs.
+
+## Informatics (`v0.4.0`)
+
+- [x] Every profile has worklists, private to who made them, and teaching files, read by everyone using the profile
+      and changed only by their author. The server's account may delete one.
+- [x] A teaching case exports as Markdown, PDF or JSON without its identifiers.
+- [x] The archive searched for studies is named in the profile's `informatics` document, apart from any vendor.
+- [x] Searching and retrieving are for the server's own account. A retrieved study arrives at this app's DICOM
+      listener, by C-MOVE.
+- [x] Stored lists and cases are readable by the server's account only, and no log line says what was searched for.
+- [ ] A real archive accepts the app and answers its searches.
+
+## Home Automation (`v0.5.0`)
+
+- [x] A core area for the hubs a profile has switched on, Philips Hue and Lutron Caséta, with an overview and a page
+      for each.
+- [x] A hub is paired and set up on the command line, and its key is never shown.
+- [x] Rooms, lights and scenes, and Caséta's fans and shades, are seen and switched from the command line, the web API
+      and the web UI, by everyone signed in.
+- [x] A hub is trusted only by what it showed when it was paired.
+- [x] A hub that is off or slow is said to be, and holds up neither another hub nor the server.
+- [ ] A real Hue bridge and a real Caséta hub do what is asked.

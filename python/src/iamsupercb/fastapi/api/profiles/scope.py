@@ -1,11 +1,13 @@
-"""The profile named in an address."""
+"""The profile named in an address, and reading what it has set."""
 
+import contextlib
+from collections.abc import Iterator
 from typing import Annotated
 
 from fastapi import Depends, HTTPException
 
 from iamsupercb import paths, profiles
-from iamsupercb.errors import ProfileError
+from iamsupercb.errors import ConfigInvalidError, ProfileError
 
 
 def profile_folder(profile: str) -> str:
@@ -19,3 +21,12 @@ def profile_folder(profile: str) -> str:
 
 
 Profile = Annotated[str, Depends(profile_folder)]
+
+
+@contextlib.contextmanager
+def readable_settings() -> Iterator[None]:
+    """Say which document can't be used; the message holds no value and no path."""
+    try:
+        yield
+    except ConfigInvalidError as error:
+        raise HTTPException(422, str(error)) from None

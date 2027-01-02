@@ -14,6 +14,7 @@ from iamsupercb.informatics.worklists import (
     WorklistError,
     WorklistExistsError,
     WorklistNotFoundError,
+    WorklistStorageError,
     add_study,
     create_worklist,
     delete_worklist,
@@ -69,6 +70,8 @@ def test_values_are_trimmed_and_blank_ones_left_out():
         {"patient_id": " ", "accession_number": ""},
         {"mrn_integration_id": "MRN", "user_id": "ann"},
         {"patient_id": "a&b"},
+        {"patient_id": "a%b"},
+        {"patient_id": "a\x9fb"},
         {"patient_id": "P1", "user_id": "John Smith"},
         {"accession_number": "A#1"},
         {"accession_number": "A=1"},
@@ -162,7 +165,7 @@ def test_a_damaged_file_is_reported_without_its_text_and_never_replaced():
     (file,) = files()
     file.write_text('{"worklists": [{"name": "SECRET-ID"}', encoding="utf-8")
     for attempt in (lambda: list_worklists(ANN), lambda: create_worklist(ANN, "Friday")):
-        with pytest.raises(WorklistError, match="is damaged") as refused:
+        with pytest.raises(WorklistStorageError, match="is damaged") as refused:
             attempt()
         assert "SECRET-ID" not in str(refused.value)
     assert "SECRET-ID" in file.read_text(encoding="utf-8")
@@ -240,3 +243,18 @@ def test_what_can_not_be_moved_is_an_error_and_never_an_empty_list(monkeypatch) 
     with pytest.raises(WorklistError, match="Could not move"):
         create_worklist(ANN, "Friday")
     assert former.exists() and not directory().exists()
+
+
+def test_what_an_earlier_version_writes_after_the_move_is_said_to_be_ignored(caplog) -> None:
+    create_worklist(ANN, "Monday")
+    former = paths.ephemeral_dir() / "sectra" / "worklists"
+    former.mkdir(parents=True)
+    (former / ".mutex").touch()
+    assert names(ANN) == ["Monday"]
+    assert "earlier version" not in caplog.text  # nothing is lost by an empty folder
+    (former / f"{'0' * 64}.json").write_text("{}", encoding="utf-8")
+    assert names(ANN) == ["Monday"]
+    create_worklist(ANN, "Friday")
+    told = [record for record in caplog.records if "earlier version" in record.getMessage()]
+    assert [record.levelname for record in told] == ["WARNING"]
+    assert str(former) in told[0].getMessage() and str(directory()) in told[0].getMessage()

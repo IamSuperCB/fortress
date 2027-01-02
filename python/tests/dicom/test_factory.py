@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from pydicom.dataset import Dataset
 
-from dicom.datasets import instance, query, uids
+from dicom.datasets import instance, query, uids, walks_of
 from iamsupercb import paths, permissions, profiles
 from iamsupercb.dicom.errors import (
     DicomConflictError,
@@ -188,8 +188,9 @@ def test_a_move_keeps_what_was_not_stored(
     if fails == "store":
         (work.root.parent).mkdir(parents=True)
         work.root.write_text("in the way")
-    else:
-        monkeypatch.setattr(work, "exists", lambda uid: False)
+    else:  # said to be kept, and it is nowhere
+        nowhere = work.root / "nowhere.dcm"
+        monkeypatch.setattr(work, "store", lambda *args, **options: nowhere)
     done = transfer(source, work, Dataset(), move=True)
     assert done == Transferred(failed=2)
     assert len(uids(source.find(Dataset()))) == 2
@@ -257,9 +258,13 @@ def test_a_store_never_brings_a_profile_back(app_root: Path) -> None:
     assert not (paths.profiles_root() / "work").exists()
 
 
+@pytest.mark.parametrize("series", ["1.2.3.1", "1.2.3.9"], ids=["same-series", "another"])
 @pytest.mark.parametrize("layout", list(RepoType))
 def test_a_move_keeps_what_was_stored_again(
-    two: tuple[LazyArchive, LazyArchive], monkeypatch: pytest.MonkeyPatch, layout: RepoType
+    two: tuple[LazyArchive, LazyArchive],
+    monkeypatch: pytest.MonkeyPatch,
+    layout: RepoType,
+    series: str,
 ) -> None:
     """A sender may correct an instance while it is being moved."""
     profiles.create_profile("old")
@@ -268,11 +273,66 @@ def test_a_move_keeps_what_was_stored_again(
     _, work = two
     real = work.store
 
-    def store_while_it_is_sent_again(dataset: Dataset, data: bytes | None = None) -> None:
-        real(dataset, data)
-        source.store(instance(PatientID="TEST-corrected"))
+    def store_while_it_is_sent_again(dataset: Dataset, data=None, replace=True):
+        stored = real(dataset, data, replace)
+        source.store(instance(series=series, PatientID="TEST-corrected"))
+        return stored
 
     monkeypatch.setattr(work, "store", store_while_it_is_sent_again)
     assert transfer(source, work, Dataset(), move=True) == Transferred(copied=1, failed=1)
     assert source.retrieve("1.2.3.1.1").PatientID == "TEST-corrected"
     assert work.retrieve("1.2.3.1.1").PatientID == "TEST-first"
+
+
+def test_a_move_looks_through_each_archive_once(
+    two: tuple[LazyArchive, LazyArchive], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Not once for each question about each instance: there can be thousands of series."""
+    source, work = two
+    work.store(instance("3.3.3", "3.3", "3.3.1"))
+    walked = walks_of(monkeypatch)
+    assert transfer(source, work, Dataset(), move=True) == Transferred(copied=2, removed=2)
+    assert walked.count(source.root) == 1
+    # Once for what is there already, and once for each stored, which looks for itself.
+    assert walked.count(work.root) == 1 + 2
+
+
+def test_a_move_follows_what_went_to_another_series_before_its_turn(
+    two: tuple[LazyArchive, LazyArchive], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It is not where it was looked for, and is found where it is."""
+    source, work = two
+    real = work.store
+    first: list[str] = []
+
+    def store(dataset: Dataset, data=None, replace=True):
+        if not first:
+            first.append(dataset.SOPInstanceUID)
+            source.store(instance("2.2.2", "2.2", "2.2.9", PatientID="TEST-moved"))
+        return real(dataset, data, replace)
+
+    monkeypatch.setattr(work, "store", store)
+    assert transfer(source, work, Dataset(), move=True) == Transferred(copied=2, removed=2)
+    assert first == ["1.2.3.1.1"]  # so the one that moved was still to come
+    assert uids(source.find(Dataset())) == []
+    assert work.retrieve("2.2.2").PatientID == "TEST-moved"
+
+
+def test_what_arrives_during_a_transfer_is_not_replaced(
+    two: tuple[LazyArchive, LazyArchive], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The destination was looked through before it came: storing looks again."""
+    source, work = two
+    work.store(instance("3.3.3", "3.3", "3.3.1"))
+    real = source.retrieve
+
+    def retrieve(uid: str, held=None) -> Dataset:
+        if uid == "1.2.3.1.1":
+            work.store(instance(PatientID="TEST-arrived"))
+        return real(uid, held)
+
+    monkeypatch.setattr(source, "retrieve", retrieve)
+    done = transfer(source, work, Dataset(), move=True)
+    assert done == Transferred(copied=1, skipped=1, removed=1)
+    assert work.retrieve("1.2.3.1.1").PatientID == "TEST-arrived"
+    assert uids(source.find(Dataset())) == ["1.2.3.1.1"]

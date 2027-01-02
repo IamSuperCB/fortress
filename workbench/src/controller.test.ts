@@ -75,7 +75,10 @@ const folders = { config_dir: ${JSON.stringify(root)}, ephemeral_dir: '/nowhere-
 if (verb === 'overview') {
   console.log(JSON.stringify({
     app,
-    server: { host: '127.0.0.1', port: ports[app], tls_certfile: '', error: null },
+    server: {
+      host: app === 'solitude' ? '127.0.0.1' : '0.0.0.0',
+      port: ports[app], tls_certfile: '', error: null,
+    },
     dicom_scp: { error: 'not set up' },
     core: folders,
     profiles: [{ ...folders, name: 'default', documents: [{ name: 'notes', file: ${JSON.stringify(document)} }] }],
@@ -179,6 +182,26 @@ if (verb === 'overview') {
     assert.ok(!alive(first))
     server('stop')
     await until(async () => !(await up()) && solitude().includes('Stopped'), 'stopped')
+    assert.deepEqual(made.errors, [])
+  })
+
+  await t.test('API docs is offered only for a server on loopback', async () => {
+    const multitude = () => /data-page="multitude">(.*?)<\/section>/s.exec(shown)?.[1] ?? ''
+    const docs = (html: string) =>
+      html.split('<button').find((each) => each.includes('aria-label="API docs"')) ?? ''
+    const off = (html: string) => / disabled/.test(docs(html).split('>')[0] as string)
+    for (const app of ['solitude', 'multitude']) send({ type: 'server', app, action: 'start' })
+    await until(
+      () => [solitude(), multitude()].every((html) => html.includes('started here')),
+      'started both',
+    )
+    assert.ok(!off(solitude()))
+    assert.ok(off(multitude()))
+    for (const app of ['solitude', 'multitude']) send({ type: 'server', app, action: 'stop' })
+    await until(
+      () => [solitude(), multitude()].every((html) => html.includes('Stopped')),
+      'stopped both',
+    )
     assert.deepEqual(made.errors, [])
   })
 

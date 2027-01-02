@@ -249,6 +249,56 @@ test('changes to one thing are sent one after another, the latest last', async (
   assert.equal(slider(page, 'Ceiling').value, '32')
 })
 
+/** Go to the overview, which has no light's own slider, and back to the rooms. */
+async function leaveAndReturn(page: Page, to: string, shown: () => boolean) {
+  window.location.hash = OVERVIEW
+  await page.until(() => !shown())
+  window.location.hash = to
+  await page.until(shown)
+}
+
+test('a page left and come back to does not get ahead of what it asked', async (context) => {
+  const { page, made } = await at(context)
+  made.hold()
+  letGo(slider(page, 'Ceiling'), 30)
+  letGo(slider(page, 'Ceiling'), 31)
+  await page.pause()
+  await leaveAndReturn(page, HUE_ROOMS, () => Boolean(slider(page, 'Ceiling')))
+
+  letGo(slider(page, 'Ceiling'), 32)
+  await page.pause()
+  assert.deepEqual(
+    page.changes().map((each) => each.body),
+    [{ brightness: 30 }],
+  )
+  made.release()
+  await page.until(() => page.changes().length === 2)
+  await page.pause()
+  assert.deepEqual(page.changes().at(-1)!.body, { brightness: 32 })
+  assert.equal(page.changes().length, 2)
+  // What was asked is let go of once it is through: the hub's word counts again.
+  made.state.house.rooms[0]!.lights[0]!.brightness = 55
+  await leaveAndReturn(page, HUE_ROOMS, () => Boolean(slider(page, 'Ceiling')))
+  await page.until(() => slider(page, 'Ceiling').value === '55')
+})
+
+test('what waits to be sent is not sent after signing out', async (context) => {
+  const { page, made } = await at(context)
+  made.hold()
+  letGo(slider(page, 'Ceiling'), 30)
+  letGo(slider(page, 'Ceiling'), 31)
+  await page.pause()
+  page
+    .all<HTMLButtonElement>('button')
+    .find((each) => each.textContent === 'Sign out')!
+    .click()
+  await page.pause()
+  made.release()
+  await page.pause()
+  await page.pause()
+  assert.equal(page.changes().filter((each) => each.path.startsWith(BASE)).length, 1)
+})
+
 test('a change that is refused says why in its room, and is taken back', async (context) => {
   const { page, made } = await at(context)
   made.state.refusal = 'the Hue bridge can’t be reached'
@@ -592,6 +642,26 @@ test('Stop is sent at once, and a position still waiting is not sent', async (co
   assert.deepEqual(page.alerts(), [])
 })
 
+test('Stop after coming back drops a position that still waits', async (context) => {
+  const { page, made } = await shading(context)
+  made.hold()
+  letGo(position(page, 'Blind'), 60)
+  await page.pause()
+  letGo(position(page, 'Blind'), 80)
+  await page.pause()
+  await leaveAndReturn(page, CASETA_ROOMS, () => Boolean(position(page, 'Blind')))
+
+  shadeButton(page, 'Blind', 'Stop').click()
+  await page.until(() => page.changes().length === 2)
+  made.release()
+  await page.pause()
+  await page.pause()
+  assert.deepEqual(asked(page), [
+    ['PUT', '/shades/8', { position: 60 }],
+    ['POST', '/shades/8/stop', undefined],
+  ])
+})
+
 test('a fan or a shade that is refused says why in its room, and is taken back', async (context) => {
   const { page, made } = await shading(context)
   made.state.refusal = 'the Caséta hub can’t be reached'
@@ -612,4 +682,72 @@ test('the overview lists a room with no light without a switch', async (context)
   assert.deepEqual(page.texts('main li'), ['Bedroom'])
   assert.equal(page.all('main [role=switch], main select, main input').length, 0)
   assert.deepEqual(page.texts('main a'), ['Lutron Caséta rooms', '2 devices in no room'])
+})
+
+test('a room and its lights are switched in the order asked', async (context) => {
+  const { page, made } = await at(context)
+  made.hold()
+  letGo(slider(page, 'Kitchen'), 30)
+  await page.pause()
+  letGo(slider(page, 'Kitchen'), 31)
+  await page.pause()
+  lamp(page, 'Ceiling').click()
+  await page.pause()
+  made.release()
+  await page.until(() => page.changes().length === 3)
+  assert.deepEqual(
+    page.changes().map((each) => [each.path.slice(HUE.length), each.body]),
+    [
+      ['/rooms/r1', { brightness: 30 }],
+      ['/rooms/r1', { brightness: 31 }],
+      ['/lights/l1', { on: false }],
+    ],
+  )
+})
+
+test('a scene is recalled after what was asked of its lights before it', async (context) => {
+  const { page, made } = await at(context)
+  made.hold()
+  letGo(slider(page, 'Ceiling'), 30)
+  await page.pause()
+  letGo(slider(page, 'Ceiling'), 31)
+  await page.pause()
+  await page.press('Relax')
+  await page.pause()
+  made.release()
+  await page.until(() => page.changes().length === 3)
+  assert.deepEqual(
+    page.changes().map((each) => each.path.slice(HUE.length)),
+    ['/lights/l1', '/lights/l1', '/scenes/s1/recall'],
+  )
+})
+
+test('a slider let go shows what the hub said meanwhile, unless it was moved', async (context) => {
+  context.mock.timers.enable({ apis: ['setInterval'] })
+  const { page, made, asked } = await at(context)
+  const field = slider(page, 'Desk')
+  const pointer = (type: string) => field.dispatchEvent(new window.Event(type, { bubbles: true }))
+  /** The hub says this while the slider is held. */
+  async function told(brightness: number) {
+    pointer('pointerdown')
+    made.state.house.other_lights[0]!.brightness = brightness
+    const before = asked()
+    context.mock.timers.tick(5000)
+    await page.until(() => asked() === before + 1)
+    await page.pause()
+  }
+
+  await told(10)
+  assert.equal(field.value, '40')
+  pointer('pointerup')
+  await page.until(() => field.value === '10' && field.parentElement!.textContent!.includes('10%'))
+
+  // Moved, it is asked for, also where the page's `change` comes after the pointer is up.
+  await told(20)
+  fill(field, '66')
+  pointer('pointerup')
+  assert.equal(field.value, '66')
+  field.dispatchEvent(new window.Event('change', { bubbles: true }))
+  await page.until(() => page.changes().length === 1)
+  assert.deepEqual(page.changes()[0]!.body, { brightness: 66 })
 })

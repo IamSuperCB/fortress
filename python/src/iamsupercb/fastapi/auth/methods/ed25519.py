@@ -135,11 +135,13 @@ class KeyRegistry:
         self._change(edit)
 
 
-def start_challenge(key_id: str, issuer: str, store: ExpiringStore, seconds: float) -> Challenge:
+def start_challenge(
+    key_id: str, issuer: str, store: ExpiringStore, seconds: float, address: str = ""
+) -> Challenge:
     """A challenge for a key id, whether or not such a key exists."""
     challenge_id = secrets.token_urlsafe(24)
     nonce = secrets.token_urlsafe(32)
-    store.put(challenge_id, _Pending(key_id, issuer, nonce), seconds)
+    store.put(challenge_id, _Pending(key_id, issuer, nonce), seconds, address)
     return Challenge(challenge_id, nonce, issuer)
 
 

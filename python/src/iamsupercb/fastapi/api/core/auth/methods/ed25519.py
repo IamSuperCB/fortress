@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from iamsupercb.fastapi.auth.dependencies import Idp, require_method
+from iamsupercb.fastapi.auth.dependencies import ClientAddress, Idp, require_method
 from iamsupercb.fastapi.auth.methods.ed25519 import KEY_ID_PATTERN, Challenge
 from iamsupercb.fastapi.auth.principal import SignInFailed
 from iamsupercb.fastapi.auth.tokens import TokenPair
@@ -25,9 +25,9 @@ class SignatureRequest(BaseModel):
 
 
 @router.post("/challenge")
-def challenge(body: ChallengeRequest, idp: Idp) -> Challenge:
+def challenge(body: ChallengeRequest, idp: Idp, address: ClientAddress) -> Challenge:
     """Something to sign, for any key id, so none can be found by asking."""
-    return idp.key_challenge(body.key_id)
+    return idp.key_challenge(body.key_id, address)
 
 
 @router.post("/token")

@@ -10,14 +10,14 @@ import contextlib
 from collections.abc import Iterator
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import Field
 
 from iamsupercb.dicom.errors import DicomConflictError, DicomError, InvalidValueError
 from iamsupercb.dicom.scp.service import ScpState
+from iamsupercb.fastapi.api.body import RequestBody
 from iamsupercb.fastapi.api.dicom import answered
-from iamsupercb.fastapi.api.profiles.scope import Profile
-from iamsupercb.fastapi.api.profiles.vendors.common import Who, readable_settings
-from iamsupercb.fastapi.auth.dependencies import require_owner
+from iamsupercb.fastapi.api.profiles.scope import Profile, readable_settings
+from iamsupercb.fastapi.auth.dependencies import Who, require_owner
 from iamsupercb.informatics.query import Found, Retrieved, retrieve, search
 from iamsupercb.informatics.settings import InformaticsSettings
 from iamsupercb.log import get_logger
@@ -26,10 +26,8 @@ logger = get_logger(__name__)
 router = APIRouter(dependencies=[Depends(require_owner)])
 
 
-class Search(BaseModel):
+class Search(RequestBody):
     """What to search for: at least one of these."""
-
-    model_config = ConfigDict(extra="forbid")
 
     patient_id: str = Field("", max_length=200)
     patient_name: str = Field("", max_length=200)
@@ -39,10 +37,8 @@ class Search(BaseModel):
     modality: str = Field("", max_length=200)
 
 
-class Wanted(BaseModel):
+class Wanted(RequestBody):
     """The study to retrieve."""
-
-    model_config = ConfigDict(extra="forbid")
 
     study_uid: str = Field(max_length=64)
 

@@ -10,7 +10,8 @@ import {
   type Retrieval,
   type SearchForm,
 } from '../../../informatics/find.ts'
-import type { Found, FoundStudy, Reach } from '../../../informatics/types.ts'
+import type { Found, FoundStudy } from '../../../informatics/types.ts'
+import type { Reach } from '../../../ReachNotice.tsx'
 import { ReachNotice } from '../../../ReachNotice.tsx'
 import { useAction } from '../../../useAction.ts'
 
@@ -138,6 +139,12 @@ export function Studies({ profile }: { profile: string }) {
             <p className="muted">
               {studies.length === 1 ? '1 study' : `${studies.length} studies`}, the newest first.
             </p>
+            {/* Its own row may be gone, after another search. */}
+            {retrieving && (
+              <p className="muted" role="status">
+                A study is being retrieved. Another can be asked for once it is through.
+              </p>
+            )}
             <div className="wide">
               <table className="list">
                 <thead>

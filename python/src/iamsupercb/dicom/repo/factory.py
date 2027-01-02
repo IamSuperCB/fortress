@@ -1,7 +1,7 @@
 """Each profile's archive, with its layout recorded once."""
 
 import json
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -13,7 +13,7 @@ from iamsupercb.dicom.errors import (
     DicomNotFoundError,
     DicomStoreError,
 )
-from iamsupercb.dicom.repo.filesystem import LOCK_NAME, FilesystemRepo, unwritable
+from iamsupercb.dicom.repo.filesystem import LOCK_NAME, FilesystemRepo, Held, unwritable
 from iamsupercb.dicom.repo.hierarchical import HierarchicalRepo
 from iamsupercb.dicom.repo.protocol import DicomRepo
 from iamsupercb.dicom.repo.transfer import Transferred, transfer
@@ -127,13 +127,20 @@ class LazyArchive:
             raise DicomNotFoundError("there is no such instance in the archive")
         return found
 
-    def store(self, dataset: "Dataset", data: bytes | None = None) -> None:
+    def store(
+        self, dataset: "Dataset", data: bytes | None = None, replace: bool = True
+    ) -> Path | None:
         """Keep an instance, making the archive if this is its first."""
-        open_repo(self.root, self.requested, self.within).store(dataset, data)
+        return open_repo(self.root, self.requested, self.within).store(dataset, data, replace)
 
-    def retrieve(self, uid: str) -> "Dataset":
+    def look(self, uids: Iterable[str]) -> Held:
+        """Where each of these instances is: nowhere, if there is no archive."""
+        found = open_existing_repo(self.root)
+        return found.look(uids) if found is not None else lambda uid: []
+
+    def retrieve(self, uid: str, held: Held | None = None) -> "Dataset":
         """A whole instance."""
-        return self._existing().retrieve(uid)
+        return self._existing().retrieve(uid, held)
 
     def find(self, query: "Dataset") -> Iterator["Dataset"]:
         """The headers of the instances a query matches."""
@@ -141,18 +148,18 @@ class LazyArchive:
         if found is not None:
             yield from found.find(query)
 
-    def exists(self, uid: str) -> bool:
-        """Whether an instance is kept."""
+    def exists(self, uid: str, held: Held | None = None) -> bool:
+        """Whether an instance is kept. With `held`, whether that look saw it."""
         found = open_existing_repo(self.root)
-        return found is not None and found.exists(uid)
+        return found is not None and found.exists(uid, held)
 
-    def version(self, uid: str) -> object:
+    def version(self, uid: str, held: Held | None = None) -> object:
         """What changes whenever the instance is stored again."""
-        return self._existing().version(uid)
+        return self._existing().version(uid, held)
 
-    def delete(self, uid: str, unchanged_since: object = None) -> bool:
+    def delete(self, uid: str, unchanged_since: object = None, held: Held | None = None) -> bool:
         """Remove an instance, unless it was stored again since its `version` was taken."""
-        return self._existing().delete(uid, unchanged_since)
+        return self._existing().delete(uid, unchanged_since, held)
 
 
 def archive_of(scope: paths.Scope = None, requested: RepoType | None = None) -> LazyArchive:

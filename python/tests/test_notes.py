@@ -1,6 +1,7 @@
 """Notes as files: what a path may be, check-outs, conflicts, ownership and folders."""
 
 import errno
+import json
 import os
 import stat
 import threading
@@ -945,3 +946,142 @@ def test_a_note_is_shared_and_taken_back_through_a_link(
     assert mine.set_visibility("ideas/a.md", SHARED).visibility == SHARED
     mine.check_out("ideas/a.md", SHARED)
     assert mine.set_visibility("ideas/a.md", PRIVATE).content == "one"
+
+
+@pytest.mark.parametrize("visibility", [PRIVATE, SHARED])
+def test_nothing_is_written_through_a_link_to_what_is_not_there(
+    tmp_path: Path, visibility: str
+) -> None:
+    """As to a disk that isn't mounted: what is made in its place would be hidden by it later."""
+    paths.use_app("multitude")
+    location = locations.core_location()
+    folder = location.root if visibility == SHARED else location.private_root
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    folder.symlink_to(tmp_path / "disk" / "notes")
+    mine = Notes(location, ANN)
+    with pytest.raises(StorageError, match="not mounted"):
+        mine.create("ideas/a.md", "one", visibility)
+    assert not (tmp_path / "disk").exists()
+    assert not location.owners.exists() or "ideas" not in location.owners.read_text()
+
+
+def test_a_note_is_not_shared_into_what_is_not_there(
+    two: tuple[Notes, Notes], tmp_path: Path
+) -> None:
+    ann, _ = two
+    ann.create("a.md", "text")
+    ann.check_out("a.md")
+    ann.location.root.symlink_to(tmp_path / "disk" / "notes")
+    with pytest.raises(StorageError, match="not mounted"):
+        ann.set_visibility("a.md", SHARED)
+    assert not (tmp_path / "disk").exists()
+    assert ann.read("a.md").visibility == PRIVATE
+
+
+def two_filesystems(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Put the private and the shared notes as far apart as on two disks: no rename crosses."""
+    real = Path.replace
+
+    def replace(self: Path, target: Path) -> Path:
+        if ("notes_private" in self.parts) != ("notes_private" in Path(target).parts):
+            raise OSError(errno.EXDEV, os.strerror(errno.EXDEV))
+        return real(self, target)
+
+    monkeypatch.setattr(Path, "replace", replace)
+
+
+def leftovers(location: locations.Location) -> list[str]:
+    """Hidden files left among the notes."""
+    return [
+        path.name for root in (location.root, location.private_root) for path in root.rglob(".*")
+    ]
+
+
+def test_a_note_and_its_pictures_cross_to_another_filesystem_and_back(
+    two: tuple[Notes, Notes], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ann, bob = two
+    ann.create("ideas/a.md", "text")
+    ann.check_out("ideas/a.md")
+    ann.add_image("ideas/a.md", "p.png", PNG)
+    private = ann.location.private_root / ANN.key / "ideas"
+    (private / "a.md.assets" / "kept" / "deeper").mkdir(parents=True)  # put there by hand
+    (private / "a.md.assets" / "kept" / "deeper" / "own.txt").write_text("mine")
+    (private / "a.md.assets" / "link.png").symlink_to("p.png")
+    os.utime(private / "a.md", (1_000_000, 1_000_000))
+    two_filesystems(monkeypatch)
+    for visibility, root, gone in (
+        (SHARED, ann.location.root / "ideas", private),
+        (PRIVATE, private, ann.location.root / "ideas"),
+    ):
+        moved = ann.set_visibility("ideas/a.md", visibility)
+        assert (moved.visibility, moved.content, moved.modified) == (visibility, "text", 1_000_000)
+        assert moved.lock.mine
+        assert ann.read_image("ideas/a.md.assets/p.png", visibility)[0] == PNG
+        assert (root / "a.md.assets" / "kept" / "deeper" / "own.txt").read_text() == "mine"
+        assert os.readlink(root / "a.md.assets" / "link.png") == "p.png"
+        assert not (gone / "a.md").exists() and not (gone / "a.md.assets").exists()
+        assert stat.S_IMODE((root / "a.md").stat().st_mode) == 0o600
+        assert stat.S_IMODE((root / "a.md.assets").stat().st_mode) == 0o700
+        assert leftovers(ann.location) == []
+    assert bob.list_notes() == ([], False)
+
+
+def test_a_linked_pictures_folder_crosses_as_the_link_it_is(
+    two: tuple[Notes, Notes], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ann, _ = two
+    ann.create("a.md", "text")
+    ann.check_out("a.md")
+    private = ann.location.private_root / ANN.key
+    (private / "mine").mkdir()
+    (private / "mine" / "p.png").write_bytes(PNG)
+    (private / "a.md.assets").symlink_to(private / "mine")
+    two_filesystems(monkeypatch)
+    ann.set_visibility("a.md", SHARED)
+    assert os.readlink(ann.location.root / "a.md.assets") == str(private / "mine")
+    assert not os.path.lexists(private / "a.md.assets")
+    assert (private / "mine" / "p.png").read_bytes() == PNG  # what it led to stays
+
+
+@pytest.mark.parametrize("what", ["the copy", "the copy of the pictures", "the removal"])
+def test_a_crossing_that_fails_leaves_the_note_where_it_was(
+    two: tuple[Notes, Notes], monkeypatch: pytest.MonkeyPatch, what: str
+) -> None:
+    ann, bob = two
+    ann.create("a.md", "text")
+    ann.check_out("a.md")
+    ann.add_image("a.md", "p.png", PNG)
+    pictures = ann.location.private_root / ANN.key / "a.md.assets"
+    two_filesystems(monkeypatch)
+    real_unlink = Path.unlink
+
+    def stuck(self: Path, missing_ok: bool = False) -> None:
+        if self.name == "a.md" and "notes_private" in self.parts:
+            raise OSError(errno.EIO, os.strerror(errno.EIO))
+        real_unlink(self, missing_ok)
+
+    real_fsync = os.fsync
+    calls = []
+
+    def full_at_the_copy(handle: int) -> None:
+        calls.append(handle)
+        if len(calls) == 2:  # the record of the creator is written first, then the copy
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        real_fsync(handle)
+
+    if what == "the copy":
+        monkeypatch.setattr(os, "fsync", full_at_the_copy)
+    elif what == "the removal":
+        monkeypatch.setattr(Path, "unlink", stuck)
+    else:
+        os.mkfifo(pictures / "pipe")  # which a rename would take, and a copy can't
+    with pytest.raises(StorageError) as raised:
+        ann.set_visibility("a.md", SHARED)
+    assert "a.md" not in str(raised.value)
+    assert ann.read("a.md").visibility == PRIVATE
+    assert ann.read_image("a.md.assets/p.png", PRIVATE)[0] == PNG
+    assert bob.list_notes() == ([], False)
+    assert not (ann.location.root / "a.md.assets").exists()
+    assert leftovers(ann.location) == []
+    assert json.loads(ann.location.owners.read_text()) == {}

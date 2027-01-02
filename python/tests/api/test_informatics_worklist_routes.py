@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from api.informatics import INFORMATICS
 from api.sectra import MICROSOFT_USER, PASSWORD_USER, SECTRA, browser, opened
 from api.webapp import signed_in
-from iamsupercb import profiles
+from iamsupercb import paths, profiles
 
 WORKLISTS = f"{INFORMATICS}/worklists"
 
@@ -132,3 +132,21 @@ def test_a_study_added_to_a_list_may_only_name_yourself() -> None:
         assert client.post(studies, json={"patient_id": "P1", **body}).status_code == 201
     kept = client.get(WORKLISTS).json()[0]["studies"]
     assert [study["user_id"] for study in kept] == [None, "ann@corp.test"]
+
+
+def test_a_damaged_file_is_the_servers_fault_and_is_logged(client: TestClient, caplog) -> None:
+    worklist_id = made(client, "Monday")["id"]
+    (path,) = (paths.ephemeral_dir() / "informatics" / "worklists").glob("*.json")
+    path.write_text('{"worklists": [{"name": "SECRET-ID"}', encoding="utf-8")
+    for response in (
+        client.get(WORKLISTS),
+        client.post(WORKLISTS, json={"name": "Friday"}),
+        client.delete(f"{WORKLISTS}/{worklist_id}"),
+    ):
+        assert (response.status_code, response.json()) == (
+            500,
+            {"detail": "The server can't use its data."},
+        )
+    errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert len(errors) == 3 and all(f"{path.name} is damaged" in each for each in errors)
+    assert "SECRET-ID" not in caplog.text

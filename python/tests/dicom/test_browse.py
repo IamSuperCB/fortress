@@ -10,7 +10,7 @@ from pydicom.dataset import Dataset
 from pydicom.sequence import Sequence
 from pydicom.tag import Tag
 
-from dicom.datasets import instance
+from dicom.datasets import instance, walks_of
 from iamsupercb.dicom.errors import DicomNotFoundError
 from iamsupercb.dicom.repo import browse, files
 from iamsupercb.dicom.repo.browse import Order, Search
@@ -240,11 +240,31 @@ def test_removing(repo: FilesystemRepo, monkeypatch: pytest.MonkeyPatch) -> None
     """What went and what couldn't: one gone already is neither."""
     assert browse.remove(repo, ["1.2.3.1.2", "9.9"]) == {"removed": 1, "failed": 0}
 
-    def refuse(uid: str, unchanged_since: object = None) -> bool:
+    def refuse(uid: str, unchanged_since: object = None, held: object = None) -> bool:
         raise files.DicomStoreError("the archive can't be changed")
 
     monkeypatch.setattr(repo, "delete", refuse)
     assert browse.remove(repo, ["1.2.3.1.10"]) == {"removed": 0, "failed": 1}
+
+
+def test_removing_many_looks_through_the_archive_once(
+    repo: FilesystemRepo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Not once for each instance: there can be thousands of series."""
+    uids = [values["SOPInstanceUID"] for _, values in browse.instances_of(repo, "1.2.3")]
+    walked = walks_of(monkeypatch)
+    assert browse.remove(repo, uids) == {"removed": 4, "failed": 0}
+    assert walked.count(repo.root) == (1 if isinstance(repo, HierarchicalRepo) else 0)
+
+
+def test_removing_a_file_added_by_hand_under_another_name(repo: FilesystemRepo) -> None:
+    """It can't be deleted, and the answer must not say that all went."""
+    named = repo.path_of("1.2.3.1.2")
+    other = named.with_name("added-by-hand.dcm")
+    named.rename(other)
+    uids = [values["SOPInstanceUID"] for _, values in browse.instances_of(repo, "1.2.3")]
+    assert browse.remove(repo, uids) == {"removed": 3, "failed": 1}
+    assert other.is_file()
 
 
 @pytest.fixture

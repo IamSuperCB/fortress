@@ -3,6 +3,7 @@
 import logging
 import struct
 import sys
+import tracemalloc
 from importlib.util import find_spec
 from io import BytesIO
 from pathlib import Path
@@ -13,7 +14,7 @@ from pydicom.dataset import Dataset
 
 from dicom.datasets import instance, lookup_table, undefined_length
 from iamsupercb.dicom.errors import DicomError
-from iamsupercb.dicom.render import render_frame, render_png
+from iamsupercb.dicom.render import render_file, render_frame, render_png
 from iamsupercb.dicom.repo import files
 from iamsupercb.dicom.transcode import transcode
 
@@ -48,6 +49,38 @@ def shades(dataset: Dataset, **options: object) -> list:
     image = render_frame(dataset, **options)
     width, height = image.size
     return [image.getpixel((column, row)) for row in range(height) for column in range(width)]
+
+
+@needs_imaging
+@pytest.mark.parametrize("value", ["abc", "1\\2"])
+def test_a_frame_count_that_is_no_number(tmp_path: Path, value: str) -> None:
+    """Refused, and not a crash."""
+    dataset = gray(1, 2)
+    dataset.add_new(0x00280008, "LO", value)
+    path = tmp_path / "image.dcm"
+    path.write_bytes(files.encode(dataset).replace(b"\x28\x00\x08\x00LO", b"\x28\x00\x08\x00IS"))
+    with pytest.raises(DicomError, match="NumberOfFrames is not a number"):
+        render_frame(files.read(path))
+
+
+@needs_imaging
+@pytest.mark.parametrize(("rows", "columns", "samples"), [(65535, 65535, 1), (4000, 4000, 3)])
+def test_an_image_too_large_to_draw(rows: int, columns: int, samples: int) -> None:
+    """Refused by what it says of itself, before anything is decoded: a small file can claim, or
+    unpack to, gigabytes."""
+    dataset = gray(1, 2)
+    dataset.Rows, dataset.Columns, dataset.SamplesPerPixel = rows, columns, samples
+    with pytest.raises(DicomError, match="at most 40,000,000 are drawn"):
+        render_frame(dataset)
+
+
+@needs_imaging
+def test_a_size_that_is_two_numbers() -> None:
+    """Said to be so, and not that the pixels are at fault."""
+    dataset = gray(1, 2)
+    dataset.Rows = [1, 1]
+    with pytest.raises(DicomError, match="its size is not given in numbers"):
+        render_frame(dataset)
 
 
 @needs_imaging
@@ -303,3 +336,80 @@ def test_a_frames_own_group_comes_before_the_shared_one() -> None:
     dataset.PerFrameFunctionalGroupsSequence = [Dataset(), functional(window=(50, 1))]
     assert shades(dataset, frame=0) == [1, 255]
     assert shades(dataset, frame=1) == [255, 255]
+
+
+def written(folder: Path, dataset: Dataset) -> Path:
+    """A file of an instance."""
+    path = folder / "image.dcm"
+    path.write_bytes(files.encode(dataset))
+    return path
+
+
+@needs_imaging
+@pytest.mark.parametrize(
+    "syntax",
+    [
+        uid.ImplicitVRLittleEndian,
+        uid.ExplicitVRLittleEndian,
+        uid.ExplicitVRBigEndian,
+        uid.DeflatedExplicitVRLittleEndian,
+        uid.RLELossless,
+    ],
+    ids=lambda syntax: syntax.name,
+)
+def test_a_frame_from_a_file_is_the_frame_from_the_data_set(tmp_path: Path, syntax: str) -> None:
+    """Whether it is taken alone or, as from a deflated file, with all the rest."""
+    plain = uid.ExplicitVRLittleEndian if syntax == uid.RLELossless else syntax
+    dataset = instance(syntax=plain, frames=3, rows=16, columns=16)
+    if syntax == uid.RLELossless:
+        transcode(dataset, syntax)
+    path = written(tmp_path, dataset)
+    whole = files.read(path)
+    for frame in range(3):
+        assert render_file(path, frame).tobytes() == render_frame(whole, frame).tobytes()
+    with pytest.raises(DicomError, match="there is no frame 3"):
+        render_file(path, 3)
+
+
+@needs_imaging
+def test_only_the_frame_drawn_is_read(tmp_path: Path) -> None:
+    """A file can hold hundreds."""
+    path = written(tmp_path, instance(frames=64, rows=256, columns=256))
+    render_file(path)  # what is imported and made once
+    tracemalloc.start()
+    try:
+        render_file(path, 5)
+        _, most = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert most < path.stat().st_size / 2
+
+
+@needs_imaging
+@pytest.mark.parametrize(
+    "syntax", [uid.ImplicitVRLittleEndian, uid.ExplicitVRLittleEndian], ids=["implicit", "explicit"]
+)
+def test_pixels_cut_short_are_not_filled_from_what_follows(tmp_path: Path, syntax: str) -> None:
+    """A file is longer than its pixel data may be, and what is after them is not a picture."""
+    dataset = instance(syntax=syntax, rows=5, columns=5)
+    dataset.PixelData = bytes(range(10))
+    dataset.add_new(0xFFFCFFFC, "OB", bytes(400))  # padding, which may end a file
+    with pytest.raises(DicomError, match="does not fit its description"):
+        render_file(written(tmp_path, dataset))
+
+
+@needs_imaging
+def test_a_frame_count_that_is_no_number_in_a_file(tmp_path: Path) -> None:
+    """Which also keeps the pixels' length from being worked out."""
+    dataset = gray(1, 2)
+    dataset.add_new(0x00280008, "LO", "abc")
+    path = tmp_path / "image.dcm"
+    path.write_bytes(files.encode(dataset).replace(b"\x28\x00\x08\x00LO", b"\x28\x00\x08\x00IS"))
+    with pytest.raises(DicomError, match="NumberOfFrames is not a number"):
+        render_file(path)
+
+
+def test_a_file_that_is_gone(tmp_path: Path) -> None:
+    """Said as such, for the caller to answer."""
+    with pytest.raises(FileNotFoundError):
+        render_file(tmp_path / "gone.dcm")

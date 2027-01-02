@@ -316,13 +316,22 @@ def zipped(rows: Iterable[Row]) -> Iterator[bytes]:
 def remove(archive: FilesystemRepo, instance_uids: Iterable[str]) -> dict[str, int]:
     """Delete instances, and say how many went and how many couldn't."""
     removed = failed = 0
-    for uid in instance_uids:
+    missing = set()
+    uids = list(instance_uids)
+    held = archive.look(uids)
+    for uid in uids:
         try:
-            archive.delete(uid)
+            archive.delete(uid, held=held)
             removed += 1
-        except DicomNotFoundError:  # gone already
-            continue
+        except DicomNotFoundError:
+            missing.add(uid)
         except DicomError as error:
             failed += 1
             logger.warning("instance %s was not removed: %s", uid, error)
+    # Gone already, unless a file that holds it is still listed: one added by hand under another
+    # name, which can't be deleted.
+    if missing:
+        for uid in missing & {values["SOPInstanceUID"] for _, values in archive.rows()[0]}:
+            failed += 1
+            logger.warning("instance %s was not removed: its file is not named after it", uid)
     return {"removed": removed, "failed": failed}

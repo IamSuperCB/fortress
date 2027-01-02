@@ -79,7 +79,7 @@ uv run solitude dicom archive move default work --study-date 20260101
 `copy` and `move` take `--patient-id`, `--patient-name`, `--study-instance-uid`, `--series-instance-uid`,
 `--sop-instance-uid`, `--modality` and `--study-date` (one day; there are no ranges). An instance must match all
 that are given, with `*` and `?` as wildcards; **with none, every instance matches**. A filter that is empty, such
-as from an unset variable in a script, is refused.
+as from an unset variable in a script, is refused, and so is a date, modality or UID that is not plain ASCII.
 
 `--dry-run` only counts. An instance the destination already has is skipped, and `move` then leaves it in the
 source; `--overwrite` replaces it. `move` deletes an instance only once the destination has it, and asks first
@@ -109,7 +109,8 @@ uv run solitude config set dicom_scu --json '{"default_remote_host": "pacs.examp
 
 `store` prints `sent= failed= total=`, `find` a line for each match and then `found=`, and `get` and `move`
 `completed= failed= warning=`. Each exits 1, with a `[FAIL]` line saying why, unless it succeeded. `get` and `move`
-need what they fetch named exactly (a study, series or instance UID, or a patient ID), without `*` or `?`.
+need what they fetch named exactly (a study, series or instance UID, or a patient ID), without `*` or `?`. They take
+no `--patient-name`, `--modality` or `--study-date`: a system may ignore those and send more than was asked.
 
 `store` does not go into a folder that is a link: it names it and counts it as failed, unless what it leads to is
 sent anyway. Name the link itself to send it. A filter beyond ASCII goes with its character set, Latin-1 where that
@@ -272,6 +273,12 @@ iamsupercb-ed25519-challenge
 the `upn` claim; an empty list lets nobody in). A refused sign-in logs the object ID to add. In the app registration,
 add the web redirect URI `http://localhost:8000/api/core/auth/methods/msal/callback`, or set `msal_redirect_uri` to
 the one you registered.
+
+One address may try 5 wrong passwords in 60 seconds (`login_max_attempts`, `login_lockout_seconds`), and all
+addresses together ten times as many, so one who guesses does not shut the others out. Challenges waiting to be
+signed and Microsoft sign-ins under way are held for each address apart in the same way. The address is the caller's,
+or the one a proxy on this machine names in `X-Forwarded-For`. Without that header everyone behind the proxy counts
+as one, and a program on this machine can name any address in it, so only the limit on all together holds it.
 
 A sign-in gives an access token (30 minutes) and a refresh token (7 days, used once). It can be renewed for 30 days
 (`session_expire_minutes`), and then you sign in again.

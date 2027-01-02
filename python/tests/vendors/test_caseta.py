@@ -1,9 +1,11 @@
 """Pairing with a Caséta hub, asking it, and `vendors lutron caseta`."""
 
+import itertools
 import json
 import logging
 import socket
 import ssl
+import time
 from collections.abc import Iterator
 from types import SimpleNamespace
 
@@ -11,7 +13,7 @@ import pylutron_caseta.pairing
 import pytest
 from typer.testing import CliRunner
 
-from iamsupercb import config, documents, paths, profiles
+from iamsupercb import config, documents, paths, profiles, turns
 from iamsupercb.errors import ConfigInvalidError
 from iamsupercb.vendors.lutron.caseta import bridge, client, pairing
 from iamsupercb.vendors.lutron.caseta.errors import CasetaError
@@ -211,6 +213,30 @@ def test_an_answer_that_is_no_answer_says_so(hub: StandIn, answer, problem: str)
     assert not found.reachable and problem in found.detail, found.detail
 
 
+def test_a_look_that_is_slow_at_every_answer_ends_after_three_timeouts(
+    hub: StandIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = save(hub, timeout=1)
+    usual = hub.answer
+    monkeypatch.setattr(hub, "answer", lambda asked: (time.sleep(0.5), usual(asked))[1])
+    started = time.monotonic()
+    with pytest.raises(CasetaError, match="did not finish answering in 3 seconds"):
+        bridge.survey(settings)
+    assert time.monotonic() - started < 4
+
+
+def test_a_hub_with_too_much_asked_of_it_is_not_waited_for(
+    hub: StandIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = save(hub)
+    monkeypatch.setattr(turns, "MAX_WAITING", 0)
+    with turns.turn((settings.host, settings.port), 1, lambda: CasetaError("held")):
+        found = bridge.check_hub(settings)
+    assert not found.reachable and "is busy with other requests" in found.detail, found.detail
+    assert hub.asked == []
+    assert bridge.check_hub(settings).reachable
+
+
 @pytest.mark.parametrize("answer", [b"x" * 5000, UNASKED * 100])
 def test_only_so_much_of_an_answer_is_read(
     hub: StandIn, monkeypatch: pytest.MonkeyPatch, answer: bytes
@@ -348,7 +374,9 @@ def test_an_answer_can_not_be_stretched_out_past_the_timeout(
     hub: StandIn, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     save(hub, timeout=1)
-    ticks = iter(range(0, 1000, 10))  # ten seconds pass between any two looks at the clock
+    # Two seconds pass once the answer's own limit is set, which is still within the three
+    # that the connection has.
+    ticks = itertools.chain([0, 0], itertools.repeat(2))
     monkeypatch.setattr(client, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
     found = bridge.check_hub(CasetaSettings.load())
     assert "did not answer in 1 seconds" in found.detail

@@ -3,6 +3,7 @@
 import contextlib
 import logging
 import time
+import weakref
 from collections.abc import Iterator
 from typing import Any
 
@@ -18,7 +19,7 @@ from iamsupercb.dicom.errors import DicomConflictError, DicomError, InvalidQuery
 from iamsupercb.dicom.scp import ae_titles
 from iamsupercb.dicom.scp.server import start_scp
 from iamsupercb.dicom.scp.settings import load_scp_settings
-from iamsupercb.dicom.scu import move
+from iamsupercb.dicom.scu import find, move
 from iamsupercb.dicom.scu.association import Outcome
 from iamsupercb.informatics import query as archive_query
 from iamsupercb.informatics.query import move_destination, retrieve, search, search_query
@@ -178,6 +179,44 @@ def test_no_more_than_the_most_are_answered(monkeypatch: pytest.MonkeyPatch) -> 
         found = search(settings(number), patient_id="ZZ")
     assert found.more
     assert [study.study_date for study in found.studies] == ["20260103", "20260102"]
+
+
+def test_only_as_many_as_are_answered_are_held_while_they_come(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An archive may answer with far more than it should."""
+    monkeypatch.setattr(archive_query, "MOST_STUDIES", 3)
+    sent: list[weakref.ref] = []
+    held: list[int] = []
+
+    class Answering:
+        def send_c_find(self, identifier: Dataset, sop_class: str):
+            for number in range(50):
+                found = match(f"3.{number}", StudyDate=f"202601{number % 28 + 1:02}")
+                sent.append(weakref.ref(found))
+                yield query(Status=0xFF00), found
+                del found
+                held.append(sum(each() is not None for each in sent))
+            yield query(Status=0x0000), None
+
+    @contextlib.contextmanager
+    def association(*args: object) -> Iterator[Answering]:
+        yield Answering()
+
+    monkeypatch.setattr(find, "open_association", association)
+    found = search(settings(free_port()), patient_id="ZZ")
+    assert found.more and [study.study_uid for study in found.studies] == ["3.27", "3.26", "3.25"]
+    assert len(sent) == 50 and max(held) <= 2
+
+
+def test_one_that_can_not_be_named_takes_no_place(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(archive_query, "MOST_STUDIES", 1)
+    matches = [match("", StudyDate="20260301"), match("3.1", StudyDate="20260101")]
+    matches.append(match("3.2", StudyDate="20260201"))
+    with answering(*matches) as (number, _):
+        found = search(settings(number), patient_id="ZZ")
+    assert [study.study_uid for study in found.studies] == ["3.2"]
+    assert found.more and found.unreadable
 
 
 def test_a_study_that_can_not_be_named_is_left_out(port: int) -> None:

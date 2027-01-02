@@ -19,6 +19,7 @@ from iamsupercb.dicom.filter_options import (
     SeriesUID,
     StudyDate,
     StudyUID,
+    command_filters,
     query_from,
 )
 from iamsupercb.errors import CoreError
@@ -45,6 +46,11 @@ Syntaxes = Annotated[
     list[str] | None,
     typer.Option("--transfer-syntax", help="Offer only this one. May be repeated."),
 ]
+
+#: Filters a get or move does not take. They are still known, out of the help, so that the refusal
+#: can say what to give instead.
+_NOT_SENT = {"PatientName": "--patient-name", "Modality": "--modality", "StudyDate": "--study-date"}
+_Refused = Annotated[str | None, typer.Option(hidden=True)]
 
 _MEANINGS = {
     0xA700: "the remote is out of resources",
@@ -105,6 +111,13 @@ def _retrieval(
     from iamsupercb.dicom.scp.retrieval import names_what_to_retrieve
     from iamsupercb.dicom.sop_classes import check_level
 
+    # A system may ignore what is not the ID of a patient or a UID, and send more than was asked.
+    for keyword, flag in _NOT_SENT.items():
+        if filters.get(keyword) is not None:
+            raise InvalidQueryError(
+                f"{flag} can't narrow a get or move, as a system may ignore it: name the patient "
+                "by --patient-id, or the study, series or instance by its UID"
+            )
     query = query_from(filters)
     if level is None:
         # The most specific thing that was named.
@@ -165,7 +178,7 @@ def _sent_anyway(link: Path, folder: Path) -> bool:
 
 def _walk(folder: Path, unfollowed: list[Path]) -> Iterator[Path]:
     """Every file in a folder, hidden ones aside. A link to a folder is not gone into, as it may
-    lead anywhere: it is added to `unfollowed`, unless what it leads to is found anyway."""
+    lead anywhere: it is added to `unfollowed`."""
 
     def refuse(error: OSError) -> None:
         # Skipping it would report success for files that were never sent.
@@ -174,7 +187,7 @@ def _walk(folder: Path, unfollowed: list[Path]) -> Iterator[Path]:
     for root, folders, names in os.walk(folder, onerror=refuse):
         folders[:] = sorted(name for name in folders if not name.startswith("."))
         links = (Path(root, name) for name in folders if os.path.islink(os.path.join(root, name)))
-        unfollowed.extend(link for link in links if not _sent_anyway(link, folder))
+        unfollowed.extend(links)
         yield from (Path(root, name) for name in sorted(names) if not name.startswith("."))
 
 
@@ -193,10 +206,19 @@ def store(
         settings, remote = _setup(host, port, remote_ae_title, transfer_syntax)
         wanted: list[Path] = []
         unfollowed: list[Path] = []
+        folders: list[Path] = []
         for path in paths:
             # Not `path.is_dir()`, which raises for a path in a folder that can't be entered.
-            wanted += _walk(path, unfollowed) if os.path.isdir(path) else [path]
+            if os.path.isdir(path):
+                folders.append(path)
+                wanted += _walk(path, unfollowed)
+            else:
+                wanted.append(path)
         done = c_store(settings, remote, wanted, local_ae_title)
+    # A link is no loss when what it leads to is in a folder that was named.
+    unfollowed = [
+        link for link in unfollowed if not any(_sent_anyway(link, folder) for folder in folders)
+    ]
     # Counted as failed: what is behind them was not sent.
     done.total += len(unfollowed)
     done.failures += [
@@ -233,17 +255,7 @@ def find(
     from iamsupercb.dicom.sop_classes import LEVEL_KEYS, check_level
 
     with _failures():
-        query = query_from(
-            {
-                "PatientID": patient_id,
-                "PatientName": patient_name,
-                "StudyInstanceUID": study_instance_uid,
-                "SeriesInstanceUID": series_instance_uid,
-                "SOPInstanceUID": sop_instance_uid,
-                "Modality": modality,
-                "StudyDate": study_date,
-            }
-        )
+        query = query_from(command_filters(locals()))
         level = query_retrieve_level or "STUDY"
         model = query_model or ("patient" if level.upper() == "PATIENT" else "study")
         level = check_level(level, model)
@@ -265,12 +277,12 @@ def find(
 
 def get(
     patient_id: PatientID = None,
-    patient_name: PatientName = None,
+    patient_name: _Refused = None,
     study_instance_uid: StudyUID = None,
     series_instance_uid: SeriesUID = None,
     sop_instance_uid: InstanceUID = None,
-    modality: Modality = None,
-    study_date: StudyDate = None,
+    modality: _Refused = None,
+    study_date: _Refused = None,
     query_model: Model = None,
     query_retrieve_level: Level = None,
     host: Host = None,
@@ -285,17 +297,7 @@ def get(
 
     with _failures():
         query, model, level = _retrieval(
-            {
-                "PatientID": patient_id,
-                "PatientName": patient_name,
-                "StudyInstanceUID": study_instance_uid,
-                "SeriesInstanceUID": series_instance_uid,
-                "SOPInstanceUID": sop_instance_uid,
-                "Modality": modality,
-                "StudyDate": study_date,
-            },
-            query_model,
-            query_retrieve_level,
+            command_filters(locals()), query_model, query_retrieve_level
         )
         settings, remote = _setup(host, port, remote_ae_title, transfer_syntax)
         archive = archive_of()
@@ -308,12 +310,12 @@ def move(
         str, typer.Option("--destination", help="The AE title the remote is to send to.")
     ],
     patient_id: PatientID = None,
-    patient_name: PatientName = None,
+    patient_name: _Refused = None,
     study_instance_uid: StudyUID = None,
     series_instance_uid: SeriesUID = None,
     sop_instance_uid: InstanceUID = None,
-    modality: Modality = None,
-    study_date: StudyDate = None,
+    modality: _Refused = None,
+    study_date: _Refused = None,
     query_model: Model = None,
     query_retrieve_level: Level = None,
     host: Host = None,
@@ -326,17 +328,7 @@ def move(
 
     with _failures():
         query, model, level = _retrieval(
-            {
-                "PatientID": patient_id,
-                "PatientName": patient_name,
-                "StudyInstanceUID": study_instance_uid,
-                "SeriesInstanceUID": series_instance_uid,
-                "SOPInstanceUID": sop_instance_uid,
-                "Modality": modality,
-                "StudyDate": study_date,
-            },
-            query_model,
-            query_retrieve_level,
+            command_filters(locals()), query_model, query_retrieve_level
         )
         settings, remote = _setup(host, port, remote_ae_title)
         outcome = c_move(settings, remote, query, model, level, destination, local_ae_title)

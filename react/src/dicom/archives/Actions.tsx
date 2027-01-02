@@ -1,11 +1,28 @@
 import { useState } from 'react'
 
-import { api } from '../../api.ts'
+import { api, messageOf } from '../../api.ts'
 import type { EndpointName, Params } from '../../contract.ts'
 import { save } from '../../download.ts'
 import { Notice } from '../../Notice.tsx'
 import { useAction } from '../../useAction.ts'
-import { counted, sentText, type Removed, type Sent } from './state.ts'
+import { useUp } from '../../useUp.ts'
+import { counted, sentText, type Fail, type Removed, type Sent } from './state.ts'
+
+/** A change, whose failure is also told of where the buttons have gone meanwhile. */
+function useChange(fail: Fail) {
+  const action = useAction(() => {})
+  const up = useUp()
+  const change = (what: string, ask: () => Promise<void>) =>
+    void action.run(async () => {
+      try {
+        await ask()
+      } catch (error) {
+        if (!up.current) fail(`${what} failed: ${messageOf(error)}`)
+        throw error
+      }
+    })
+  return { ...action, change }
+}
 
 /** Take a study, a series or an instance away, or delete it. */
 export function Actions({
@@ -17,6 +34,7 @@ export function Actions({
   file,
   remove,
   onRemoved,
+  fail,
 }: {
   profile: string
   what: 'study' | 'series' | 'instance'
@@ -26,8 +44,9 @@ export function Actions({
   file: string
   remove: EndpointName
   onRemoved: (done: Removed) => void
+  fail: Fail
 }) {
-  const { busy, problem, run } = useAction(() => {})
+  const { busy, problem, run, change } = useChange(fail)
 
   function take() {
     void run(async () => save(await api<Blob>(download, { params, as: 'blob' }), file))
@@ -38,7 +57,9 @@ export function Actions({
       what === 'instance' ? 'It is removed' : `${counted(instances, 'instance')} will be removed`
     const ask = `Delete this ${what}? ${goes} from the archive of ${profile} for good.`
     if (!window.confirm(ask)) return
-    void run(async () => onRemoved(await api<Removed>(remove, { params })))
+    change(`Deleting the ${what}`, async () =>
+      onRemoved(await api<Removed>(remove, { params })),
+    )
   }
 
   return (
@@ -65,6 +86,7 @@ export function Send({
   series,
   instances,
   onSent,
+  fail,
 }: {
   profile: string
   others: string[]
@@ -72,17 +94,19 @@ export function Send({
   series?: string
   instances: number
   onSent: (text: string, allGone: boolean) => void
+  fail: Fail
 }) {
   const [destination, setDestination] = useState('')
   const [overwrite, setOverwrite] = useState(false)
   const chosen = others.includes(destination) ? destination : (others[0] ?? '')
-  const { busy, problem, run } = useAction(() => {})
+  const { busy, problem, change } = useChange(fail)
 
   function send(move: boolean) {
     const goes = `Move ${counted(instances, 'instance')} to ${chosen}?`
     if (move && !window.confirm(`${goes} They are deleted from ${profile}.`)) return
     const body = { destination: chosen, study_uid: study, series_uid: series, move, overwrite }
-    void run(async () => {
+    const what = `${move ? 'Moving' : 'Copying'} the ${series ? 'series' : 'study'} to ${chosen}`
+    change(what, async () => {
       const done = await api<Sent>('archiveTransfer', { params: { profile }, body })
       onSent(sentText(done, move, chosen), move && !done.skipped && !done.failed)
     })

@@ -5,12 +5,15 @@ The archive *sends* what is retrieved to this app's DICOM listener, under an AE 
 as a move destination. Nothing here listens: the listener is `dicom scp`'s.
 """
 
+import heapq
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import date
 from typing import TYPE_CHECKING
 
 from iamsupercb import paths
 from iamsupercb.dicom import status
+from iamsupercb.dicom.connection import caller
 from iamsupercb.dicom.errors import DicomConflictError, DicomError, InvalidQueryError
 from iamsupercb.dicom.repo import files, matching
 from iamsupercb.dicom.scp.settings import peek_scp_settings
@@ -18,8 +21,6 @@ from iamsupercb.dicom.scp.settings import peek_scp_settings
 if TYPE_CHECKING:
     from pydicom.dataset import Dataset
 
-    from iamsupercb.dicom.scu.association import Remote
-    from iamsupercb.dicom.scu.settings import ScuSettings
     from iamsupercb.informatics.settings import InformaticsSettings
 
 #: The most studies one search answers with. An archive may have its own limit (Sectra's is 750
@@ -169,15 +170,6 @@ def search_query(
     return query
 
 
-def _scu(settings: "InformaticsSettings") -> tuple["ScuSettings", "Remote"]:
-    """How the archive is called: as `check_connection` calls it, whatever `dicom_scu` says."""
-    from iamsupercb.dicom.scu.association import Remote
-    from iamsupercb.dicom.scu.settings import ScuSettings
-
-    scu = ScuSettings(ae_title=settings.ae_title, timeout=settings.timeout)
-    return scu, Remote(settings.host, settings.port, settings.remote_ae)
-
-
 def _failure(code: int | None, settings: "InformaticsSettings") -> str:
     """Why a final status is not success."""
     if code is None:
@@ -235,18 +227,34 @@ def search(
         study_date=study_date,
         modality=modality,
     )
-    scu, remote = _scu(settings)
-    code, matches, unreadable = c_find(scu, remote, query, "study", "STUDY")
+    unnamed = False
+
+    def named(matches: Iterator["Dataset"]) -> Iterator[Study]:
+        nonlocal unnamed
+        for match in matches:
+            study = _study(match)
+            # One that can't be named can't be retrieved.
+            if files.is_uid(study.study_uid):
+                yield study
+            else:
+                unnamed = True
+
+    def newest(matches: Iterator["Dataset"]) -> list[Study]:
+        # Only so many are held as they arrive, and one more, to know that there are more.
+        return heapq.nlargest(
+            MOST_STUDIES + 1,
+            named(matches),
+            key=lambda each: (each.study_date, each.study_time, each.study_uid),
+        )
+
+    scu, remote = caller(settings)
+    code, studies, unreadable = c_find(scu, remote, query, "study", "STUDY", keep=newest)
     if code != status.SUCCESS:
         raise DicomError(f"{remote} {_failure(code, settings)}")
-    studies = [_study(match) for match in matches]
-    # One that can't be named can't be retrieved.
-    named = [each for each in studies if files.is_uid(each.study_uid)]
-    named.sort(key=lambda each: (each.study_date, each.study_time, each.study_uid), reverse=True)
     return Found(
-        named[:MOST_STUDIES],
-        more=len(named) > MOST_STUDIES,
-        unreadable=unreadable or len(named) != len(studies),
+        studies[:MOST_STUDIES],
+        more=len(studies) > MOST_STUDIES,
+        unreadable=unreadable or unnamed,
     )
 
 
@@ -321,7 +329,7 @@ def retrieve(
 
     query = _naming(study_uid)
     destination = move_destination(settings, scope)
-    scu, remote = _scu(settings)
+    scu, remote = caller(settings)
     outcome = c_move(scu, remote, query, "study", "STUDY", destination)
     counts = (outcome.completed, outcome.failed, outcome.warning)
     if outcome.status == status.SUCCESS:

@@ -4,10 +4,9 @@ routes."""
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
-from iamsupercb.fastapi.api.profiles.scope import Profile
+from iamsupercb.fastapi.api.profiles.scope import Profile, readable_settings
 from iamsupercb.fastapi.api.profiles.vendors import lutron, philips, sectra
-from iamsupercb.fastapi.api.profiles.vendors.common import Who, readable_settings
-from iamsupercb.fastapi.auth.dependencies import acts_as_owner
+from iamsupercb.fastapi.auth.dependencies import Who, acts_as_owner
 from iamsupercb.vendors.registry import enabled_vendors
 
 router = APIRouter()

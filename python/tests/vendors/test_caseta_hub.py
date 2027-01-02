@@ -1,14 +1,20 @@
 """A Caséta hub as a hub of Home Automation: its rooms, lights and scenes, and switching them."""
 
 import logging
-from collections.abc import Iterator
+import threading
+import time
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
 import pytest
 
 from iamsupercb import config, paths
 from iamsupercb.home.errors import UnusableChangeError
 from iamsupercb.home.model import Fan, Light, Room, Scene, Shade, Speed
+from iamsupercb.vendors.lutron.caseta import hub as shared
 from iamsupercb.vendors.lutron.caseta.errors import (
+    CasetaError,
     CasetaNotPairedError,
     CasetaRefusedError,
     CasetaUnknownError,
@@ -301,3 +307,83 @@ def test_a_shade_command_reaches_nothing_but_a_shade(hub: StandIn, ident: str) -
     with pytest.raises(CasetaUnknownError, match="no shade"):
         found.stop_shade(ident)
     assert hub.commands() == []
+
+
+def looks(found: StandIn) -> int:
+    """How many times the hub has been asked what rooms it has."""
+    return found.urls().count("/area")
+
+
+def test_a_look_is_shared_for_a_moment_and_no_longer(
+    hub: StandIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every page that is open asks every few seconds, and a look asks the hub many things."""
+    now = [100.0]
+    monkeypatch.setattr(shared, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    found = paired(hub)
+    assert kitchen(found).brightness == 50
+    level(hub, 1, 80)  # at a wall switch
+    now[0] += 1.9
+    assert kitchen(found).brightness == 50
+    assert looks(hub) == 1
+    now[0] += 0.2
+    assert kitchen(found).brightness == 80
+    assert looks(hub) == 2
+
+
+def test_looks_that_come_together_share_one(hub: StandIn) -> None:
+    found = paired(hub)
+    answer = threading.Event()
+
+    def held_back(asked: dict) -> bytes:
+        assert answer.wait(5)
+        return reply(asked, hub.house[asked["Header"]["Url"]])
+
+    hub.scripted.append(held_back)
+    with ThreadPoolExecutor(4) as pool:
+        asked = [pool.submit(found.overview) for _ in range(4)]
+        while not hub.asked:
+            time.sleep(0.01)
+        time.sleep(0.2)  # for the others to be waiting
+        answer.set()
+        seen = [each.result() for each in asked]
+    assert looks(hub) == 1
+    assert all(each == seen[0] for each in seen)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        lambda found: found.switch_room(KITCHEN, False, None),
+        lambda found: found.switch_light(CEILING, False, None),
+        lambda found: found.recall_scene("1"),
+        lambda found: found.set_fan(FAN, Speed.LOW),
+        lambda found: found.set_shade(BLIND, 10),
+        lambda found: found.stop_shade(BLIND),
+    ],
+    ids=["room", "light", "scene", "fan", "shade", "stop"],
+)
+def test_after_a_command_the_hub_is_asked_again(
+    hub: StandIn, command: Callable[[CasetaHub], None]
+) -> None:
+    found = paired(hub)
+    found.overview()
+    command(found)
+    before = looks(hub)
+    found.overview()
+    assert looks(hub) == before + 1
+
+
+def test_a_look_that_failed_is_not_shared(hub: StandIn) -> None:
+    found = paired(hub)
+    hub.scripted.append(lambda asked: None)  # it hangs up
+    with pytest.raises(CasetaError):
+        found.overview()
+    assert found.overview().rooms
+
+
+def test_another_pairing_looks_for_itself(hub: StandIn) -> None:
+    """As after pairing again, or a profile with a pairing of its own."""
+    paired(hub).overview()
+    paired(hub).overview()
+    assert looks(hub) == 2

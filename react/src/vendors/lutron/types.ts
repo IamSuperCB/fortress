@@ -7,9 +7,3 @@ export interface Connection {
   timeout: number
   paired: boolean
 }
-
-export interface Reach {
-  vendor: string
-  reachable: boolean
-  detail: string
-}

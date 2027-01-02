@@ -8,10 +8,11 @@ import contextlib
 from collections.abc import Iterator
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ConfigDict
 
+from iamsupercb.fastapi.api.body import RequestBody
+from iamsupercb.fastapi.api.profiles.pacs import pacs_user
 from iamsupercb.fastapi.api.profiles.scope import Profile
-from iamsupercb.fastapi.api.profiles.vendors.common import Who, pacs_user
+from iamsupercb.fastapi.auth.dependencies import Who
 from iamsupercb.informatics import worklists
 from iamsupercb.informatics.worklists import (
     Study,
@@ -19,6 +20,7 @@ from iamsupercb.informatics.worklists import (
     WorklistError,
     WorklistExistsError,
     WorklistNotFoundError,
+    WorklistStorageError,
 )
 from iamsupercb.log import get_logger
 
@@ -31,6 +33,8 @@ def _answered() -> Iterator[None]:
     """Answer what was refused with its status."""
     try:
         yield
+    except WorklistStorageError:
+        raise  # the server's own data: the app logs it and answers `500`
     except WorklistNotFoundError as error:
         raise HTTPException(404, str(error)) from None
     except WorklistExistsError as error:
@@ -39,19 +43,13 @@ def _answered() -> Iterator[None]:
         raise HTTPException(422, str(error)) from None
 
 
-class _Body(BaseModel):
-    """A request body, which holds nothing unexpected."""
-
-    model_config = ConfigDict(extra="forbid")
-
-
-class NewWorklist(_Body):
+class NewWorklist(RequestBody):
     """The name of a worklist to make."""
 
     name: str
 
 
-class NewStudy(_Body):
+class NewStudy(RequestBody):
     """A study to add: a patient and/or an accession, as for a launch."""
 
     patient_id: str | None = None

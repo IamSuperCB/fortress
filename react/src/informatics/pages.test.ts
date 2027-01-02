@@ -192,6 +192,41 @@ test('a case is added to a file of one’s own, and a refusal is said there', as
   assert.equal(page.alerts().length, 0)
 })
 
+test('whoever may delete another’s teaching file is asked by whose it is', async (context) => {
+  const page = await opened(context, at('/teaching'), { deletable: true })
+  const asked: string[] = []
+  let answer = false
+  context.mock.method(window, 'confirm', (question: string) => {
+    asked.push(question)
+    return answer
+  })
+  await page.press('Manage files')
+  assert.ok(page.button('Delete file') === undefined, 'offered with no file chosen')
+  const choice = page.field('Teaching file')!
+  fill(choice, 'f1')
+  await page.until(() => page.button('Delete file') !== undefined)
+  assert.ok(page.button('Add a case') === undefined, 'offered to change another’s')
+  const said = () => page.texts('main p').join(' ')
+  assert.ok(said().includes('Only ann can change this teaching file. You can delete it'))
+
+  await page.press('Delete file')
+  assert.equal(page.changes().length, 0, 'deleted though refused')
+  answer = true
+  await page.press('Delete file')
+  await page.until(() => page.changes().length === 1)
+  assert.equal(page.changes()[0]!.path, `${BASE}/teaching/f1`)
+  assert.match(asked[0]!, /^Delete the teaching file “Call” by ann and its 1 case\?/)
+})
+
+test('another’s teaching file is not offered for deletion to just anyone', async (context) => {
+  const page = await opened(context, at('/teaching'))
+  await page.press('Manage files')
+  fill(page.field('Teaching file')!, 'f1')
+  await page.until(() => page.texts('main p').join().includes('Only ann can change'))
+  assert.ok(page.button('Delete file') === undefined)
+  assert.ok(!page.texts('main p').join().includes('You can delete it'))
+})
+
 test('studies are searched for, retrieved, and linked to in the archive', async (context) => {
   let answer = () => {}
   const retrieving = new Promise<void>((resolve) => (answer = resolve))
@@ -457,4 +492,165 @@ test('a case is locked while it is saved, also for who left and came back', asyn
   await page.until(() => page.field('Title', ADDING)?.value === '')
   assert.ok(!locked() && !asksBeforeClosing())
   assert.equal(page.changes().filter((each) => each.path.endsWith('/cases')).length, 1)
+})
+
+/** A case of one's own, opened for a change, with its findings typed into. */
+async function changing(page: Awaited<ReturnType<typeof opened>>) {
+  await writing(page, 'First')
+  await page.press('Add case', ADDING)
+  await page.until(() => page.rows().some((row) => row.includes('First')))
+  await openFirst(page)
+  await page.press('Edit')
+  fill(page.field('Imaging findings', CHANGING), 'Mine.')
+}
+
+async function openFirst(page: Awaited<ReturnType<typeof opened>>) {
+  const row = () => page.all('main tbody tr').find((each) => each.textContent?.includes('First'))
+  await page.until(() => row() !== undefined)
+  row()!.querySelector('button')!.click()
+}
+
+const OWN = `${BASE}/teaching/f2/cases/c2`
+/** Change that case as another tab would. */
+const elsewhere = (method: string, body?: unknown) =>
+  fetch(OWN, { method, body: body === undefined ? undefined : JSON.stringify(body) })
+const puts = (page: Awaited<ReturnType<typeof opened>>) =>
+  page.changes().filter((each) => each.method === 'PUT')
+const warned = (page: Awaited<ReturnType<typeof opened>>) =>
+  page.texts('main .notice.warning').join()
+
+test('a kept draft of a case changed since is kept or dropped before saving', async (context) => {
+  const page = await opened(context, at('/teaching'))
+  context.mock.method(window, 'confirm', () => false)
+  await changing(page)
+  window.location.hash = at('/worklists')
+  await page.until(() => page.heading() !== 'Teaching files')
+  await elsewhere('PUT', { title: 'First', teaching_points: 'Theirs.', tags: [] })
+  window.location.hash = at('/teaching')
+  await openFirst(page)
+
+  // The patient ID too, as the other change left it out and the server took its own.
+  await page.until(() => warned(page).includes('since you started typing: Teaching points, Patient ID.'))
+  assert.ok(page.button('Save case', CHANGING)!.disabled)
+
+  // What was typed goes over the case as it is now: a field left alone is the case's.
+  await page.press('Keep my typing', CHANGING)
+  await page.until(() => warned(page) === '')
+  assert.equal(page.field('Imaging findings', CHANGING)!.value, 'Mine.')
+  assert.equal(page.field('Teaching points', CHANGING)!.value, 'Theirs.')
+  await page.press('Save case', CHANGING)
+  await page.until(() => puts(page).length === 2)
+  assert.equal(puts(page).at(-1)!.body.findings, 'Mine.')
+  assert.equal(puts(page).at(-1)!.body.teaching_points, 'Theirs.')
+})
+
+test('a case changed while its form is open is not saved over', async (context) => {
+  const page = await opened(context, at('/teaching'))
+  context.mock.method(window, 'confirm', () => false)
+  await changing(page)
+  // Nothing has read it again since, so the page does not know.
+  await elsewhere('PUT', { title: 'First', teaching_points: 'Theirs.', tags: [] })
+  await page.press('Save case', CHANGING)
+
+  await page.until(() => page.alerts().join().includes('changed elsewhere in the meantime'))
+  await page.until(() => warned(page).includes('Teaching points'))
+  assert.equal(puts(page).length, 1, 'saved over what was changed')
+  assert.equal(page.field('Imaging findings', CHANGING)!.value, 'Mine.')
+
+  await page.press('Drop my typing', CHANGING)
+  await page.until(() => page.field('Teaching points', CHANGING)?.value === 'Theirs.')
+  assert.equal(page.field('Imaging findings', CHANGING)!.value, '')
+  assert.ok(!asksBeforeClosing())
+})
+
+test('a draft of a case removed elsewhere is dropped, and that is said', async (context) => {
+  const page = await opened(context, at('/teaching'))
+  context.mock.method(window, 'confirm', () => false)
+  await changing(page)
+  window.location.hash = at('/worklists')
+  await page.until(() => page.heading() !== 'Teaching files')
+  await elsewhere('DELETE')
+  assert.ok(asksBeforeClosing())
+  window.location.hash = at('/teaching')
+
+  await page.until(() => warned(page).includes('has been removed'))
+  assert.ok(!asksBeforeClosing())
+})
+
+test('a new case being typed can be cancelled', async (context) => {
+  const page = await opened(context, at('/teaching'))
+  let answer = false
+  context.mock.method(window, 'confirm', () => answer)
+  await writing(page, 'Typed')
+  await page.press('Cancel', ADDING)
+  assert.equal(page.field('Title', ADDING)!.value, 'Typed', 'dropped though refused')
+
+  answer = true
+  await page.press('Cancel', ADDING)
+  await page.until(() => page.field('Title', ADDING) === null)
+  assert.ok(!asksBeforeClosing())
+})
+
+test('a new case with no file left for it can still be dropped', async (context) => {
+  const page = await opened(context, at('/teaching'))
+  context.mock.method(window, 'confirm', () => true)
+  await writing(page, 'Orphan')
+  await page.press('Delete file')
+  await page.until(() => warned(page).includes('no teaching file of yours'))
+  assert.ok(asksBeforeClosing())
+
+  await page.press('drop it')
+  await page.until(() => warned(page) === '')
+  assert.ok(!asksBeforeClosing())
+})
+
+test('a launch answered after another case is shown leaves no link', async (context) => {
+  let answer = () => {}
+  const slow = new Promise<void>((resolve) => (answer = resolve))
+  const page = await opened(context, at('/teaching'), { slow })
+  context.mock.method(window, 'open', () => null)
+  await page.until(() => page.rows().length === 1)
+  await page.press('Launch')
+  await page.until(() => page.changes().length === 1)
+  await page.press('Open')
+  answer()
+  for (let turn = 0; turn < 5; turn += 1) await page.pause()
+  assert.ok(!page.texts('main a').includes('Open the viewer'))
+})
+
+test('a slow launch does not bring its study back over a later one', async (context) => {
+  let answer = () => {}
+  const slow = new Promise<void>((resolve) => (answer = resolve))
+  const page = await opened(context, at('/teaching'), { slow })
+  const tab = fakeTab()
+  context.mock.method(window, 'open', () => tab)
+  await page.until(() => page.rows().length === 1)
+  await page.press('Launch')
+  await page.until(() => page.changes().length === 1)
+  // Left and come back to, the page can launch again while the first is unanswered.
+  await away(page)
+  await page.press('Launch')
+  await page.until(() => page.changes().length === 2)
+  answer()
+  await page.until(() => tab.visited.length > 0)
+  for (let turn = 0; turn < 5; turn += 1) await page.pause()
+  assert.deepEqual(tab.visited, [SEALED])
+  // Closed, so the next test starts with no tab kept.
+  tab.close()
+})
+
+test('why no study can be retrieved is said, also after another search', async (context) => {
+  let answer = () => {}
+  const retrieving = new Promise<void>((resolve) => (answer = resolve))
+  const page = await opened(context, at('/studies'), { retrieving })
+  await page.until(() => page.field('Patient ID') !== null)
+  fill(page.field('Patient ID'), 'PAT-1')
+  await page.press('Search')
+  await page.press('Retrieve')
+  const why = () => page.texts('main').join().includes('Another can be asked for once it is through')
+  await page.until(why)
+  await page.press('Search')
+  await page.until(() => page.rows().length > 0 && why())
+  answer()
+  await page.until(() => !why())
 })

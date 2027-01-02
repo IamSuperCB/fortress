@@ -60,12 +60,13 @@ def _dicom_scp() -> dict[str, Any]:
 
 
 def overview() -> dict[str, Any]:
-    """The chosen app's folders and document names. No document is written, and the only ones read
-    are the web server's and the DICOM listener's settings."""
-    return {
-        "app": paths.app_name(),
-        "server": _server(),
-        "dicom_scp": _dicom_scp(),
-        "core": _scope(paths.CORE),
-        "profiles": [{"name": name, **_scope(name)} for name in profiles.profile_names()],
-    }
+    """The chosen app's folders and document names. Nothing is made or written, and the only
+    documents read are the web server's and the DICOM listener's settings."""
+    with paths.looking():
+        return {
+            "app": paths.app_name(),
+            "server": _server(),
+            "dicom_scp": _dicom_scp(),
+            "core": _scope(paths.CORE),
+            "profiles": [{"name": name, **_scope(name)} for name in profiles.profile_names()],
+        }

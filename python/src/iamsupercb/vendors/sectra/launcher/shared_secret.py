@@ -13,11 +13,10 @@ from cryptography.exceptions import InvalidKey
 
 from iamsupercb.vendors.sectra.launcher import encryption, signature
 from iamsupercb.vendors.sectra.launcher.errors import ExpiredError, LauncherError, UnsealError
-from iamsupercb.vendors.sectra.launcher.keys import decode_key, derive_key
+from iamsupercb.vendors.sectra.launcher.keys import KEY_BYTE_LENGTH, decode_key, derive_key
 
 QUERY_NAME = "sharedSecretEncryptedUrlQuery"
 NONCE_BYTE_LENGTH = 12
-KEY_BYTE_LENGTH = 32
 CIPHER_KEY_DOMAIN = b"sectra/encryptedonetimesignature/cipherkey"
 SIGNATURE_KEY_DOMAIN = b"sectra/encryptedonetimesignature/signaturekey"
 # Defaults of `unseal` and of the Sectra settings `max_age_seconds` and `max_skew_seconds`.

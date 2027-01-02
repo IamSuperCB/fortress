@@ -4,6 +4,8 @@ from copy import deepcopy
 from typing import TYPE_CHECKING, Any
 
 from iamsupercb.dicom import receive
+from iamsupercb.dicom.contexts import query_context
+from iamsupercb.dicom.errors import InvalidValueError
 from iamsupercb.dicom.scu.association import (
     Outcome,
     Remote,
@@ -13,7 +15,7 @@ from iamsupercb.dicom.scu.association import (
 )
 from iamsupercb.dicom.scu.settings import ScuSettings
 from iamsupercb.dicom.sop_classes import check_level, resolve_query_uid
-from iamsupercb.dicom.transfer_syntaxes import resolve_transfer_syntaxes
+from iamsupercb.dicom.transfer_syntaxes import resolve_transfer_syntaxes, without_deflated
 
 if TYPE_CHECKING:
     from pydicom.dataset import Dataset
@@ -44,17 +46,22 @@ def c_get(
 ) -> Outcome:
     """Fetch what a query names, and keep it in an archive."""
     from pynetdicom import evt
-    from pynetdicom.presentation import build_context
 
     sop_class = resolve_query_uid(model, "get")
     identifier = deepcopy(query)
     identifier.QueryRetrieveLevel = check_level(level, model)
     declare_characters(identifier)
-    contexts, roles = _storage_contexts(resolve_transfer_syntaxes(settings.transfer_syntaxes))
+    syntaxes = without_deflated(resolve_transfer_syntaxes(settings.transfer_syntaxes))
+    if not syntaxes:
+        raise InvalidValueError(
+            "nothing is fetched in a Deflated syntax, which is inflated without a limit: list "
+            "another in transfer_syntaxes"
+        )
+    contexts, roles = _storage_contexts(syntaxes)
     with open_association(
         settings,
         remote,
-        [build_context(sop_class), *contexts],
+        [query_context(sop_class), *contexts],
         calling,
         ext_neg=roles,
         evt_handlers=[(evt.EVT_C_STORE, lambda event: receive.keep(event, archive))],

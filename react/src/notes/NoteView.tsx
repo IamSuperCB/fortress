@@ -11,6 +11,7 @@ import type { ClipboardEvent, KeyboardEvent } from 'react'
 
 import { api, ApiError, messageOf } from '../api.ts'
 import { Notice } from '../Notice.tsx'
+import { useSettled } from '../useSettled.ts'
 import { useUp } from '../useUp.ts'
 import {
   arrived,
@@ -43,16 +44,6 @@ import { noteEndpoint, scopeId, type NoteAction, type NoteScope } from './urls.t
 
 // Large, so loaded only when it is chosen.
 const RichEditor = lazy(() => import('./RichEditor.tsx'))
-
-/** The text once it has stopped changing for a moment. */
-function useSettled(text: string): string {
-  const [settled, setSettled] = useState(text)
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(text), 300)
-    return () => clearTimeout(timer)
-  }, [text])
-  return settled
-}
 
 export function NoteView({
   scope,
@@ -128,7 +119,7 @@ export function NoteView({
   const unsaved = draft !== null && draft.content !== note?.content
   /** Someone changed the note after the typing started. */
   const outdated = unsaved && note !== null && draft.revision !== note.revision
-  const settled = useSettled(content)
+  const settled = useSettled(content, 300)
 
   function forget() {
     removeDraft(sessionStorage, place)

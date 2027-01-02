@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, SecretStr
 
-from iamsupercb.fastapi.auth.dependencies import Idp, require_method
+from iamsupercb.fastapi.auth.dependencies import ClientAddress, Idp, require_method
 from iamsupercb.fastapi.auth.methods.os_user import LockedOut
 from iamsupercb.fastapi.auth.principal import MethodUnavailable, SignInFailed
 from iamsupercb.fastapi.auth.tokens import TokenPair
@@ -18,10 +18,10 @@ class PasswordRequest(BaseModel):
 
 
 @router.post("/token")
-def token(body: PasswordRequest, idp: Idp) -> TokenPair:
+def token(body: PasswordRequest, idp: Idp, address: ClientAddress) -> TokenPair:
     """Tokens for the right password."""
     try:
-        return idp.password_sign_in(body.password.get_secret_value())
+        return idp.password_sign_in(body.password.get_secret_value(), address)
     except MethodUnavailable:
         raise HTTPException(503, "Password sign-in is not available.") from None
     except LockedOut:

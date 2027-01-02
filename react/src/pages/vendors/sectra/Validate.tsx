@@ -1,9 +1,10 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 
 import { api } from '../../../api.ts'
 import { KeyValues } from '../../../KeyValues.tsx'
 import { Notice } from '../../../Notice.tsx'
 import { useAction } from '../../../useAction.ts'
+import { useLateAnswers } from '../../../useLateAnswers.ts'
 import type { Validation } from '../../../vendors/sectra/types.ts'
 
 /** Judge a launch URL or sealed value check by check, whatever made it. What is pasted and what
@@ -11,13 +12,13 @@ import type { Validation } from '../../../vendors/sectra/types.ts'
  * also one still on its way. */
 export function Validate({ profile }: { profile: string }) {
   const [query, setQuery] = useState('')
-  /** Counts changes to the box: an answer to an older one is dropped. */
-  const edits = useRef(0)
+  // An answer about what was in the box before a change is dropped.
+  const answers = useLateAnswers()
   const [report, setReport] = useState<Validation>()
   const judging = useAction(() => {})
 
   function change(next: string) {
-    edits.current += 1
+    answers.drop()
     setQuery(next)
     setReport(undefined)
     judging.clear()
@@ -25,17 +26,13 @@ export function Validate({ profile }: { profile: string }) {
 
   function judge(event: FormEvent) {
     event.preventDefault()
-    const asked = edits.current
     setReport(undefined) // its age may be another now
-    void judging.run(async () => {
-      try {
+    void judging.run(() =>
+      answers.ask(() => {
         const body = { query: query.trim() }
-        const found = await api<Validation>('sectraValidate', { params: { profile }, body })
-        if (edits.current === asked) setReport(found)
-      } catch (error) {
-        if (edits.current === asked) throw error
-      }
-    })
+        return api<Validation>('sectraValidate', { params: { profile }, body })
+      }, setReport),
+    )
   }
 
   const late = report?.checks.some((check) => check.name === 'age' && check.result === 'fail')

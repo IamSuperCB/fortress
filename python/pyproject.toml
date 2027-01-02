@@ -1,6 +1,6 @@
 [project]
 name = "iamsupercb"
-version = "0.5.0"
+version = "0.6.0"
 description = "The iamsupercb library and the solitude and multitude apps built on it"
 readme = "README.md"
 license = "GPL-3.0-only"

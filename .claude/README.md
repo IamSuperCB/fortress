@@ -15,9 +15,9 @@ only when asked (`/<skill-name>`); none of them runs on its own, and none of the
 | `skills/<name>/SKILL.md` | One folder per skill; the file is the skill's front matter (name, when to use it) and its step-by-step instructions. |
 | `scripts/bump-version.sh` | The one list of places the project version lives. `bump-version.sh <patch\|minor\|major\|x.y.z> [--dry-run]` writes (or only prints) the next version in every copy; `--files` prints the copies. The release skills call it, and `python/tests/test_versions.py` checks its list against what the test reads. |
 | `scripts/docs-stale.sh` | `<base> <tip>`: lists why `docs/ARCHITECTURE.md` and `docs/IMPLEMENTATION_PROMPTS.md` are older than the code, and exits 1 when they are. `squash-funday-to-evolution` runs it. |
-| `scripts/release.sh` | `squash`, `backup` and `reset`: the branch-changing steps of the two squash skills, which stop at the first failure. A reset is refused unless the release is tagged and the branch is backed up; a backup keeps an older one that would lose commits. `check-remote` refuses a release whose force-push would delete a commit, and prints the push pinned to what it checked. |
-| `scripts/reset-check.sh` | What deleting `.git` would destroy beyond commits: stashes, other worktrees, tags. `hard-reset-git-repo` runs it. |
-| `scripts/scan-secrets.sh` | `--cached` or `<from> <to>`: lists key files, private-key headers, cloud and GitHub tokens and `password = "..."` assignments in a diff, binary files included, and exits 2 when it can't run. The commit and squash skills run it and flag every hit. |
+| `scripts/release.sh` | `squash`, `backup` and `reset`: the branch-changing steps of the two squash skills, which stop at the first failure. A reset is refused unless the release is tagged and the branch is backed up; a backup keeps an older one that would lose commits. `check-remote` refuses a release whose force-push would delete a commit, and prints the push pinned to what it checked. `from-origin` makes a branch a fresh clone lacks. |
+| `scripts/reset-check.sh` | What deleting `.git` would destroy beyond commits (stashes, other worktrees, tags, hooks, local settings), and the files only `.git/info/exclude` keeps out, which the new commit would take in. `hard-reset-git-repo` runs it. |
+| `scripts/scan-secrets.sh` | `--cached` or `<from> <to>`: lists key files, private-key headers, cloud and GitHub tokens, API keys and password assignments in a diff, binary files included, and exits 2 when it can't run. The commit and squash skills run it and flag every hit. |
 
 ## Skills
 
@@ -30,7 +30,7 @@ only when asked (`/<skill-name>`); none of them runs on its own, and none of the
 | reverse-engineer-repo | Regenerates `docs/ARCHITECTURE.md` and `docs/IMPLEMENTATION_PROMPTS.md` from the current source, overwriting the live files in place (git history keeps the old versions), and stamps each with `Generated from commit <hash> on <date>.` Does not commit. |
 | review-repo | Full-repo quality, security and architecture review that updates `docs/REPO_REVIEW.md`, re-checking earlier findings first. Reports only; never fixes or commits. |
 | save-session-memories | Saves what is worth remembering from the conversation (decisions, feedback, risky states) to Claude's memory. |
-| hard-reset-git-repo | Destructive: collapses local git history to one bootstrap commit by re-initialising `.git`. Only on `main`, only when explicitly asked, after a confirmation step; stops on stashes and names the tags that would be lost. |
+| hard-reset-git-repo | Destructive: collapses local git history to one bootstrap commit by re-initialising `.git`. Only on `main`, only when explicitly asked, after a confirmation step; stops on stashes, other worktrees and files only `.git/info/exclude` keeps out, and names the tags, hooks and local settings that would be lost. |
 
 ## Branches
 
@@ -48,15 +48,19 @@ only when asked (`/<skill-name>`); none of them runs on its own, and none of the
 4. `/squash-funday-to-evolution` to release: one commit on `evolution`, a minor version bump (the patch resets to 0)
    and a tag. `funday` is reset to `evolution`; `main` is not touched.
 5. `/squash-evolution-to-main` when the generation ends: one commit on `main` (evolution's major, next minor), then
-   `funday` starts the next major (`1.0.0`) and you choose whether the projects are reset to virgin skeletons.
-   `/plan-generation` then plans the rebuild. The first release of that generation, made with
-   `/squash-funday-to-evolution`, is `v1.0.0` on `evolution`.
+   `funday` starts the next major (`1.0.0`) and you choose whether the projects are reset to virgin skeletons
+   (`python/tests/test_release_scripts.py` is kept). `/plan-generation` then plans the rebuild. The first release
+   of that generation, made with `/squash-funday-to-evolution`, is `v1.0.0` on `evolution`.
 6. Push by hand with the commands the skill prints.
+
+A pull request or web edit merged on GitHub lands on `evolution`, its default branch. Both squash skills stop on it
+and give the commands that bring it to `funday`, from where it is released like other work.
 
 ## Versions and tests
 
-`python/tests/test_release_scripts.py` runs the scripts, and the installer's `--check`, on made-up repositories. The
-text of the skills is instructions a model reads, and has no tests.
+`python/tests/test_release_scripts.py` runs the scripts, and the installer's `--check`, on made-up repositories. It
+also holds parts of the skills' text to the scripts, and runs their blocks of commands for a commit made on GitHub
+and for a reset to the skeletons. The rest of a skill is instructions a model reads, and has no tests.
 
 The version guard in `commit-funday-session`, `squash-funday-to-evolution` and `squash-evolution-to-main` (and
 `python/tests/test_versions.py`, which they all run) covers every copy of the project version: `python/pyproject.toml`,
@@ -71,4 +75,5 @@ on `main` and sets the next major. The commit and `squash-funday-to-evolution` r
 `squash-funday-to-evolution` also checks that the generated docs are not older than the code: each doc carries the
 commit it was generated from, and after that commit only `docs/**` and the project's version in the version files may
 have changed. Anything else (including `.claude/` and the READMEs, which the docs are written from) means running
-`/reverse-engineer-repo` and committing the docs again before the squash.
+`/reverse-engineer-repo` and committing the docs again before the squash. Once a release has squashed that commit
+away, what changed since the last release tag counts.

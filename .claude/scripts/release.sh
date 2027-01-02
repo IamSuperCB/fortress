@@ -16,6 +16,9 @@
 #       Run after a fetch, before a release. Refused when origin/<branch> holds a commit that
 #       neither <branch> nor a backup of it has: a force-push would delete it. Prints the push
 #       for each, which goes through only while origin still holds what was checked.
+#   release.sh from-origin <branch>
+#       Make <branch> at origin/<branch> when there is none here, as in a fresh clone, which has
+#       only the default branch. A branch that is there is left alone.
 set -euo pipefail
 
 die() {
@@ -128,11 +131,22 @@ $lost"
   [ "${#pushes[@]}" -eq 0 ] || printf '%s\n' "${pushes[@]}"
 }
 
+from_origin() {
+  [ "$#" -eq 1 ] || die "from-origin takes <branch>"
+  local branch=$1
+  ! git rev-parse -q --verify "refs/heads/$branch" >/dev/null || return 0
+  git rev-parse -q --verify "refs/remotes/origin/$branch" >/dev/null ||
+    die "there is no branch $branch, here or on origin"
+  git branch -q "$branch" "refs/remotes/origin/$branch" || die "could not create $branch"
+  echo "created $branch at origin/$branch"
+}
+
 cd "$(git rev-parse --show-toplevel)"
 case "${1:-}" in
   squash) shift; squash "$@" ;;
   backup) shift; backup "$@" ;;
   reset) shift; reset_to "$@" ;;
   check-remote) shift; check_remote "$@" ;;
-  *) die "usage: release.sh squash ... | backup ... | reset ... | check-remote ..." ;;
+  from-origin) shift; from_origin "$@" ;;
+  *) die "usage: release.sh squash ... | backup ... | reset ... | check-remote ... | from-origin ..." ;;
 esac

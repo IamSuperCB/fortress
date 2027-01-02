@@ -1,5 +1,5 @@
-/** The app against a made-up server, for the tests of the pages of Sectra, Informatics and Home
- * Automation. */
+/** The app against a made-up server, for the tests of the pages of Sectra, Informatics, Home
+ * Automation and the DICOM listener. */
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -106,24 +106,39 @@ interface Server {
   caseta?: string[]
   /** Answers Home Automation's routes: what is after `home` in the address, and what was sent. */
   home?: (method: string, part: string, body: any) => Response | Promise<Response>
+  /** Answers the DICOM listener's routes: what is after `scp` in the address, and what was sent. */
+  scp?: (method: string, part: string, body: any, query: string) => Response
   /** Holds back the answer to a launch or a validation until it is called. */
   slow?: Promise<void>
   /** Holds back the answer to a retrieval until it is called. */
   retrieving?: Promise<void>
   /** Holds back the answer to adding a case until it is called. */
   saving?: Promise<void>
-  /** What a C-ECHO of the archive is answered with, when a test decides that itself. */
+  /** Whether the caller may delete the teaching file someone else wrote. */
+  deletable?: boolean
+  /** Holds back the answer to an unsealing until it is called. */
+  unsealing?: Promise<void>
+  /** What a check of whether a system answers (any `status` route) is answered with, when a test
+   * decides that itself. */
   echo?: () => Promise<Response>
 }
 
 /** The app, signed in at an address, with what it asked of the server. */
 export async function opened(context: TestContext, hash: string, server: Server = {}) {
-  const { owner = true, on = ['default'], hue = [], caseta = [], home } = server
-  const { slow, retrieving, saving, echo } = server
+  const { owner = true, on = ['default'], hue = [], caseta = [], home, scp } = server
+  const { slow, retrieving, saving, unsealing, echo, deletable = false } = server
   const sent: Sent[] = []
   const lists: Worklist[] = []
   const files: TeachingFile[] = [
-    { id: 'f1', name: 'Call', author: 'ann', mine: false, created: CASE.created, cases: [CASE] },
+    {
+      id: 'f1',
+      name: 'Call',
+      author: 'ann',
+      mine: false,
+      deletable,
+      created: CASE.created,
+      cases: [CASE],
+    },
   ]
   globalThis.fetch = async (input, init) => {
     const [path = '', query = ''] = String(input).split('?')
@@ -133,6 +148,8 @@ export async function opened(context: TestContext, hash: string, server: Server 
     if (path === '/api/core/auth/principal') return Response.json({ subject: 'os:me' })
     if (path === '/api/core/health') return Response.json({ app: 'solitude', version: '1' })
     if (path === '/api/profiles') return Response.json({ names: ['default', 'research'] })
+    const listener = /^\/api\/core\/dicom\/scp(.*)$/.exec(path)
+    if (listener && scp) return scp(method, listener[1]!, body, query)
     const [, profile = '', area = '', part = ''] =
       /^\/api\/profiles\/(\w+)\/(vendors|informatics|home)(.*)$/.exec(path) ?? []
     if (area === 'vendors' && part === '') {
@@ -141,6 +158,7 @@ export async function opened(context: TestContext, hash: string, server: Server 
       return Response.json({ enabled, owner })
     }
     if (area === 'home' && home) return home(method, part, body)
+    if (echo && path.endsWith('/status')) return echo()
     if (path.endsWith('/philips/hue/settings')) {
       return Response.json({ host: '192.0.2.7', paired: true })
     }
@@ -162,7 +180,6 @@ export async function opened(context: TestContext, hash: string, server: Server 
     }
     if (route === 'GET /settings') return Response.json({ host: 'archive.test', port: 11112 })
     if (route === 'GET /status') {
-      if (echo) return echo()
       return Response.json({ reachable: true, detail: 'ARCHIVE answered the C-ECHO' })
     }
     if (route === 'POST /launch') {
@@ -201,7 +218,10 @@ export async function opened(context: TestContext, hash: string, server: Server 
       }
       return Response.json({ destination: 'APP', sent: 2, failed: 0, warning: 0, problem: '' })
     }
-    if (route === 'GET /unseal') return Response.json({ parameters: { pat_id: 'PAT-1' } })
+    if (route === 'GET /unseal') {
+      await unsealing
+      return Response.json({ parameters: { pat_id: 'PAT-1' } })
+    }
     if (route === 'GET /worklists') return Response.json(lists)
     if (route === 'POST /worklists') {
       const made = { id: `w${lists.length + 1}`, name: body.name, studies: [] }
@@ -235,7 +255,14 @@ export async function opened(context: TestContext, hash: string, server: Server 
       return Response.json({ ...lists, difficulty: ['Basic'], confirmed_by: ['Surgery'] })
     }
     if (route === 'POST /teaching') {
-      const made = { id: 'f2', name: body.name, author: 'me', mine: true, cases: [] }
+      const made = {
+        id: 'f2',
+        name: body.name,
+        author: 'me',
+        mine: true,
+        deletable: true,
+        cases: [],
+      }
       files.push({ ...made, created: CASE.created })
       return Response.json(files.at(-1), { status: 201 })
     }
@@ -243,6 +270,18 @@ export async function opened(context: TestContext, hash: string, server: Server 
       const changed = { ...CASE, ...body, id: 'c2' }
       files.at(-1)!.cases[0] = changed
       return Response.json(changed)
+    }
+    if (route === 'DELETE /teaching/f2/cases/c2') {
+      files.at(-1)!.cases.length = 0
+      return new Response(null, { status: 204 })
+    }
+    if (route === 'DELETE /teaching/f1') {
+      files.shift()
+      return new Response(null, { status: 204 })
+    }
+    if (route === 'DELETE /teaching/f2') {
+      files.pop()
+      return new Response(null, { status: 204 })
     }
     if (route === 'POST /teaching/f2/cases') {
       await saving

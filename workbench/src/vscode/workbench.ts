@@ -16,7 +16,7 @@ import {
 } from '../core/overview.ts'
 import type { AppView, ServerView, Status, View } from '../core/render.ts'
 import { branch, projectVersion } from '../core/repo.ts'
-import { docsUrl, probe, webUrl, type Address, type Probe } from '../core/server.ts'
+import { docsUrl, isLoopback, probe, webUrl, type Address, type Probe } from '../core/server.ts'
 import { openDocument, openFolder, openTerminal, openUrl } from './open.ts'
 import { Processes } from './processes.ts'
 import { runTask } from './tasks.ts'
@@ -155,6 +155,7 @@ export class Workbench {
       server: {
         state: server,
         url: listensAt ? webUrl(listensAt) : '',
+        docs: listensAt !== null && isLoopback(listensAt.host),
         ours,
         why,
         hasLog: this.processes.hasLog(key(app)),

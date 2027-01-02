@@ -323,6 +323,95 @@ test('the formatting bar comes with the Rich editor, and waits out a save', asyn
   view.close()
 })
 
+/** A note in the Rich editor, and what a keyboard and a mouse do to its block style box. */
+async function styleBox(path: string) {
+  notes[path] = 'Hello\n'
+  const view = await openRich(path)
+  const box = view.host.querySelector('select[aria-label="Block style"]') as HTMLSelectElement
+  const set = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')?.set
+  const key = (type: string, name: string, more: KeyboardEventInit = {}) => {
+    const init = { key: name, bubbles: true, cancelable: true, ...more }
+    box.dispatchEvent(new window.KeyboardEvent(type, init))
+  }
+  const choose = (value: string) => {
+    set?.call(box, value)
+    box.dispatchEvent(new window.Event('change', { bubbles: true }))
+  }
+  return {
+    ...view,
+    box,
+    /** A key that steps the closed box on to `value`, which a page without a browser can't. */
+    step(value: string) {
+      key('keydown', 'ArrowDown')
+      choose(value)
+      key('keyup', 'ArrowDown')
+    },
+    press: (name: string, more?: KeyboardEventInit) => key('keydown', name, more),
+    pick(value: string) {
+      box.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }))
+      choose(value)
+    },
+    heading: () => view.editor().querySelector('h1, h2, h3, h4, h5, h6')?.tagName ?? 'none',
+    inEditor: () => view.editor().contains(document.activeElement),
+  }
+}
+
+test('keys that step the block style box only show a style, until Enter', async () => {
+  const view = await styleBox('keys.md')
+  view.box.focus()
+  view.step('h1')
+  view.step('h2')
+  // The window being left, which takes no focus from the box.
+  view.box.dispatchEvent(new window.FocusEvent('focusout', { bubbles: true }))
+  await pause(30)
+  assert.equal(view.heading(), 'none')
+  assert.equal(view.box.value, 'h2')
+  assert.ok(document.activeElement === view.box, 'the focus left the box')
+  view.press('Enter')
+  await until(() => view.heading() === 'H2')
+  assert.ok(view.inEditor())
+
+  // Escape drops what was stepped to.
+  view.box.focus()
+  view.step('h3')
+  view.press('Escape')
+  await pause(30)
+  assert.equal(view.heading(), 'H2')
+  assert.equal(view.box.value, 'h2')
+  assert.ok(view.inEditor())
+  view.close()
+})
+
+test('going on from the box takes its style, and leaves the focus where it went', async () => {
+  const view = await styleBox('on.md')
+  const next = document.body.appendChild(document.createElement('button'))
+  view.box.focus()
+  view.step('h3')
+  next.focus()
+  await until(() => view.heading() === 'H3')
+  assert.ok(document.activeElement === next, 'the focus was taken back')
+  next.remove()
+
+  // And saving from the box saves what it shows.
+  view.box.focus()
+  view.step('h4')
+  const before = saves.length
+  view.press('s', { ctrlKey: true })
+  await until(() => saves.length > before)
+  assert.equal(saves.at(-1), '#### Hello\n')
+  view.close()
+})
+
+test('a style picked with the mouse is asked for at once', async () => {
+  const view = await styleBox('mouse.md')
+  view.box.focus()
+  view.step('h1')
+  view.pick('h2')
+  await until(() => view.heading() === 'H2')
+  assert.ok(view.inEditor())
+  view.close()
+})
+
 test('in a code block the bar names its language, which is saved', async () => {
   notes['code.md'] = '```\nx = 1\n```\n\ntext\n'
   const view = await openRich('code.md')

@@ -34,13 +34,16 @@ and `funday-backup` first; the minor releases also stay reachable by their tags,
 
 Every guard stops with a one-line reason and changes nothing (until step 1).
 
-0. **Guards, all read-only.**
+0. **Guards, all read-only, except that a missing local `main` is made.**
    - `git branch --show-current` must be exactly `funday` (empty = detached HEAD).
      Otherwise say "This skill only runs from the `funday` branch; you are on
      `<branch, or detached HEAD>`." and stop. Don't switch branches for the user.
    - `git status --porcelain` must be empty (no staged, unstaged or untracked files).
      Otherwise list them (names only) and say to commit with `/commit-funday-session`
      first.
+   - **`main`.** A fresh clone has none, as GitHub's default branch is `evolution`:
+     `.claude/scripts/release.sh from-origin main` makes it at `origin/main`, and does nothing
+     when it is there. It exits 1 when there is neither: stop and show what it said.
    - `evolution` and `main` exist and `git merge-base --is-ancestor main evolution`
      succeeds. Otherwise stop and say so (no `evolution` yet: "Nothing to promote: run
      `/squash-funday-to-evolution` first"; `main` has commits `evolution` lacks: never
@@ -48,15 +51,20 @@ Every guard stops with a one-line reason and changes nothing (until step 1).
    - **Everything is released.** `git rev-parse funday evolution` must print the same hash
      twice. If `funday` is ahead, say "`funday` has N commits that are not on `evolution`:
      run `/squash-funday-to-evolution` first." and stop.
+   - **`evolution` is a release.** `git tag --points-at evolution --list 'v*'` prints its tag.
+     When it prints nothing, a commit reached `evolution` outside `/squash-funday-to-evolution`
+     (see "A commit made on GitHub" below) and no one has checked the docs against it: stop, and
+     say to run `/reverse-engineer-repo`, `/commit-funday-session` and
+     `/squash-funday-to-evolution`, then this skill again.
    - `N=$(git rev-list --count main..evolution)` is at least 1; otherwise "nothing to
      promote". `RELEASES=$(git tag --merged evolution --no-merged main --sort=version:refname)`
      lists the minor releases being closed.
    - **Docs.** Both `git show evolution:docs/ARCHITECTURE.md` and
      `git show evolution:docs/IMPLEMENTATION_PROMPTS.md` must carry a `Generated from commit`
-     line. Nothing reaches `evolution` except through `/squash-funday-to-evolution`, which
-     proved them fresh against the code (its docs freshness rule), so they describe this
-     tree. Otherwise name the doc and say to run `/reverse-engineer-repo`, commit, release
-     with `/squash-funday-to-evolution`, and run this skill again.
+     line. `evolution` is a release (above), and `/squash-funday-to-evolution` proved the docs
+     fresh for it (its docs freshness rule), so they describe this tree. Otherwise name the doc
+     and say to run `/reverse-engineer-repo`, commit, release with `/squash-funday-to-evolution`,
+     and run this skill again.
    - **Versions agree.** `(cd python && uv run --no-sync pytest -q --no-cov
      tests/test_versions.py)` must pass. If it fails, show which copies differ and stop.
    - **The tags must be free.** Compute the closing release and the next major without
@@ -71,14 +79,14 @@ Every guard stops with a one-line reason and changes nothing (until step 1).
      `git rev-parse -q --verify "refs/tags/v$NEW"` and the same for `v$NEXT` must both fail,
      locally and (after the fetch below) for tags from `origin`. Otherwise stop and say
      which tag already exists.
-   - If a remote named `origin` exists: `git fetch origin --tags`, then neither `main` nor
-     `evolution` may be behind its `origin/` branch (`git rev-list --count
-     main..origin/main` and `evolution..origin/evolution` are 0). Otherwise stop:
-     "origin/<branch> has commits you don't have; update it first." Then
+   - If a remote named `origin` exists: `git fetch origin --tags`, then `main` may not be
+     behind `origin/main` (`git rev-list --count main..origin/main` is 0). Otherwise stop:
+     "origin/main has commits you don't have; update main first." Then
      `.claude/scripts/release.sh check-remote evolution funday` (it needs the fetch just made):
      closing ends in a force-push of both, and it exits 1 when one of their `origin/` branches
      holds a commit that neither the branch nor a backup of it has. Stop then, and show what it
-     listed. Otherwise keep the `git push` lines it prints for step 9.
+     listed; for `evolution`, see "A commit made on GitHub" below. Otherwise keep the `git push`
+     lines it prints for step 9.
 1. **Back up first.** Right after the guards pass, this is the first change:
    `.claude/scripts/release.sh backup evolution funday` — local copies `evolution-backup` and
    `funday-backup` at their current tips (the same commit). If either already existed it is
@@ -209,7 +217,9 @@ Every guard stops with a one-line reason and changes nothing (until step 1).
    # Tracked files only: ignored folders such as .venv and node_modules stay.
    [ "$(git branch --show-current)" = funday ] &&
      git rm -r -q -- python react chromium workbench &&
-     git restore --source="$SKELETON" --staged --worktree -- python react chromium workbench
+     git restore --source="$SKELETON" --staged --worktree -- python react chromium workbench &&
+     # The only test of .claude/scripts and .dotfiles, which stay. The skeleton has none.
+     git restore --source="v$NEW" --staged --worktree -- python/tests/test_release_scripts.py
    ```
 
    - **Answer 1 only:** in each skeleton manifest replace the dependency ranges with the
@@ -218,9 +228,10 @@ Every guard stops with a one-line reason and changes nothing (until step 1).
      `(cd <project> && npm install --package-lock-only --ignore-scripts)` for `react`,
      `chromium` and `workbench`. Nothing is installed into `node_modules` or `.venv`.
    - `.claude/scripts/bump-version.sh "$NEXT"` again (the skeleton says `0.0.0`; files a skeleton
-     does not have are skipped), then the skeleton's own version test
-     `(cd python && uv run --no-sync pytest -q --no-cov tests/test_versions.py)`. If it cannot run
-     here, say so; do not install anything to make it run.
+     does not have are skipped), then the skeleton's own version test and the scripts' test
+     `(cd python && uv run --no-sync pytest -q --no-cov tests/test_versions.py
+     tests/test_release_scripts.py)`. If they cannot run here, say so; do not install anything to
+     make them run.
    - `git add -A -- python react chromium workbench` (only these four folders; ignored files are
      not added).
    - **Untouched check, before committing:** `git diff --name-only "v$NEW" -- .claude docs
@@ -228,7 +239,8 @@ Every guard stops with a one-line reason and changes nothing (until step 1).
      docker` must both print nothing. If they print anything, run `git restore --staged
      --worktree -- python react chromium workbench`, report and stop.
    - Commit with `$REPO Session - virgin projects (v$NEXT)`. Body: the four projects restored
-     from the `skeleton` tag (`<short hash>`) with the file counts (skeleton against before), the version
+     from the `skeleton` tag (`<short hash>`) with the file counts (skeleton against before), that
+     `python/tests/test_release_scripts.py` is kept from `v$NEW`, the version
      table (old range, new range, `major jump` flags; or "the skeleton's own versions"), that
      `.claude/`, `docs/`, `.dotfiles/` and `docker/` are exactly as committed at `v$NEW`, that the
      previous generation stays reachable by tag `v$NEW`, `main`, the minor-release tags and the
@@ -259,6 +271,22 @@ Every guard stops with a one-line reason and changes nothing (until step 1).
    the rebuild from `docs/` (`docs/IMPLEMENTATION_PROMPTS.md` is the closed generation's build
    guide). At the end of the build: `/reverse-engineer-repo` and `/commit-funday-session`, so the
    docs describe the new tree, then `/squash-funday-to-evolution` for `v$NEXT`.
+
+## A commit made on GitHub
+
+`evolution` is GitHub's default branch, so a merged pull request or a web edit lands there, and
+step 0 then stops. Give the user these commands, to run on `funday` with a clean tree. Do not run
+them yourself: the merge can make a commit.
+
+```bash
+git fetch origin
+git fetch . origin/evolution:evolution   # moves evolution forward only, without leaving funday
+git merge evolution                      # into funday
+```
+
+It is then released like other work: `/reverse-engineer-repo`, `/commit-funday-session`,
+`/squash-funday-to-evolution`, and this skill again. If the second command is refused,
+`evolution` and `origin/evolution` have both moved on: stop there and leave it to the user.
 
 ## Rules
 

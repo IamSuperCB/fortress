@@ -7,11 +7,12 @@ import typer
 
 from iamsupercb import paths
 from iamsupercb.clikit import cli_errors, fail
+from iamsupercb.errors import CoreError
 from iamsupercb.home.model import Speed
 
 if TYPE_CHECKING:  # loading the hubs loads Pydantic, which building the commands must not
     from iamsupercb.home.hubs import Hub
-    from iamsupercb.home.model import Fan, Light, Room, Scene, Shade
+    from iamsupercb.home.model import Fan, Light, Overview, Room, Scene, Shade
 
 #: A room, light, fan, shade or scene, and the hub that has it.
 type Found[Target] = list[tuple["Hub", Target]]
@@ -27,9 +28,9 @@ _InRoom = Annotated[
 ]
 
 
-def _hubs(vendor: str | None = None) -> list["Hub"]:
-    """The profile's hubs, or the one asked for, or a line that says how to switch one on."""
-    from iamsupercb.home.hubs import HUBS, hub_vendors
+def _vendors(vendor: str | None) -> list[str]:
+    """The profile's hub vendors, or the one asked for, or a line that says how to switch one on."""
+    from iamsupercb.home.hubs import hub_vendors
 
     names = hub_vendors()
     if not names:
@@ -40,7 +41,26 @@ def _hubs(vendor: str | None = None) -> list["Hub"]:
         )
     if vendor is not None and vendor not in names:
         fail(f"no home vendor named {vendor!r} is switched on here: they are {', '.join(names)}")
-    return [HUBS[name](None) for name in names if vendor in (None, name)]
+    return [name for name in names if vendor in (None, name)]
+
+
+def _asked(vendor: str | None = None) -> tuple[list[tuple["Hub", "Overview"]], bool]:
+    """What each hub has, and whether any was left out: one that is off, not paired or set up
+    wrongly is said so and does not hide the others. None that answers ends the command."""
+    from iamsupercb.home.hubs import HUBS
+
+    answered, away = [], []
+    for name in _vendors(vendor):
+        try:
+            hub = HUBS[name](None)
+            answered.append((hub, hub.overview()))
+        except CoreError as error:
+            away.append(" ".join(str(error).split()))
+    if not answered:
+        fail("; ".join(away))
+    for problem in away:
+        typer.echo(f"left out: {problem}", err=True)
+    return answered, bool(away)
 
 
 def _only[Target: "Room | Light | Fan | Shade | Scene"](
@@ -75,8 +95,7 @@ def _moved(
 ) -> tuple["Hub", "Fan | Shade"]:
     """The fan or shade that has a name, in the room given if one is."""
     rooms, loose = [], []
-    for hub in _hubs(vendor):
-        found = hub.overview()
+    for hub, found in _asked(vendor)[0]:
         rooms += [(hub, each) for each in found.rooms]
         loose += [(hub, each) for each in getattr(found, f"other_{kind}s")]
     if room is not None:
@@ -118,8 +137,8 @@ def _state(on: bool, brightness: int | None) -> str:
 def show() -> None:
     """Show the rooms, what is in them, and what is in no room."""
     with cli_errors():
-        for hub in _hubs():
-            found = hub.overview()
+        answered, left_out = _asked()
+        for hub, found in answered:
             typer.echo(hub.name)
             for room in found.rooms:
                 # A room is on or off by its lights, so one with none is neither.
@@ -138,10 +157,16 @@ def show() -> None:
             if found.scenes:
                 named = ", ".join(scene.name for scene in found.scenes)
                 typer.echo(f"  scenes of the whole home: {named}")
+    # Not all of the home was shown.
+    if left_out:
+        raise typer.Exit(1)
 
 
 def set_state(
-    room: Annotated[str | None, typer.Option("--room", help="Every light of this room.")] = None,
+    room: Annotated[
+        str | None,
+        typer.Option("--room", help="Every light of this room, or which room's --light."),
+    ] = None,
     light: Annotated[str | None, typer.Option("--light", help="This light.")] = None,
     on: Annotated[bool | None, typer.Option("--on/--off")] = None,
     brightness: Annotated[
@@ -152,25 +177,28 @@ def set_state(
     """Switch or dim a room or a light, named as `show` names it."""
     from iamsupercb.home.hubs import wanted
 
-    if (room is None) == (light is None):
-        fail("give exactly one of --room and --light")
+    if room is None and light is None:
+        fail("give --room, --light or both")
     with cli_errors():
         change = wanted(on, brightness)
         rooms, lights = [], []
-        for hub in _hubs(vendor):
-            found = hub.overview()
+        for hub, found in _asked(vendor)[0]:
             rooms += [(hub, each) for each in found.rooms]
             lights += [(hub, each) for each in found.other_lights]
             lights += [(hub, each) for inside in found.rooms for each in inside.lights]
-        if room is not None:
-            # Of two rooms with the name, the one with lights is meant.
-            named = _in_room(rooms, room)
-            lit = [(hub, each) for hub, each in named if each.lights]
-            hub, target = _only(lit or named, "room", room)
-            hub.switch_room(target.id, *change)
-        else:
-            hub, target = _only(lights, "light", light or "")
+        if light is not None:
+            if room is not None:
+                lights = [
+                    (hub, each) for hub, inside in _in_room(rooms, room) for each in inside.lights
+                ]
+            hub, target = _only(lights, "light", light, "" if room else "--room")
             hub.switch_light(target.id, *change)
+        else:
+            # Of two rooms with the name, the one with lights is meant.
+            named = _in_room(rooms, room or "")
+            lit = [(hub, each) for hub, each in named if each.lights]
+            hub, target = _only(lit or named, "room", room or "")
+            hub.switch_room(target.id, *change)
     typer.echo(f"{target.name}: {_state(change[0] is not False, change[1])}")
 
 
@@ -182,8 +210,7 @@ def scene(
     """Set lights as a scene saved them: a room's scene, or one of the whole home."""
     with cli_errors():
         rooms, scenes = [], []
-        for hub in _hubs(vendor):
-            found = hub.overview()
+        for hub, found in _asked(vendor)[0]:
             rooms += [(hub, each) for each in found.rooms]
             scenes += [(hub, each) for each in found.scenes]
         if room is not None:

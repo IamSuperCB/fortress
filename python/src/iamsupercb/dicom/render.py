@@ -1,10 +1,15 @@
 """Drawing a frame of an image instance. Needs the imaging extra."""
 
+import os
+from collections.abc import Callable
 from io import BytesIO
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from struct import unpack
+from typing import TYPE_CHECKING, Any, BinaryIO
 
 from iamsupercb.dicom.errors import DicomError
 from iamsupercb.dicom.netlog import quiet
+from iamsupercb.dicom.repo import files
 from iamsupercb.dicom.transcode import can_decode, syntax_name
 from iamsupercb.log import get_logger
 
@@ -13,6 +18,9 @@ if TYPE_CHECKING:
     from pydicom.dataset import Dataset
 
 _GRAY = ("MONOCHROME1", "MONOCHROME2")
+#: The most a frame that is drawn may hold: rows by columns by samples. Drawing takes up to some
+#: 30 bytes for each, so about 1 GB at this limit; a mammogram holds about 30 million.
+MAX_VALUES = 40_000_000
 logger = get_logger(__name__)
 
 
@@ -145,29 +153,53 @@ def _refused(why: str, error: Exception) -> DicomError:
     return DicomError(f"the image can't be drawn: {why}")
 
 
-def render_frame(
-    dataset: "Dataset", frame: int = 0, window: tuple[float, float] | None = None
+def _check_size(dataset: "Dataset") -> None:
+    """Refuse an image too large to draw, before its pixels are decoded."""
+    try:
+        values = 1
+        for keyword in ("Rows", "Columns", "SamplesPerPixel"):
+            values *= int(dataset.get(keyword) or 1)
+    except Exception as error:  # noqa: BLE001 - text, or more than one number
+        raise _refused("its size is not given in numbers", error) from None
+    if values > MAX_VALUES:
+        raise DicomError(
+            f"the image can't be drawn: a frame of it holds {values:,} values, and at most "
+            f"{MAX_VALUES:,} are drawn"
+        )
+
+
+def _syntax(dataset: "Dataset") -> Any:
+    """The transfer syntax a data set was read in, or None if it names none."""
+    meta = getattr(dataset, "file_meta", None)
+    return meta.get("TransferSyntaxUID") if meta else None
+
+
+def _drawn(
+    dataset: "Dataset",
+    frame: int,
+    window: tuple[float, float] | None,
+    pixels: Callable[[], Any],
 ) -> "Image":
-    """A frame as an 8-bit grayscale or RGB image. `window` is a center and a width."""
+    """A frame of an image, whose tags `dataset` holds and whose pixels `pixels` gives."""
     numpy, images = _libraries()
-    quiet()
-    if "PixelData" not in dataset:
-        raise DicomError("the instance holds no image")
     if window is not None and window[1] <= 0:
         raise DicomError("a window's width is more than 0")
-    frames = int(dataset.get("NumberOfFrames") or 1)
+    try:
+        frames = int(dataset.get("NumberOfFrames") or 1)
+    except Exception as error:  # noqa: BLE001 - text, or more than one number
+        raise _refused("its NumberOfFrames is not a number", error) from None
     if not 0 <= frame < frames:
         raise DicomError(f"there is no frame {frame}: the instance has {frames}, counted from 0")
-    meta = getattr(dataset, "file_meta", None)
-    syntax = meta.get("TransferSyntaxUID") if meta else None
+    syntax = _syntax(dataset)
     if syntax is None or not can_decode(syntax):
         raise DicomError(
             f"{syntax_name(syntax) if syntax else 'an unnamed syntax'} can't be decoded here"
         )
+    _check_size(dataset)
     try:
-        from pydicom.pixels import apply_color_lut, pixel_array
+        from pydicom.pixels import apply_color_lut
 
-        array = pixel_array(dataset, index=frame)
+        array = pixels()
     except Exception as error:  # noqa: BLE001 - broken pixel data fails in any way
         raise _refused("its pixel data does not fit its description", error) from None
     try:
@@ -191,10 +223,80 @@ def render_frame(
         raise _refused("its lookup tables, window or colour tags can't be applied", error) from None
 
 
+def render_frame(
+    dataset: "Dataset", frame: int = 0, window: tuple[float, float] | None = None
+) -> "Image":
+    """A frame as an 8-bit grayscale or RGB image. `window` is a center and a width."""
+    _libraries()
+    quiet()
+    if "PixelData" not in dataset:
+        raise DicomError("the instance holds no image")
+    from pydicom.pixels import pixel_array
+
+    return _drawn(dataset, frame, window, lambda: pixel_array(dataset, index=frame))
+
+
+def _frames_apart(header: "Dataset", file: BinaryIO) -> bool:
+    """Whether one frame can be taken from a file without the rest: its pixel element, which
+    `file` is at, is as its header says. pydicom does not check that when it reads from a file,
+    so a short one would be drawn from whatever follows it."""
+    syntax = _syntax(header)
+    # A deflated file is unpacked whole anyway, and the file is not where its pixels are.
+    if syntax is None or not can_decode(syntax) or syntax.is_deflated:
+        return False
+    head = file.read(8 if syntax.is_implicit_VR else 12)
+    order = "<" if syntax.is_little_endian else ">"
+    if len(head) < 8 or unpack(f"{order}HH", head[:4]) != (0x7FE0, 0x0010):
+        return False
+    (length,) = unpack(f"{order}L", head[-4:])
+    if syntax.is_encapsulated:
+        return length == 0xFFFFFFFF
+    from pydicom.pixels.utils import get_expected_length
+
+    try:
+        expected = get_expected_length(header)
+    except Exception:  # noqa: BLE001 - a tag that is missing or broken: reading it all says so
+        return False
+    if not isinstance(expected, int):  # pydicom multiplies a number of frames that is text
+        return False
+    there = os.fstat(file.fileno()).st_size - file.tell()
+    return length in (expected, expected + expected % 2) and length <= there
+
+
+def render_file(path: Path, frame: int = 0) -> "Image":
+    """A frame of the image in a file. Only the header and that frame are read where the file is
+    laid out as its header says, and otherwise all of it, as `render_frame` needs."""
+    _libraries()
+    quiet()
+    try:
+        file = path.open("rb")
+    except FileNotFoundError:
+        raise
+    except OSError:
+        raise DicomError("a file can't be read as DICOM") from None
+    # One open file for both reads, so that an instance stored again between them is not mixed.
+    with file:
+        header = files.read(file, headers_only=True)
+        if _frames_apart(header, file):
+            from pydicom.pixels import pixel_array
+
+            return _drawn(header, frame, None, lambda: pixel_array(file, index=frame))
+    return render_frame(files.read(path), frame)
+
+
+def _png(image: "Image") -> bytes:
+    buffer = BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
 def render_png(
     dataset: "Dataset", frame: int = 0, window: tuple[float, float] | None = None
 ) -> bytes:
     """A frame as a PNG file."""
-    buffer = BytesIO()
-    render_frame(dataset, frame, window).save(buffer, format="PNG")
-    return buffer.getvalue()
+    return _png(render_frame(dataset, frame, window))
+
+
+def render_png_file(path: Path, frame: int = 0) -> bytes:
+    """A frame of the image in a file as a PNG file, read as `render_file` reads."""
+    return _png(render_file(path, frame))

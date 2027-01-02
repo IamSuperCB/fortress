@@ -2,7 +2,7 @@
  * The bar above the Rich editor: what the cursor is in, pressed in, and a press away from being
  * something else.
  */
-import { useId } from 'react'
+import { useId, useRef, useState, type KeyboardEvent } from 'react'
 
 import { BLOCKS, type Action, type Format } from './format.ts'
 
@@ -78,6 +78,87 @@ const LANGUAGES = [
 
 const MODIFIER = /Mac/.test(globalThis.navigator?.platform ?? '') ? '⌘' : 'Ctrl+'
 
+/** A key that steps a closed list on to another of its choices. */
+function steps({ key, altKey, ctrlKey, metaKey }: KeyboardEvent): boolean {
+  if (altKey || ctrlKey || metaKey) return false // Alt+Down opens the list
+  // A letter goes to the next choice that starts with it. A space opens the list.
+  return /^(Arrow|Page)|^(Home|End)$/.test(key) || (key.length === 1 && key !== ' ')
+}
+
+/**
+ * The list of block styles. Keys that step through it while it is closed only show a style: it is
+ * asked for with Enter, or by going on to something else. A pick from the open list is at once.
+ */
+function BlockStyle({
+  format,
+  disabled,
+  apply,
+  leave,
+}: {
+  format: Format
+  disabled: boolean
+  apply: (action: Action, left?: boolean) => void
+  leave: () => void
+}) {
+  /** The style stepped to and not yet asked for. */
+  const [shown, setShown] = useState<Action | null>(null)
+  // Beside the state, as moving the focus calls back here before the next draw.
+  const held = useRef<Action | null>(null)
+  const stepping = useRef(false)
+  const hold = (action: Action | null) => {
+    held.current = action
+    setShown(action)
+  }
+  function take(left?: boolean) {
+    const action = held.current
+    hold(null)
+    if (action && action !== format.block) apply(action, left)
+  }
+
+  return (
+    <select
+      aria-label="Block style"
+      title={`Block style (${MODIFIER}Alt+0 for a paragraph, 1 to 6 for a heading)`}
+      value={shown ?? format.block}
+      disabled={disabled}
+      onChange={(event) => {
+        hold(event.target.value as Action)
+        if (!stepping.current) take()
+      }}
+      onMouseDown={() => (stepping.current = false)}
+      onKeyUp={() => (stepping.current = false)}
+      onKeyDown={(event) => {
+        stepping.current = steps(event)
+        if (stepping.current || !held.current) return
+        if (event.key === 'Enter' || event.key === 'Escape') {
+          event.preventDefault()
+          if (event.key === 'Enter') take()
+          else hold(null)
+          leave()
+        } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+          take(true) // before the key goes on up to where the note is saved
+        }
+      }}
+      onBlur={(event) => {
+        stepping.current = false
+        // Where the window is left, the box keeps the focus and nothing else was gone to.
+        if (event.target !== document.activeElement) take(true)
+      }}
+    >
+      {BLOCKS.map((block) => (
+        <option key={block} value={block} disabled={format.off.includes(block)}>
+          {BLOCK_NAMES[block]}
+        </option>
+      ))}
+      {/* Chosen with its own button, and only named here. Always there, so that the list is
+          as wide in a code block as out of one. */}
+      <option value="codeBlock" disabled hidden={format.block !== 'codeBlock'}>
+        {BLOCK_NAMES.codeBlock}
+      </option>
+    </select>
+  )
+}
+
 export function FormatBar({
   format,
   disabled,
@@ -88,35 +169,18 @@ export function FormatBar({
 }: {
   format: Format
   disabled: boolean
-  apply: (action: Action) => void
+  apply: (action: Action, left?: boolean) => void
   /** Name the language of the code block at the cursor. */
   name: (language: string) => void
   /** The language box has been left. */
   settle: () => void
-  /** Go back from the language box to the text. */
+  /** Go back from one of the bar's boxes to the text. */
   leave: () => void
 }) {
   const offered = useId()
   return (
     <div className="format-bar" role="group" aria-label="Formatting">
-      <select
-        aria-label="Block style"
-        title={`Block style (${MODIFIER}Alt+0 for a paragraph, 1 to 6 for a heading)`}
-        value={format.block}
-        disabled={disabled}
-        onChange={(event) => apply(event.target.value as Action)}
-      >
-        {BLOCKS.map((block) => (
-          <option key={block} value={block} disabled={format.off.includes(block)}>
-            {BLOCK_NAMES[block]}
-          </option>
-        ))}
-        {/* Chosen with its own button, and only named here. Always there, so that the list is
-            as wide in a code block as out of one. */}
-        <option value="codeBlock" disabled hidden={format.block !== 'codeBlock'}>
-          {BLOCK_NAMES.codeBlock}
-        </option>
-      </select>
+      <BlockStyle format={format} disabled={disabled} apply={apply} leave={leave} />
       {GROUPS.map((buttons, group) => {
         // Code takes no mark, so in a code block the box for its language lies over those. They
         // still take up their room, hidden, so the bar wraps as it did and the text stays put.

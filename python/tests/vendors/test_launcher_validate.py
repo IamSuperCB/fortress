@@ -23,7 +23,13 @@ from vendors.test_launcher_unseal import NOW, OUTER_NONCE, as_query, implementat
 #: The settings name their AE title after the app, so one must be chosen.
 pytestmark = pytest.mark.usefixtures("app_root")
 
-GOOD = f"pat_id=SECRET-PAT&mrn_integration_id=M&user_id=ann&time={NOW}"
+
+def good(at: float = NOW) -> str:
+    """What a launch made at `at` holds."""
+    return f"pat_id=SECRET-PAT&mrn_integration_id=M&user_id=ann&time={int(at)}"
+
+
+GOOD = good()
 
 
 def judged(query: str, now: float = NOW, **settings: object) -> Report:
@@ -97,7 +103,7 @@ def test_the_check_that_fails_is_named_and_what_needs_it_is_not_made(query, chec
 
 @pytest.mark.parametrize("seconds", [-3600, 3600], ids=["old", "ahead"])
 def test_a_query_out_of_time_has_the_rest_judged_and_its_contents_kept_back(seconds):
-    report = judged(secure(GOOD, KEY_B64, now=NOW - seconds))
+    report = judged(secure(good(NOW - seconds), KEY_B64, now=NOW - seconds))
     assert not_passed(report) == {"age": "fail"}
     assert not report.valid and report.parameters is None
     assert report.sealed_at == NOW - seconds
@@ -115,9 +121,30 @@ def test_an_old_query_that_can_not_be_read_says_both():
 
 
 def test_the_time_limits_are_the_settings():
-    query = secure(GOOD, KEY_B64, now=NOW - 3600)
+    query = secure(good(NOW - 3600), KEY_B64, now=NOW - 3600)
     assert judged(query, max_age_seconds=7200).valid
-    assert not judged(secure(GOOD, KEY_B64, now=NOW - 30), max_age_seconds=10).valid
+    assert not judged(secure(good(NOW - 30), KEY_B64, now=NOW - 30), max_age_seconds=10).valid
+
+
+@pytest.mark.parametrize(
+    "sent",
+    [str(NOW * 1000), "0", str(NOW - 365 * 86400), str(NOW - 61), str(NOW + 61), "9" * 5000],
+    ids=["milliseconds", "zero", "a-year-old", "before", "after", "endless"],
+)
+def test_a_time_that_is_not_the_signed_one_is_refused(sent):
+    report = judged(secure(GOOD.replace(str(NOW), sent), KEY_B64, now=NOW))
+    assert not_passed(report) == {"time": "fail"}
+
+
+@pytest.mark.parametrize("off", [-60, 60])
+def test_a_time_may_differ_by_the_allowed_skew(off):
+    assert judged(secure(good(NOW + off), KEY_B64, now=NOW)).valid
+    assert not judged(secure(good(NOW + off), KEY_B64, now=NOW), max_skew_seconds=59).valid
+
+
+def test_the_time_is_in_whole_seconds_and_the_signed_one_is_not():
+    query = secure(GOOD, KEY_B64, now=NOW + 0.999)
+    assert judged(query, now=NOW + 0.999, max_skew_seconds=0).valid
 
 
 @pytest.mark.parametrize(
@@ -132,6 +159,8 @@ def test_the_time_limits_are_the_settings():
         (GOOD + "&x=SECRET PART", {"format"}),
         (GOOD + "&x=SECRET=PART", {"format"}),
         (GOOD + "& x=1", {"format"}),
+        (GOOD + "&x=1%26user_id%3Dboss", {"format"}),
+        (GOOD + "&x=SECRET\x9b", {"format"}),
         (GOOD.replace("&user_id=ann", ""), {"user_id"}),
         (GOOD.replace("user_id=ann", "user_id="), {"user_id"}),
         (GOOD.replace(f"&time={NOW}", ""), {"time"}),

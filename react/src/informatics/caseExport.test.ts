@@ -46,6 +46,7 @@ const row = (values: Partial<Case> = {}): CaseRow => {
     name: 'Call cases',
     author: 'ann',
     mine: false,
+    deletable: false,
     created: '2026-01-01T12:00:00Z',
     cases: [entry],
   }
@@ -56,8 +57,12 @@ const row = (values: Partial<Case> = {}): CaseRow => {
 const rendered = (markdown: string) =>
   renderToStaticMarkup(createElement(ReactMarkdown, { remarkPlugins: [remarkGfm] }, markdown))
 
-const shown = (markdown: string) =>
-  rendered(markdown)
+// What a reader of plain CommonMark shows, which links no bare address.
+const strict = (markdown: string) =>
+  renderToStaticMarkup(createElement(ReactMarkdown, null, markdown))
+
+const shown = (markdown: string, read = rendered) =>
+  read(markdown)
     .replace(/<br\/>\n?/g, '\n')
     .replace(/<\/p>\n<p>/g, '\n\n')
     .replace(/<[^>]*>/g, '')
@@ -153,6 +158,51 @@ test('a web address stays one that works', () => {
   const html = rendered(markdownText(`See ${address} for more_`))
   assert.match(html, /<a href="https:\/\/example\.org\/a_b_c\?x=1&amp;y=2#part">/)
   assert.equal(shown(markdownText(`See ${address} for more_`)), `See ${address} for more_`)
+})
+
+/** Typed text, with its Markdown as each kind of reader shows it, which is as it was typed. */
+function eachReader(typed: string, check: (html: string) => void) {
+  for (const read of [strict, rendered]) {
+    const markdown = markdownText(typed)
+    check(read(markdown))
+    assert.equal(shown(markdown, read), typed)
+  }
+}
+
+test('an address with a bracket in it draws no picture', () => {
+  for (const typed of [
+    'https://a.test/![x](https://evil.test/p.png)',
+    'https://a.test/![x][r]',
+    'see https://a.test/[y](https://evil.test/)',
+    'https://a.test/x](https://b.test/y_z)',
+    'https://a.test/x]](https://evil.test/p.png)',
+  ]) {
+    eachReader(typed, (html) => assert.doesNotMatch(html, /<img/, typed))
+  }
+})
+
+test('and still works, without what only stands around it', () => {
+  for (const [typed, href] of [
+    ['https://a.test/?a[]=1&b=2', 'https://a.test/?a%5B%5D=1&amp;b=2'],
+    ['(see https://a.test/?f[a]=1).', 'https://a.test/?f%5Ba%5D=1'],
+    ['[https://a.test/X_(y)]', 'https://a.test/X_(y)'],
+    ['[https://a.test/p.]', 'https://a.test/p'],
+  ] as const) {
+    eachReader(typed, (html) => assert.ok(html.includes(`<a href="${href}">`), html))
+  }
+})
+
+test('an address keeps its end before a line break and before what is escaped', () => {
+  const link = '<a href="https://a.test/p">https://a.test/p</a>'
+  for (const typed of [
+    'https://a.test/p\nnext',
+    'https://a.test/p<br>',
+    '<https://a.test/p>',
+    'https://a.test/p\\',
+    'https://a.test/p`x`',
+  ]) {
+    eachReader(typed, (html) => assert.ok(html.includes(link), html))
+  }
 })
 
 test('the title and the names cannot make markup either', () => {

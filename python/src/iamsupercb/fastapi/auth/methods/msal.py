@@ -23,8 +23,9 @@ TIMEOUT_SECONDS = 10
 _LOGGABLE = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 #: The claims that can name a user on the allowed list. Not `preferred_username`, which can be
 #: renamed or passed to someone else, nor `email`, which Entra does not verify. `upn` is sent only
-#: if the app registration asks for it.
-_USER_CLAIMS = ("oid", "upn")
+#: if the app registration asks for it. It is tried first, so that someone listed by both is
+#: admitted by a name a PACS can be told.
+_USER_CLAIMS = ("upn", "oid")
 
 logger = get_logger(__name__)
 
@@ -103,7 +104,7 @@ class MicrosoftSignIn:
         """Whether an object ID or user principal name is on the allowed list."""
         return entry.casefold() in {user.casefold() for user in self._settings.msal_allowed_users}
 
-    def start(self, redirect_uri: str) -> tuple[str, str]:
+    def start(self, redirect_uri: str, address: str = "") -> tuple[str, str]:
         """Where to send the browser, and the value its cookie must bring back."""
         try:
             flow = self._get_client().initiate_auth_code_flow(
@@ -117,7 +118,7 @@ class MicrosoftSignIn:
             logger.warning("Microsoft sign-in could not start: %s", type(error).__name__)
             raise MsalError("Microsoft sign-in could not start") from None
         browser = secrets.token_urlsafe(32)
-        self._flows.put(state, (flow, browser), FLOW_SECONDS)
+        self._flows.put(state, (flow, browser), FLOW_SECONDS, address)
         return address, browser
 
     def complete(self, response: Mapping[str, str], browser: str | None) -> Principal:

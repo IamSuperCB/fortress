@@ -2,13 +2,14 @@
 
 import os
 import stat
-from collections.abc import Iterator
+from collections import defaultdict
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from iamsupercb.dicom.errors import DicomStoreError
 from iamsupercb.dicom.repo import files
-from iamsupercb.dicom.repo.filesystem import FilesystemRepo
+from iamsupercb.dicom.repo.filesystem import FilesystemRepo, Held
 
 if TYPE_CHECKING:
     from pydicom.dataset import Dataset
@@ -79,3 +80,25 @@ class HierarchicalRepo(FilesystemRepo):
             for series in _folders(study)
             if _holds(series, name)
         )
+
+    def look(self, uids: Iterable[str]) -> Held:
+        """What `_copies` would say of each of these instances. Each series folder is listed
+        once for all of them, and asked again only about what was listed in it."""
+        names = {f"{uid}.dcm" for uid in uids if files.is_uid(uid)}
+        places: defaultdict[str, list[str]] = defaultdict(list)
+        for study in _folders(self.root):
+            for series in _folders(study):
+                try:
+                    listed = names.intersection(os.listdir(series))
+                except OSError:  # each is asked about, as when there is only one
+                    listed = names
+                for name in listed:
+                    places[name].append(series)
+
+        def held(uid: str) -> list[Path]:
+            name = f"{uid}.dcm"
+            return sorted(
+                Path(series, name) for series in places.get(name, ()) if _holds(series, name)
+            )
+
+        return held

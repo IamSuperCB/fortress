@@ -1,8 +1,9 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 
 import { api } from '../../../api.ts'
 import { Notice } from '../../../Notice.tsx'
 import { useAction } from '../../../useAction.ts'
+import { useLateAnswers } from '../../../useLateAnswers.ts'
 import {
   canLaunch,
   EMPTY_LAUNCH,
@@ -21,8 +22,8 @@ import type { Unsealed } from '../../../vendors/sectra/types.ts'
  * was made from it, also an answer still on its way. */
 export function Launch({ profile, owner }: { profile: string; owner: boolean }) {
   const [form, setForm] = useState(EMPTY_LAUNCH)
-  /** Counts changes to the form or its URL: an answer to an older one is dropped. */
-  const edits = useRef(0)
+  // An answer about the form or the URL as they were before a change is dropped.
+  const answers = useLateAnswers()
   const [launched, setLaunched] = useState('')
   const [unsealed, setUnsealed] = useState<Unsealed>()
   const [copied, setCopied] = useState<boolean>()
@@ -38,42 +39,38 @@ export function Launch({ profile, owner }: { profile: string; owner: boolean }) 
   }
 
   function change(next: LaunchForm) {
-    edits.current += 1
+    answers.drop()
     setForm(next)
     forget()
   }
 
   function make(event: FormEvent) {
     event.preventDefault()
-    const asked = ++edits.current // also drops an unsealing still on its way for the old URL
+    answers.drop() // also an unsealing still on its way for the old URL
     forget()
-    void making.run(async () => {
-      try {
-        const body = launchBody(form, fallbackUrl(profile, window.location.origin))
-        const made = await api<{ url: string }>('sectraLaunch', { params: { profile }, body })
-        if (edits.current === asked) setLaunched(made.url)
-      } catch (error) {
-        if (edits.current === asked) throw error
-      }
-    })
+    void making.run(() =>
+      answers.ask(
+        () => {
+          const body = launchBody(form, fallbackUrl(profile, window.location.origin))
+          return api<{ url: string }>('sectraLaunch', { params: { profile }, body })
+        },
+        (made) => setLaunched(made.url),
+      ),
+    )
   }
 
   function unseal() {
-    const asked = edits.current
     setUnsealed(undefined)
-    void unsealing.run(async () => {
-      try {
+    void unsealing.run(() =>
+      answers.ask(() => {
         const query = { [QUERY_NAME]: sealedValue(launched) }
-        const opened = await api<Unsealed>('sectraUnseal', { params: { profile }, query })
-        if (edits.current === asked) setUnsealed(opened)
-      } catch (error) {
-        if (edits.current === asked) throw error
-      }
-    })
+        return api<Unsealed>('sectraUnseal', { params: { profile }, query })
+      }, setUnsealed),
+    )
   }
 
   async function copy() {
-    const asked = edits.current
+    const wanted = answers.asking()
     let done = true
     try {
       // There is no clipboard on a page that is neither https nor of this machine.
@@ -81,7 +78,7 @@ export function Launch({ profile, owner }: { profile: string; owner: boolean }) 
     } catch {
       done = false
     }
-    if (edits.current === asked) setCopied(done)
+    if (wanted()) setCopied(done)
   }
 
   return (

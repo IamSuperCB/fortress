@@ -4,6 +4,7 @@ import re
 from collections import defaultdict
 from typing import Any
 
+from iamsupercb.home.hubs import NAMES
 from iamsupercb.home.model import Light, Overview, Room, Scene, Speed, by_name
 from iamsupercb.vendors.base import plain
 from iamsupercb.vendors.philips.hue.bridge import change, connected, one, resources
@@ -120,7 +121,7 @@ class HueHub:
     """The bridge a profile is paired with. It is a `home.hubs.Hub`."""
 
     vendor = HueSettings.vendor
-    name = "Philips Hue"
+    name = NAMES[vendor]
 
     def __init__(self, settings: HueSettings) -> None:
         self._settings = settings

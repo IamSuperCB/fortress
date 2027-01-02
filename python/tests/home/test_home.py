@@ -1,6 +1,7 @@
 """Which hubs a profile has, what a change may be, and the `home` commands."""
 
 import logging
+import socket
 from collections.abc import Iterator
 
 import pytest
@@ -8,6 +9,7 @@ from typer.testing import CliRunner
 from vendors.caseta_hub import StandIn as CasetaStandIn
 from vendors.caseta_hub import hub as caseta
 from vendors.hue_bridge import (
+    BOOKSHELF,
     BRIGHT,
     DESK,
     KITCHEN_LIGHTS,
@@ -127,6 +129,17 @@ def test_set_switches_a_room_or_a_light_named_in_any_case(bridge: StandIn) -> No
     ]
 
 
+def test_two_lights_of_a_name_are_told_apart_by_their_room(bridge: StandIn) -> None:
+    set_up(bridge)
+    bridge.resources[BOOKSHELF]["metadata"]["name"] = "Ceiling"  # the office's, as the kitchen's
+    code, _, err = run("home", "set", "--light", "Ceiling", "--off")
+    assert code == 1 and "several lights are named 'Ceiling': say which with --room" in err
+    assert bridge.changes() == []
+    done = run("home", "set", "--room", "office", "--light", "ceiling", "--off")
+    assert done[:2] == (0, "Ceiling: off\n")
+    assert [path for path, _ in bridge.changes()] == [f"light/{BOOKSHELF}"]
+
+
 def test_scene_recalls_one_and_asks_which_room_where_it_must(bridge: StandIn) -> None:
     set_up(bridge)
     assert run("home", "scene", "bright")[:2] == (0, "Bright: recalled\n")
@@ -140,8 +153,9 @@ def test_scene_recalls_one_and_asks_which_room_where_it_must(bridge: StandIn) ->
 @pytest.mark.parametrize(
     ("args", "problem"),
     [
-        (("set", "--on"), "exactly one of --room and --light"),
-        (("set", "--room", "Kitchen", "--light", "desk", "--on"), "exactly one of"),
+        (("set", "--on"), "give --room, --light or both"),
+        (("set", "--room", "Kitchen", "--light", "desk", "--on"), "there is no light named 'desk'"),
+        (("set", "--room", "Attic", "--light", "desk", "--on"), "there is no room named 'Attic'"),
         (("set", "--room", "Kitchen"), "switch on or off, or how bright"),
         (("set", "--room", "Kitchen", "--off", "--brightness", "5"), "at once"),
         (("set", "--room", "Kitchen", "--brightness", "200"), "1 to 100"),
@@ -300,3 +314,82 @@ def test_a_room_with_lights_is_meant_over_one_of_that_name_with_none(
     caseta.house["/area"]["Areas"][3]["Name"] = "Office"  # the bedroom, which has a fan alone
     assert run("home", "set", "--room", "Office", "--off")[0] == 0
     assert len(bridge.changes()) == 1 and caseta.commands() == []
+
+
+def unplug(document: str) -> None:
+    """Point a hub's settings at a port that nothing listens on."""
+    with socket.socket() as unused:
+        unused.bind(("127.0.0.1", 0))
+        port = unused.getsockname()[1]
+    config.save_config(document, {**config.load_config(document), "port": port})
+
+
+def test_show_lists_the_hubs_that_answer_and_fails_for_the_rest(
+    bridge: StandIn, caseta: CasetaStandIn
+) -> None:
+    set_up_both(bridge, caseta)
+    unplug("vendor_philips_hue")
+    code, out, err = run("home", "show")
+    assert code == 1
+    assert out.splitlines()[:2] == ["Lutron Caséta", "  Bedroom"]
+    assert err.startswith("left out: the Hue bridge at ") and err.count("\n") == 1, err
+
+
+@pytest.mark.parametrize(
+    ("args", "commands"),
+    [
+        (("set", "--room", "Kitchen", "--off"), 3),
+        (("set", "--light", "Porch", "--off"), 1),
+        (("scene", "Arriving"), 1),
+        (("fan", "Fan", "low"), 1),
+        (("shade", "Blind", "close"), 1),
+    ],
+)
+def test_a_hub_that_is_away_does_not_stop_the_other_being_told(
+    bridge: StandIn, caseta: CasetaStandIn, args: tuple[str, ...], commands: int
+) -> None:
+    set_up_both(bridge, caseta)
+    unplug("vendor_philips_hue")
+    code, _, err = run("home", *args)
+    assert code == 0 and "left out: the Hue bridge at " in err, err
+    assert len(caseta.commands()) == commands
+
+
+def test_a_name_that_is_not_found_says_which_hub_was_not_asked(
+    bridge: StandIn, caseta: CasetaStandIn
+) -> None:
+    set_up_both(bridge, caseta)
+    unplug("vendor_philips_hue")
+    code, out, err = run("home", "set", "--room", "Office", "--off")
+    assert (code, out) == (1, "") and caseta.commands() == []
+    away, missing = err.splitlines()
+    assert away.startswith("left out: the Hue bridge at ")
+    assert missing.startswith("there is no room named 'Office'")
+
+
+@pytest.mark.parametrize(
+    ("document", "problem"),
+    [
+        ({}, "no Caséta hub is paired"),
+        ({"host": "a hub"}, "config document vendor_lutron_caseta is invalid: host"),
+    ],
+)
+def test_a_hub_that_is_not_set_up_is_left_out_too(
+    bridge: StandIn, document: dict, problem: str
+) -> None:
+    set_up(bridge)
+    enable(None, "philips", "lutron")
+    if document:
+        config.save_config("vendor_lutron_caseta", document)
+    code, out, err = run("home", "set", "--room", "Office", "--off")
+    assert code == 0 and out.startswith("Office: off") and f"left out: {problem}" in err, err
+    assert len(bridge.changes()) == 1
+
+
+def test_with_no_hub_answering_nothing_is_done(bridge: StandIn) -> None:
+    set_up(bridge)
+    enable(None, "philips", "lutron")
+    unplug("vendor_philips_hue")
+    code, out, err = run("home", "set", "--room", "Office", "--off")
+    assert (code, out) == (1, "") and err.count("\n") == 1, err
+    assert "can't be reached" in err and "no Caséta hub is paired" in err

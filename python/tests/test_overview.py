@@ -56,6 +56,19 @@ def test_nothing_is_created(app_root: Path) -> None:
     assert sorted(app_root.rglob("*")) == before
 
 
+def test_a_first_look_makes_no_folder(data_home: Path) -> None:
+    """With no data yet it still names where things will be, and the profile that always is."""
+    paths.use_app(APP)
+    found = overview()
+    assert list(data_home.iterdir()) == []
+    root = data_home / "iamsupercb" / APP
+    assert found["core"]["ephemeral_dir"] == str(root / "core" / "ephemeral")
+    assert [profile["name"] for profile in found["profiles"]] == ["default"]
+    assert found["profiles"][0]["config_dir"] == str(root / "profiles" / "default" / "config")
+    paths.app_root()  # outside a look, asking makes them as before
+    assert (root / "profiles" / "default" / "config").is_dir()
+
+
 def test_the_server_is_shown_without_being_set_up(
     app_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

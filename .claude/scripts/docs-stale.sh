@@ -4,7 +4,8 @@
 #   docs-stale.sh <base> <tip>     (for example: evolution funday)
 #
 # Each doc names the commit it was generated from. After that commit only docs/** and the project's
-# own version may have changed: a version file that changed in any other way counts. Prints one
+# own version may have changed: a version file that changed in any other way counts. Once a release
+# has squashed that commit away, the last release on <base> stands in for it. Prints one
 # `STALE ...` line per finding and exits 1 when there is any, 0 when there is none, 2 on bad usage.
 # It reads commits, not the working tree, and writes nothing.
 set -euo pipefail
@@ -43,15 +44,25 @@ only_the_version_changed() {
   ' <(git show "$ref:$file") <(git show "$tip:$file")
 }
 
+# The last release on <base>. No release has checked what reached it since, such as a commit made
+# on GitHub.
+released=$(git describe --tags --abbrev=0 --match 'v*' "$base" 2>/dev/null) || released=$base
+
 stale=0
 for doc in docs/ARCHITECTURE.md docs/IMPLEMENTATION_PROMPTS.md; do
+  # Asked first: `git show` would end the script with its own exit code.
+  if ! git cat-file -e "$tip:$doc" 2>/dev/null; then
+    echo "STALE $doc: no such file at $tip"
+    stale=1
+    continue
+  fi
   stamp=$(git show "$tip:$doc" 2>/dev/null |
     sed -n 's/^Generated from commit \([0-9a-f]\{7,40\}\) on .*$/\1/p' | head -1)
   if [ -n "$stamp" ] && git merge-base --is-ancestor "$stamp" "$tip" 2>/dev/null; then
     ref=$stamp
   # Unchanged since the last release: the stamped commit was squashed, and the doc was fresh then.
   elif git cat-file -e "$base:$doc" 2>/dev/null && git diff --quiet "$base" "$tip" -- "$doc"; then
-    ref=$base
+    ref=$released
   else
     echo "STALE $doc: no usable 'Generated from commit' line"
     stale=1

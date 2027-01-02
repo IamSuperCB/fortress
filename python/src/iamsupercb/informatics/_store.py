@@ -8,11 +8,14 @@ from pathlib import Path
 
 from iamsupercb import paths
 from iamsupercb.locks import locked
+from iamsupercb.log import get_logger
 from iamsupercb.permissions import make_private_dirs, staged
-from iamsupercb.vendors.sectra.launcher.request import has_forbidden_characters
+from iamsupercb.values import value_problem
 
 MAX_NAME_LENGTH = 100
-MAX_VALUE_LENGTH = 200  # one identifier of a study
+
+logger = get_logger(__name__)
+_told: set[Path] = set()  # former folders already warned about
 
 
 def directory(kind: str, profile: str | None) -> Path:
@@ -33,6 +36,15 @@ def directory(kind: str, profile: str | None) -> Path:
         except OSError:
             if not folder.is_dir():  # else another request has just moved it
                 raise
+    elif former not in _told and any(former.glob("*.json")):
+        # A 0.3.2 or earlier process that ran after the move. Once is enough: this is asked often.
+        _told.add(former)
+        logger.warning(
+            "%s holds files written by an earlier version after its files moved to %s: they are "
+            "not read",
+            former,
+            folder,
+        )
     return folder
 
 
@@ -44,13 +56,16 @@ def has_control_characters(value: str, *, allowed: str = "") -> bool:
     )
 
 
-def identifier_problem(value: str) -> str | None:
-    """Why a launch could not use `value` as an identifier, or None."""
-    if len(value) > MAX_VALUE_LENGTH:
-        return f"at most {MAX_VALUE_LENGTH} characters."
-    if has_forbidden_characters(value):
-        return "must not contain &, =, #, whitespace or control characters."
-    return None
+def identifier(field: str, value: str | None, refusal: type[Exception]) -> str | None:
+    """`value` as a store keeps an identifier: trimmed, or None if it is blank.
+
+    A value a launch could not use is refused with `refusal`, which names the `field` and never
+    the value.
+    """
+    cleaned = (value or "").strip()
+    if problem := value_problem(cleaned):
+        raise refusal(f"{field}: {problem}.")
+    return cleaned or None
 
 
 @contextlib.contextmanager

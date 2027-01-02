@@ -10,18 +10,15 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from iamsupercb import profiles
 from iamsupercb.errors import CoreError
-from iamsupercb.fastapi.api.profiles.scope import Profile
-from iamsupercb.fastapi.api.profiles.vendors.common import (
-    Who,
-    only_if_enabled,
-    pacs_user,
-    readable_settings,
-)
-from iamsupercb.fastapi.auth.dependencies import no_store
+from iamsupercb.fastapi.api.body import RequestBody
+from iamsupercb.fastapi.api.profiles.pacs import pacs_user
+from iamsupercb.fastapi.api.profiles.scope import Profile, readable_settings
+from iamsupercb.fastapi.api.profiles.vendors.common import only_if_enabled
+from iamsupercb.fastapi.auth.dependencies import Who, no_store
 from iamsupercb.log import get_logger
 from iamsupercb.vendors.base import VendorStatus, check_status
 from iamsupercb.vendors.registry import enabled_vendors
@@ -59,10 +56,8 @@ class Connection(BaseModel):
     timeout: int
 
 
-class LaunchBody(BaseModel):
+class LaunchBody(RequestBody):
     """What to open and for whom: a patient and/or an accession, and the PACS user to sign in."""
-
-    model_config = ConfigDict(extra="forbid")
 
     user_id: str | None = None
     patient_id: str | None = None
@@ -88,10 +83,8 @@ class Unsealed(BaseModel):
     utc_kind: bool
 
 
-class ValidateBody(BaseModel):
+class ValidateBody(RequestBody):
     """A launch URL or sealed value to judge."""
-
-    model_config = ConfigDict(extra="forbid")
 
     query: str = Field(min_length=1, max_length=_LONGEST_QUERY)
 

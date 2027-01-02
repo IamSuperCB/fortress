@@ -1,19 +1,10 @@
 """What to open in the PACS: a patient and/or an accession, for a user."""
 
-import re
 import time
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-# Characters that would change how the receiver splits the query string, and half a surrogate pair,
-# which can't be sealed.
-_FORBIDDEN = re.compile(r"[&=#\s\x00-\x1f\x7f\ud800-\udfff]")
-
-
-def has_forbidden_characters(value: str) -> bool:
-    """Whether `value` holds a character that would change how the receiver splits the query."""
-    return bool(_FORBIDDEN.search(value))
-
+from iamsupercb.values import value_problem
 
 #: Each identifier and the group it belongs to.
 _PAIRS = (
@@ -29,9 +20,9 @@ class LaunchRequest(BaseModel):
     (`accession_number` with `acc_no_integration_id`), or both, plus the `user_id` to sign
     in. An identifier without its integration id is refused, never left out: the receiver
     could not check the one against the other. Empty strings count as unset. Values are not
-    escaped (the receiver reads the sealed
-    text as a query string), so any that contain `&`, `=`, `#`, whitespace or control
-    characters are refused instead of silently changing meaning.
+    escaped (the receiver reads the sealed text as a query string), so any that contain `&`,
+    `=`, `#`, `%`, whitespace or control characters are refused instead of silently changing
+    meaning. Each is at most `values.MAX_VALUE_LENGTH` characters.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -56,9 +47,9 @@ class LaunchRequest(BaseModel):
 
     @field_validator("*")
     @classmethod
-    def _safe_characters(cls, value: str | None) -> str | None:
-        if value and has_forbidden_characters(value):
-            raise ValueError("must not contain &, =, #, whitespace or control characters")
+    def _usable(cls, value: str | None) -> str | None:
+        if value and (problem := value_problem(value)):
+            raise ValueError(problem)
         return value
 
     @model_validator(mode="after")

@@ -31,6 +31,15 @@ def identity(request: Request) -> IdentityProvider:
 Idp = Annotated[IdentityProvider, Depends(identity)]
 
 
+def client_address(request: Request) -> str:
+    """Where a request came from, by which sign-ins are counted. Through a proxy on this machine
+    it is what `X-Forwarded-For` names, which uvicorn reads from the loopback only."""
+    return request.client.host if request.client else ""
+
+
+ClientAddress = Annotated[str, Depends(client_address)]
+
+
 def require_auth(
     idp: Idp,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
@@ -44,6 +53,15 @@ def require_auth(
     raise HTTPException(401, "Sign in required.", headers={"WWW-Authenticate": "Bearer"})
 
 
+#: Who is asking, as a route's parameter.
+Who = Annotated[Principal, Depends(require_auth)]
+
+
+async def signed_in(request: Request) -> Principal:
+    """`require_auth`, for what must refuse a caller before the request's body is read."""
+    return require_auth(identity(request), await _bearer(request))
+
+
 def acts_as_owner(request: Request, who: Principal) -> bool:
     """Whether `who` may have what is the server account's: in a shared app, only it may."""
     if request.app.title not in paths.MULTI_USER_APPS:
@@ -53,7 +71,7 @@ def acts_as_owner(request: Request, who: Principal) -> bool:
     return account is not None and who == os_user.principal(account)
 
 
-def require_owner(request: Request, who: Annotated[Principal, Depends(require_auth)]) -> None:
+def require_owner(request: Request, who: Who) -> None:
     """In an app for several users, go on only as the account the server runs as."""
     if not acts_as_owner(request, who):
         raise HTTPException(403, "Only the server's own account can see this.")

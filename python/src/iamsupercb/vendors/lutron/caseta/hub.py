@@ -6,10 +6,14 @@ only the kind of thing it is for: a room's switch moves no fan and no shade, and
 contact closure.
 """
 
+import contextlib
+import time
 from collections import defaultdict
+from collections.abc import Iterator
 from typing import Any
 
 from iamsupercb.home.errors import UnusableChangeError
+from iamsupercb.home.hubs import NAMES
 from iamsupercb.home.model import Fan, Light, Overview, Room, Scene, Shade, Speed, by_name
 from iamsupercb.vendors.lutron.caseta import bridge
 from iamsupercb.vendors.lutron.caseta.bridge import (
@@ -28,6 +32,35 @@ from iamsupercb.vendors.lutron.caseta.settings import CasetaSettings
 _LIGHTS = (DIMMER, SWITCH, OUTLET)
 #: What Home Automation shows.
 _SHOWN = (*_LIGHTS, FAN, SHADE)
+
+
+#: How long one look at a hub serves all who ask, as each page open on it does every few seconds
+#: and one look asks many things. So a change made at a wall switch can show this much later.
+SHARED_SECONDS = 2.0
+
+#: The last look at each hub, by `SmartHub.identity`: when it was finished, and what it found.
+_looks: dict[tuple[str, ...], tuple[float, dict[str, dict[str, Any]]]] = {}
+
+
+def _shared(identity: tuple[str, ...]) -> dict[str, dict[str, Any]] | None:
+    """The answers of a look that is still fresh, if there is one."""
+    finished, answers = _looks.get(identity, (0.0, None))
+    return answers if answers is not None and time.monotonic() - finished < SHARED_SECONDS else None
+
+
+def _look(settings: CasetaSettings) -> dict[str, dict[str, Any]]:
+    """The hub's answers about what Home Automation shows. Those who ask while one looks, or soon
+    after, are given what it found. It blocks until they are in."""
+    hub = bridge.connected(settings)
+    if (answers := _shared(hub.identity)) is not None:
+        return answers
+    with hub.turn():
+        # Another may have looked while this one waited.
+        if (answers := _shared(hub.identity)) is None:
+            with hub.opened() as connection:
+                answers = bridge.read_all(connection, _SHOWN)
+            _looks[hub.identity] = (time.monotonic(), answers)
+    return answers
 
 
 def _is_light(device: Device) -> bool:
@@ -110,20 +143,29 @@ class CasetaHub:
     """The Caséta hub a profile is paired with. It is a `home.hubs.Hub`."""
 
     vendor = CasetaSettings.vendor
-    name = "Lutron Caséta"
+    name = NAMES[vendor]
 
     def __init__(self, settings: CasetaSettings) -> None:
         self._settings = settings
 
     def overview(self) -> Overview:
-        return overview_of(bridge.survey(self._settings, _SHOWN))
+        return overview_of(_look(self._settings))
+
+    @contextlib.contextmanager
+    def _commanding(self) -> Iterator[Connection]:
+        """A connection to tell the hub something by, after which the last look says nothing."""
+        hub = bridge.connected(self._settings)
+        with hub.connection() as connection:
+            # Once the hub is this command's, so that no look can be under way.
+            _looks.pop(hub.identity, None)
+            yield connection
 
     def switch_room(self, room_id: str, on: bool | None, brightness: int | None) -> None:
         """A brightness moves the room's dimmers alone. Switching on leaves plug-in switches, which
         may have anything in them, and the lights that are on already. Off is for every light."""
         if on is None and brightness is None:
             return
-        with bridge.connected(self._settings).connection() as connection:
+        with self._commanding() as connection:
             found = _inventory(connection)
             lights = [each for each in found.devices if each.room_id == room_id and _is_light(each)]
             if not lights:
@@ -160,7 +202,7 @@ class CasetaHub:
     def switch_light(self, light_id: str, on: bool | None, brightness: int | None) -> None:
         if on is None and brightness is None:
             return
-        with bridge.connected(self._settings).connection() as connection:
+        with self._commanding() as connection:
             devices = _inventory(connection).devices
             light = next(
                 (each for each in devices if each.id == light_id and _is_light(each)), None
@@ -180,7 +222,7 @@ class CasetaHub:
             bridge.go_to(connection, light.zone or "", level)
 
     def recall_scene(self, scene_id: str) -> None:
-        with bridge.connected(self._settings).connection() as connection:
+        with self._commanding() as connection:
             found = bridge.inventory({"/virtualbutton": connection.read("/virtualbutton")})
             # Only a scene's button is pressed, not any button the hub has.
             if not any(scene.id == scene_id for scene in found.scenes):
@@ -188,14 +230,14 @@ class CasetaHub:
             bridge.press(connection, scene_id)
 
     def set_fan(self, fan_id: str, speed: Speed) -> None:
-        with bridge.connected(self._settings).connection() as connection:
+        with self._commanding() as connection:
             bridge.set_speed(connection, _zone_of(connection, fan_id, (FAN,), "fan"), speed)
 
     def set_shade(self, shade_id: str, position: int) -> None:
-        with bridge.connected(self._settings).connection() as connection:
+        with self._commanding() as connection:
             zone = _zone_of(connection, shade_id, (SHADE,), "shade")
             bridge.go_to(connection, zone, position)
 
     def stop_shade(self, shade_id: str) -> None:
-        with bridge.connected(self._settings).connection() as connection:
+        with self._commanding() as connection:
             bridge.stop(connection, _zone_of(connection, shade_id, (SHADE,), "shade"))

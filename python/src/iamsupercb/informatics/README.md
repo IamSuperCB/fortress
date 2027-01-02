@@ -29,6 +29,10 @@ The profile's `informatics` document, which names the archive that studies are f
 | `move_destination` | empty | The AE title of this server the archive sends a retrieved study to. Empty: the only one serving the profile |
 | `issuer_of_patient_id` | empty | The issuer to search with, for a site whose archive has several |
 
+**The connection has no TLS**, and there is no setting for it. What is searched for and what the archive answers,
+patient names and IDs among it, cross the network in clear text, so use it only over a network you trust, or through
+a tunnel. A retrieved study arrives at the [listener](../dicom/README.md#the-listener), which can use TLS.
+
 ## Finding and retrieving studies
 
 The archive is asked with DICOM queries (C-FIND), and retrieves by **C-MOVE**, so it *sends* what you retrieve to
@@ -78,11 +82,13 @@ as every archive is, **unencrypted**.
 `worklists.py` and `teaching.py` keep them in the profile's `ephemeral/informatics/`, one file for each user's lists
 and one for each teaching file, readable by the server's account only. Deleting or resetting the profile removes
 them; cloning it does not copy them. Versions up to 0.3.2 kept them in `ephemeral/sectra/`; each folder is moved here
-the first time it is needed.
+the first time it is needed. What such a version writes there afterwards is not read, and the log says so.
 
 - A **worklist** is private to the user who made it. At most 100 lists of 1000 studies.
 - A **teaching file** is read by everyone using the profile and changed only by its author. A case has a title, pick
-  lists, tags, a plain-text write-up and the study to open. At most 100 files of 500 cases.
+  lists, tags, a plain-text write-up and the study to open. At most 100 files of 500 cases. The server's account may
+  also delete another's file, whole, so that one no longer wanted does not take a place or keep identifiers for good
+  (in `solitude`, everyone who signs in counts as that account).
 
 Both hold patient identifiers **unencrypted**, and nothing checks a case's text for names or other patient details.
 The author is the sign-in identity, so the same person signing in another way cannot change the file.
@@ -103,6 +109,9 @@ Under `/api/profiles/{profile}/informatics`, for everyone signed in, whatever ve
 | `POST teaching/{id}/cases`; `PUT`, `DELETE teaching/{id}/cases/{case_id}` | their cases |
 | `POST studies/search` | what matches `patient_id`, `patient_name`, `accession_number`, `study_date`, `modality` |
 | `POST studies/retrieve` | have the archive send `study_uid` here; answers when it is done, with what was sent |
+
+A worklist or teaching file that is damaged, or can't be read or saved, answers `500` and the log says which; a
+damaged teaching file is also counted as `unreadable` in the list of them.
 
 The two under `studies/` are for the server's account only, as the DICOM archive is: DICOM has no access control by
 user, so a search sees all that the archive lets this app see. They answer `409` when there is nowhere to send a

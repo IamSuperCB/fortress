@@ -94,10 +94,32 @@ def test_a_user_is_required():
         request(user_id="")
 
 
-@pytest.mark.parametrize("bad", ["a&b", "a=b", "a#b", "a b", "a\nb", "a\tb", "a\ud800"])
+@pytest.mark.parametrize(
+    "bad",
+    ["a&b", "a=b", "a#b", "a b", "a\nb", "a\tb", "a\ud800"]
+    + ["a\x80b", "a\x9fb", "a%b", "1%26user_id%3Dboss"],
+)
 def test_characters_that_would_split_the_query_are_refused(bad):
     with pytest.raises(ValidationError, match="must not contain"):
         request(patient_id=bad)
+
+
+FIELDS = (
+    "user_id",
+    "patient_id",
+    "mrn_integration_id",
+    "accession_number",
+    "acc_no_integration_id",
+)
+
+
+@pytest.mark.parametrize("field", FIELDS)
+def test_a_field_of_a_launch_has_a_longest_length(field):
+    assert getattr(request(**{field: f" {'x' * 200} "}), field) == "x" * 200
+    with pytest.raises(ValidationError, match="at most 200 characters"):
+        request(**{field: "x" * 201})
+    with pytest.raises(ValidationError, match="must not contain"):
+        request(**{field: "a%b"})
 
 
 def test_the_url_is_the_launch_prefix_plus_a_sealed_query():
@@ -125,7 +147,7 @@ def test_the_fallback_is_used_only_when_launch_url_is_blank():
 @pytest.mark.parametrize(
     "bad",
     ["", "javascript:alert(1)", "//host/x", "ftp://host/x", "https://", "https://h/x?a=1"]
-    + ["https://h/a b", "https://h/a\nb", "https://h/\ud800"],
+    + ["https://h/a b", "https://h/a\nb", "https://h/\ud800", "https://h/a\x80b"],
 )
 def test_a_fallback_must_be_an_address_a_query_can_follow(bad):
     for configured in (settings(), SectraSettings(launch_shared_secret=KEY_B64)):

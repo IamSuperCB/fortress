@@ -3,16 +3,18 @@
 import json
 import logging
 import socket
+import time
 from collections.abc import Iterator
 
 import pytest
 from typer.testing import CliRunner
 
-from iamsupercb import config, documents, paths, profiles
+from iamsupercb import config, documents, paths, profiles, turns
 from iamsupercb.errors import ConfigInvalidError
 from iamsupercb.vendors.philips.hue import client, pairing
 from iamsupercb.vendors.philips.hue.bridge import check_bridge
 from iamsupercb.vendors.philips.hue.client import Bridge
+from iamsupercb.vendors.philips.hue.errors import HueError
 from iamsupercb.vendors.philips.hue.settings import HueSettings
 from solitude.cli import app
 from vendors.hue_bridge import BRIDGE_ID, KEY, StandIn, bridge, stand_in
@@ -203,6 +205,48 @@ def test_a_bridge_that_says_nothing_is_given_up_on(bridge: StandIn) -> None:
         port = silent.getsockname()[1]
         found = check_bridge(settings.model_copy(update={"port": port, "timeout": 1}))
     assert not found.reachable and "did not answer in 1 seconds" in found.detail
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [(200, {"errors": [], "data": []}), (0, b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")],
+    ids=["body", "headers"],
+)
+def test_a_bridge_that_drips_its_answer_is_given_up_on_in_time(
+    bridge: StandIn, answer: tuple[int, object]
+) -> None:
+    settings = paired(bridge)
+    bridge.scripted.append(answer)
+    bridge.drip = 0.2  # every byte well within the timeout, all of them far beyond it
+    started = time.monotonic()
+    found = check_bridge(settings.model_copy(update={"timeout": 1}))
+    assert not found.reachable and "did not answer in 1 seconds" in found.detail, found.detail
+    assert time.monotonic() - started < 3
+
+
+def test_asking_a_busy_bridge_again_ends_with_the_timeout(
+    bridge: StandIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = paired(bridge)
+    asked = len(bridge.asked)
+    monkeypatch.setattr(client, "PAUSE_SECONDS", 0.8)
+    bridge.scripted += [(503, {})] * 4
+    found = check_bridge(settings.model_copy(update={"timeout": 1}))
+    assert "status 503" in found.detail, found.detail
+    assert len(bridge.asked) - asked == 2  # a third try would be past the timeout
+
+
+def test_a_bridge_with_too_much_asked_of_it_is_not_waited_for(
+    bridge: StandIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = paired(bridge)
+    asked = len(bridge.asked)
+    monkeypatch.setattr(turns, "MAX_WAITING", 0)
+    with turns.turn((settings.host, settings.port), 1, lambda: HueError("held")):
+        found = check_bridge(settings)
+    assert not found.reachable and "is busy with other requests" in found.detail, found.detail
+    assert len(bridge.asked) == asked
+    assert check_bridge(settings).reachable
 
 
 def test_an_answer_that_is_not_http_says_so(bridge: StandIn) -> None:

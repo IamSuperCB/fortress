@@ -38,13 +38,19 @@ and do nothing after that.
 | `remote_ae` | `SECTRA` | The title Sectra is called by |
 | `timeout` | `30` | Seconds to wait for it |
 | `launch_shared_secret` | empty | The URL launch secret: an AES-256 key in base64 (32 bytes) |
-| `launch_url` | empty | The launch address without its `?`, such as `https://<host>/uniview/#/apiLaunch` |
+| `launch_url` | empty | The launch address without its `?`, such as `https://<host>/uniview/#/apiLaunch`: no `?`, space or control character |
 | `mrn_integration_id`, `acc_no_integration_id` | empty | Your site's integration group names, used when a launch names none |
 | `max_age_seconds` | `300` | How old a sealed query may be when **this app** opens it |
-| `max_skew_seconds` | `60` | How far ahead its clock may be |
+| `max_skew_seconds` | `60` | How far ahead its clock may be, and, when validating, how far its `time` may be from the signed time |
+
+The DICOM connection has no TLS. Only the status check uses it here, which carries no patient data.
 
 The two limits do not change how a URL is made, nor how long Sectra accepts one. The secret is hidden wherever
 settings are shown, and `profile clone` copies it with the other settings.
+
+An integration id is held to the rule for any identifier, under [Launch URLs](#launch-urls). A saved `launch_url` or
+id that breaks its rule makes the whole document invalid, and the error names the field. Correct it in the file, or
+replace the document with `config set`.
 
 A document written by 0.2.9 to 0.3.2 also holds `move_destination` and `issuer_of_patient_id`, which have since
 moved to [informatics](../informatics/README.md#settings). Empty ones are ignored. A value in either is refused: set
@@ -56,7 +62,8 @@ it there, and take it out of this document.
 accession for a user:
 
 1. The query holds `pat_id` with `mrn_integration_id`, `acc_no` with `acc_no_integration_id` (at least one pair),
-   `user_id` and `time`. A value with `&`, `=`, `#`, whitespace or a control character is refused. So is a patient ID
+   `user_id` and `time`. A value over 200 characters, or with `&`, `=`, `#`, `%`, whitespace or a control character,
+   is refused (`%` in case Sectra decodes the text before splitting it; `+` is sealed as typed). So is a patient ID
    or accession number with no integration id, from the launch or the settings: it is never left out of the URL.
 2. A random 12-byte nonce and the secret give two keys (HKDF-SHA256).
 3. The query is encrypted with AES-256-GCM, laid out as `version(2) | nonce(12) | tag(16) | ciphertext`.
@@ -90,9 +97,9 @@ and then whether what was sealed would work as a launch:
 
 | Check | What is wrong |
 | --- | --- |
-| `format` | a part is not `name=value`, a name appears twice, or there is a second `=`, a `#`, whitespace or a control character |
+| `format` | a part is not `name=value`, a name appears twice, or there is a second `=`, a `#`, a `%`, whitespace or a control character |
 | `user_id` | no `user_id` |
-| `time` | no `time`, or one that is not whole Unix seconds |
+| `time` | no `time`, one that is not whole Unix seconds, or one more than `max_skew_seconds` from the signed time |
 | `identifiers` | neither pair (`pat_id` with `mrn_integration_id`, `acc_no` with `acc_no_integration_id`), or half of one |
 
 It answers `{"valid", "checks", "parameters", "sealed_at", "utc_kind"}`. What was sealed (`parameters`) is given only
@@ -133,7 +140,7 @@ themselves, both when launching and in a study they add to a worklist:
 | --- | --- |
 | Password | the account name |
 | Key | the key's label; a key without one can't launch |
-| Microsoft | the user principal name they are allowed by; someone allowed by object ID can't launch |
+| Microsoft | the user principal name they are allowed by, also when their object ID is listed; someone allowed by object ID alone can't launch |
 
 A blank `user_id` is your own. The name Microsoft shows for you is never used.
 
@@ -179,7 +186,7 @@ it when it is first made.
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `host`, `port` | empty, `443` | Where the bridge is |
-| `timeout` | `10` | Seconds to wait for it |
+| `timeout` | `10` | Seconds a request may take in all, retries included |
 | `application_key` | empty | The key the bridge gave: written by `pair`, hidden wherever settings are shown |
 | `bridge_id`, `certificate_sha256` | empty | The bridge's ID and the certificate it showed: written by `pair` |
 
@@ -222,7 +229,7 @@ fill it when it is first made.
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `host`, `port` | empty, `8081` | Where the hub is |
-| `timeout` | `10` | Seconds to wait for an answer |
+| `timeout` | `10` | Seconds to wait for an answer; a whole look or change has three times this |
 | `private_key` | empty | The key made for this app: written by `pair`, hidden wherever settings are shown |
 | `certificate`, `hub_ca` | empty | The certificate the hub signed for it, and the hub's own authority: written by `pair` |
 

@@ -14,15 +14,19 @@ LOCK_NAME = "profiles.lock"
 
 
 def profile_names() -> list[str]:
-    """Every profile, spelled as its folder is."""
+    """Every profile, spelled as its folder is, and the default one, which always is."""
     try:
         names = [
             entry.name
             for entry in paths.profiles_root().iterdir()
             if entry.is_dir() and paths.is_name(entry.name)
         ]
+    except FileNotFoundError:  # only while `paths.looking`, before any folder was made
+        names = []
     except OSError as error:
         raise StorageError(f"the profiles can't be listed: {error.strerror}") from error
+    if not any(name.lower() == paths.DEFAULT_PROFILE for name in names):
+        names.append(paths.DEFAULT_PROFILE)
     return sorted(names, key=str.lower)
 
 

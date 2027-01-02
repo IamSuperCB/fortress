@@ -13,6 +13,7 @@ from iamsupercb.dicom.filter_options import (
     SeriesUID,
     StudyDate,
     StudyUID,
+    command_filters,
     query_from,
 )
 
@@ -68,16 +69,14 @@ def copy(
     overwrite: Overwrite = False,
 ) -> None:
     """Copy instances from one profile's archive to another's."""
-    filters = {
-        "PatientID": patient_id,
-        "PatientName": patient_name,
-        "StudyInstanceUID": study_instance_uid,
-        "SeriesInstanceUID": series_instance_uid,
-        "SOPInstanceUID": sop_instance_uid,
-        "Modality": modality,
-        "StudyDate": study_date,
-    }
-    _run(source, destination, filters, move=False, overwrite=overwrite, dry_run=dry_run)
+    _run(
+        source,
+        destination,
+        command_filters(locals()),
+        move=False,
+        overwrite=overwrite,
+        dry_run=dry_run,
+    )
 
 
 def move(
@@ -95,16 +94,15 @@ def move(
     yes: Annotated[bool, typer.Option("--yes", help="Don't ask first.")] = False,
 ) -> None:
     """Move instances from one profile's archive to another's."""
-    filters = {
-        "PatientID": patient_id,
-        "PatientName": patient_name,
-        "StudyInstanceUID": study_instance_uid,
-        "SeriesInstanceUID": series_instance_uid,
-        "SOPInstanceUID": sop_instance_uid,
-        "Modality": modality,
-        "StudyDate": study_date,
-    }
-    _run(source, destination, filters, move=True, overwrite=overwrite, dry_run=dry_run, yes=yes)
+    _run(
+        source,
+        destination,
+        command_filters(locals()),
+        move=True,
+        overwrite=overwrite,
+        dry_run=dry_run,
+        yes=yes,
+    )
 
 
 def archive_commands() -> typer.Typer:

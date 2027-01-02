@@ -232,10 +232,23 @@ def test_each_profile_has_its_own_home(app: FastAPI, bridge: StandIn) -> None:
 def test_bad_settings_name_the_document_and_no_value(app: FastAPI) -> None:
     enable()
     config.save_config("vendor_philips_hue", {"host": "a secret place"}, "default")
+    owner = signed_in(app)
+    for response in (owner.get(HOME), owner.get(f"{HOME}/philips")):
+        assert "vendor_philips_hue" in response.text and "secret place" not in response.text
+    assert owner.get(f"{HOME}/philips").status_code == 422
+
+
+def test_a_hub_whose_settings_do_not_fit_hides_no_other(app: FastAPI, bridge: StandIn) -> None:
+    set_up(bridge)
+    config.save_config("vendors", {"enabled": ["lutron", "philips"]}, "default")
+    config.save_config("vendor_lutron_caseta", {"port": 0}, "default")
     response = signed_in(app).get(HOME)
-    assert response.status_code == 422
-    assert "vendor_philips_hue" in response.json()["detail"]
-    assert "secret place" not in response.text
+    assert response.status_code == 200, response.text
+    caseta_hub, hue = response.json()["hubs"]
+    assert (hue["problem"], bool(hue["rooms"])) == (None, True)
+    assert (caseta_hub["vendor"], caseta_hub["name"]) == ("lutron", "Lutron Caséta")
+    assert caseta_hub["problem"] == "config document vendor_lutron_caseta is invalid: port"
+    assert caseta_hub["rooms"] == caseta_hub["scenes"] == []
 
 
 #: What can be asked of a profile with a Caséta hub: a room, a light and a scene by their numbers.

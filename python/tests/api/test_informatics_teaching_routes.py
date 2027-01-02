@@ -8,8 +8,9 @@ from fastapi.testclient import TestClient
 from api.informatics import INFORMATICS
 from api.sectra import PASSWORD_USER, SECTRA, browser, opened
 from api.webapp import signed_in
-from iamsupercb import profiles
-from iamsupercb.fastapi.limits import MAX_ERRORS
+from iamsupercb import paths, profiles
+from iamsupercb.fastapi.limits import MAX_BODY_KEYS, MAX_ERRORS
+from iamsupercb.informatics.teaching import CaseFields
 
 TEACHING = f"{INFORMATICS}/teaching"
 CASE = {"title": "Ring lesion", "patient_id": "P1"}
@@ -80,6 +81,19 @@ def test_a_teaching_file_is_created_filled_changed_emptied_and_deleted(client) -
     assert library(client)["files"] == []
 
 
+def test_a_case_may_name_every_field_and_a_misspelt_one_beside_them_is_said(
+    client: TestClient,
+) -> None:
+    """A case has more fields than a body with few may have keys."""
+    neuro = made(client)
+    every = {**dict.fromkeys(CaseFields.model_fields), **CASE, "tags": []}
+    assert len(every) > MAX_BODY_KEYS
+    added(client, neuro["id"], **every)
+    response = client.post(f"{TEACHING}/{neuro['id']}/cases", json={**every, "diagnsis": "x"})
+    assert response.status_code == 422
+    assert [error["loc"][-1] for error in response.json()["detail"]] == ["diagnsis"]
+
+
 def test_refusals_say_why_in_words(client: TestClient) -> None:
     neuro = made(client)
     cases = f"{TEACHING}/{neuro['id']}/cases"
@@ -110,11 +124,14 @@ def test_a_field_a_case_does_not_have_is_refused_not_dropped(client, extra: dict
     assert library(client)["files"][0]["cases"] == []
 
 
-def test_another_user_reads_everything_and_changes_nothing(client: TestClient) -> None:
+def test_another_user_reads_everything_and_changes_nothing() -> None:
+    client = browser(app="multitude")
     neuro = made(client)
     case = added(client, neuro["id"])
     other = signed_in(client.app, PASSWORD_USER)
-    assert library(other)["files"] == [{**neuro, "mine": False, "cases": [case]}]
+    assert library(other)["files"] == [
+        {**neuro, "mine": False, "deletable": False, "cases": [case]}
+    ]
     for response in (
         other.delete(f"{TEACHING}/{neuro['id']}"),
         other.post(f"{TEACHING}/{neuro['id']}/cases", json=CASE),
@@ -123,6 +140,43 @@ def test_another_user_reads_everything_and_changes_nothing(client: TestClient) -
     ):
         assert response.status_code == 403, response.text
     assert library(client)["files"] == [{**neuro, "cases": [case]}]
+
+
+@pytest.mark.parametrize("app", ["multitude", "solitude"])
+def test_the_servers_account_deletes_anothers_file_but_changes_nothing_in_it(app: str) -> None:
+    """In `solitude` every sign-in is the owner's."""
+    client = browser(app=app)
+    other = signed_in(client.app, PASSWORD_USER)
+    theirs = made(other, "Theirs")
+    assert (theirs["mine"], theirs["deletable"]) == (True, True)
+    case = added(other, theirs["id"])
+    (seen,) = library(client)["files"]
+    assert (seen["mine"], seen["deletable"]) == (False, True)
+    one = f"{TEACHING}/{theirs['id']}"
+    for response in (
+        client.post(f"{one}/cases", json=CASE),
+        client.put(f"{one}/cases/{case['id']}", json=CASE),
+        client.delete(f"{one}/cases/{case['id']}"),
+    ):
+        assert response.status_code == 403, response.text
+    assert client.delete(one).status_code == 204
+    assert library(other)["files"] == []
+
+
+def test_a_damaged_file_is_the_servers_fault_and_is_logged(client: TestClient, caplog) -> None:
+    neuro = made(client)
+    path = paths.ephemeral_dir() / "informatics" / "teaching" / f"{neuro['id']}.json"
+    path.write_text('{"name": "SECRET-ID"', encoding="utf-8")
+    assert library(client) == {"files": [], "unreadable": 1}
+    one = f"{TEACHING}/{neuro['id']}"
+    for response in (client.delete(one), client.post(f"{one}/cases", json=CASE)):
+        assert (response.status_code, response.json()) == (
+            500,
+            {"detail": "The server can't use its data."},
+        )
+    errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert len(errors) == 2 and all(f"{neuro['id']}.json is damaged" in each for each in errors)
+    assert "SECRET-ID" not in caplog.text
 
 
 def test_each_profile_keeps_its_own(client: TestClient) -> None:
@@ -168,6 +222,8 @@ def test_a_list_of_the_wrong_things_is_one_problem_not_thousands(client: TestCli
 
 
 def test_a_refusal_lists_only_so_many_problems(client: TestClient) -> None:
-    response = client.post(TEACHING, json={"name": "Neuro", **{f"k{n}": 1 for n in range(1000)}})
+    neuro = made(client)
+    # Each of 50 tags that is not text is a problem.
+    response = client.post(f"{TEACHING}/{neuro['id']}/cases", json={**CASE, "tags": [1] * 50})
     assert response.status_code == 422
     assert len(response.json()["detail"]) == MAX_ERRORS

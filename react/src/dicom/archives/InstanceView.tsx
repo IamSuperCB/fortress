@@ -8,6 +8,7 @@ import { Actions } from './Actions.tsx'
 import { DataTable, type Column } from './DataTable.tsx'
 import {
   seriesName,
+  type Fail,
   type Line,
   type SeriesDetail,
   type Table,
@@ -101,6 +102,7 @@ export function InstanceView({
   series,
   uid,
   tell,
+  fail,
   table,
 }: {
   profile: string
@@ -108,6 +110,7 @@ export function InstanceView({
   series: string
   uid: string
   tell: Tell
+  fail: Fail
   /** Of the DICOM tags. */
   table: Table
 }) {
@@ -141,6 +144,7 @@ export function InstanceView({
         {({ frames }) => (
           <>
             <Actions
+              fail={fail}
               profile={profile}
               what="instance"
               instances={1}

@@ -24,7 +24,7 @@ from iamsupercb.dicom.scp.settings import AeTitle, ScpSettings
 from iamsupercb.dicom.scp.store import make_handle_store
 from iamsupercb.dicom.sop_classes import QUERY_SOP_CLASSES
 from iamsupercb.dicom.tls import build_server_context, warn_if_exposed
-from iamsupercb.dicom.transfer_syntaxes import resolve_transfer_syntaxes
+from iamsupercb.dicom.transfer_syntaxes import resolve_transfer_syntaxes, without_deflated
 from iamsupercb.errors import CoreError
 from iamsupercb.log import get_logger
 
@@ -150,18 +150,26 @@ def route_for(settings: ScpSettings, called: str, calling: str, address: str) ->
 
 
 def _supported_contexts(syntaxes: list[str]) -> list[Any]:
-    """What a caller may ask for: echo, the queries, and storage in the syntaxes given."""
+    """What a caller may ask for: echo, the queries, and storage in the syntaxes given.
+
+    A deflated syntax is never among them: the library inflates what comes in one without a limit,
+    so a few hundred kilobytes can take gigabytes of memory.
+    """
     from pynetdicom import DEFAULT_TRANSFER_SYNTAXES, AllStoragePresentationContexts
     from pynetdicom.presentation import build_context
     from pynetdicom.sop_class import Verification
 
     ranked = {uid: rank for rank, uid in enumerate(_PREFERRED)}
-    # The library picks the first of these that the caller offers.
-    ordered = sorted(syntaxes, key=lambda uid: ranked.get(uid, len(ranked)))
-    plain = sorted(DEFAULT_TRANSFER_SYNTAXES, key=lambda uid: ranked.get(uid, len(ranked)))
+
+    def offered(uids: list[str]) -> list[str]:
+        # The library picks the first of these that the caller offers.
+        return sorted(without_deflated(uids), key=lambda uid: ranked.get(uid, len(ranked)))
+
+    ordered, plain = offered(syntaxes), offered(DEFAULT_TRANSFER_SYNTAXES)
     queries = [uid for operations in QUERY_SOP_CLASSES.values() for uid in operations.values()]
     contexts = [build_context(uid, plain) for uid in (Verification, *queries)]
-    for storage in AllStoragePresentationContexts:
+    # With no syntax left to take them in, instances are not taken at all.
+    for storage in AllStoragePresentationContexts if ordered else ():
         context = build_context(storage.abstract_syntax, ordered)
         # For C-GET the caller is the one that stores.
         context.scu_role = context.scp_role = True

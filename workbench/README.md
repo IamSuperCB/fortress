@@ -5,7 +5,7 @@ that has this repository, the folder with `fortress.code-workspace`, open.
 
 | Tab | What it does |
 | --- | --- |
-| Solitude, Multitude | Start, stop and restart the web server, open its UI and `/docs`, read its log; whether the DICOM listener's port answers; the config documents and folders |
+| Solitude, Multitude | Start, stop and restart the web server, open its UI and `/docs` (only for a server on loopback, which alone serves it), read its log; whether the DICOM listener's port answers; the config documents and folders |
 | Dev | Each project's checks, one at a time or all; terminals; dev servers and watch builds; Setup |
 | Settings | Copy the workspace's colour theme to your own settings |
 

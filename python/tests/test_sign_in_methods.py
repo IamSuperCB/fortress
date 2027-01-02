@@ -136,3 +136,38 @@ def test_the_registry(app_root) -> None:
     with pytest.raises(ConfigNotFoundError, match="no key"):
         registry.remove(first)
     assert paths.config_dir(paths.CORE).joinpath("fastapi_keys.json").exists()
+
+
+def test_wrong_passwords_are_counted_for_each_address() -> None:
+    """One who guesses shuts the door on themselves only."""
+    lockout = os_user.LoginLockout(3, 60, lambda: 0.0)
+    for _ in range(3):
+        lockout.begin("192.0.2.1")
+    with pytest.raises(os_user.LockedOut):
+        lockout.begin("192.0.2.1")
+    lockout.begin("192.0.2.2")
+
+
+def test_all_addresses_together_have_ten_times_the_limit() -> None:
+    """Guessing from many addresses is bounded too, for a while."""
+    now = [0.0]
+    lockout = os_user.LoginLockout(3, 60, lambda: now[0])
+    for number in range(10):
+        for _ in range(3):
+            lockout.begin(f"192.0.2.{number}")
+    now[0] = 59.0
+    with pytest.raises(os_user.LockedOut):
+        lockout.begin("198.51.100.1")
+    now[0] = 60.0
+    lockout.begin("198.51.100.1")
+
+
+def test_a_right_password_takes_its_address_off_both_counts() -> None:
+    """Their own mistakes count against nobody once they are in."""
+    lockout = os_user.LoginLockout(3, 60, lambda: 0.0)
+    for number in range(20):
+        lockout.begin(f"192.0.2.{number}")
+        lockout.begin(f"192.0.2.{number}")
+        lockout.succeeded(f"192.0.2.{number}")
+    for _ in range(3):
+        lockout.begin("192.0.2.1")
