@@ -118,20 +118,22 @@ does not record the names of anything.
 **Home Automation**, under Core, shows the profile picked in the sidebar:
 
 - **Home Automation** itself is an overview: the rooms of every system the profile has on, each with a switch and
-  nothing else (none where the room has no light), and a count of what is in no room. With no system on, it points at
-  the pages below.
+  nothing else (none where the room has no light), a count of what is in no room, and under **Zones** a switch for each
+  of Hue's zones. With no system on, it points at the pages below.
 - **Philips Hue rooms**, under it, has a card for each room of the bridge, with a switch, a slider where it can be
-  dimmed, its scenes and its lights, and a card for the lights in no room. With Hue off, it gives the commands that
-  set it up.
+  dimmed, its scenes and its lights, and a card for the lights in no room. Under **Zones** is a card of the same kind
+  for each zone. A light of a zone is on its room's card too, and shows the same on both. With Hue off, the page gives
+  the commands that set it up.
 - **Lutron Caséta rooms** is the same for the Caséta hub, with the scenes of the whole home above its rooms. A fan is
   a list of speeds; a shade is Open, Stop, Close and a slider.
 
 On all of them:
 
 - A slider asks the hub when it is let go, not while it is dragged.
-- Changes that could undo each other, such as a room, its lights and its scenes, are never on their way at once: they
-  go in the order asked. A scene of the whole home waits for all that was asked of its hub before it. Of what waits for
-  one thing only the latest is sent, unless something that reaches it was asked for in between.
+- Changes that could undo each other, such as a room or a zone, its lights and its scenes, are never on their way at
+  once: they go in the order asked. So do a room and a zone that share a light. A scene of the whole home waits for all
+  that was asked of its hub before it. Of what waits for one thing only the latest is sent, unless something that
+  reaches it was asked for in between.
 - **Stop** is sent at once, and a position still waiting to be sent is dropped. The server speaks to a hub one request
   at a time, so Stop can wait for the one under way.
 - What you ask is shown at once, and taken back if it is refused, with why in that room's card.

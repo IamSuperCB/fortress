@@ -5,7 +5,7 @@ import { api, messageOf } from '../api.ts'
 import { session } from '../auth.ts'
 import { useApiResource, type Resource } from '../useApiResource.ts'
 import { inTurn, merged } from './changes.ts'
-import type { Change, Hub } from './types.ts'
+import type { Change, Hub, Scene } from './types.ts'
 
 const AGAIN_MS = 5000
 
@@ -16,11 +16,12 @@ session.subscribe(() => {
   if (!session.get().tokens) send.forget()
 })
 
-export type Kind = 'rooms' | 'lights' | 'fans' | 'shades'
+export type Kind = 'rooms' | 'zones' | 'lights' | 'fans' | 'shades'
 
 /** Where each kind of thing is changed, and what its ID is called there. */
 const CHANGED = {
   rooms: ['homeRoom', 'room_id'],
+  zones: ['homeZone', 'zone_id'],
   lights: ['homeLight', 'light_id'],
   fans: ['homeFan', 'fan_id'],
   shades: ['homeShade', 'shade_id'],
@@ -62,6 +63,11 @@ function overlaid({ hub, request }: Answer, asked: Record<string, Asked>): Hub {
     other_lights: hub.other_lights.map((light) => as('lights', light)),
     other_fans: hub.other_fans.map((fan) => as('fans', fan)),
     other_shades: hub.other_shades.map((shade) => as('shades', shade)),
+    // The same lights as above, so what was asked of one shows in both places.
+    zones: hub.zones.map((zone) => ({
+      ...as('zones', zone),
+      lights: zone.lights.map((light) => as('lights', light)),
+    })),
   }
 }
 
@@ -93,16 +99,25 @@ export function useHome(profile: string, vendor: string): HomeState {
   /** The hub's name in the queue, which every profile and page shares. */
   const at = (vendor: string) => JSON.stringify([profile, vendor])
 
-  /** What a change to this reaches, as far as the hub has told: a room is its lights too. */
+  /** What a change to this reaches, as far as the hub has told: a room or a zone is its lights
+   * too. A light is in both, so what is asked of either is sent in the order asked. */
   function reached(thing: string): string[] {
-    const room = answer.data?.hub.rooms.find((each) => thing === `rooms/${each.id}`)
-    return [thing, ...(room?.lights.map((light) => `lights/${light.id}`) ?? [])]
+    const hub = answer.data?.hub
+    const group =
+      hub?.rooms.find((each) => thing === `rooms/${each.id}`) ??
+      hub?.zones.find((each) => thing === `zones/${each.id}`)
+    return [thing, ...(group?.lights.map((light) => `lights/${light.id}`) ?? [])]
   }
 
-  /** A room's scene reaches that room and its lights, and one of the whole home anything. */
+  /** A room's scene reaches that room and its lights, a zone's that zone and its own, and one of
+   * the whole home anything. */
   function reachedByScene(id: string): string[] | null {
-    const room = answer.data?.hub.rooms.find((each) => each.scenes.some((own) => own.id === id))
-    return room ? [`scenes/${id}`, ...reached(`rooms/${room.id}`)] : null
+    const hub = answer.data?.hub
+    const saved = (each: { scenes: Scene[] }) => each.scenes.some((own) => own.id === id)
+    const room = hub?.rooms.find(saved)
+    const zone = hub?.zones.find(saved)
+    const group = room ? `rooms/${room.id}` : zone && `zones/${zone.id}`
+    return group ? [`scenes/${id}`, ...reached(group)] : null
   }
 
   const said = (card: string, problem: string) =>

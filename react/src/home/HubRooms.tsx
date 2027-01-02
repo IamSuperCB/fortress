@@ -2,14 +2,14 @@ import { Notice } from '../Notice.tsx'
 import { formatRoute } from '../route.ts'
 import { FanLine, ShadeLine } from './Devices.tsx'
 import { Lamp } from './Lamp.tsx'
-import type { Fan, Hub, Light, Scene, Shade } from './types.ts'
+import type { Fan, Hub, Light, Scene, Shade, Zone } from './types.ts'
 import type { HomeState } from './useHome.ts'
 
-/** What one hub has: the scenes of the whole home, a card for each room, and one for what is in
- * none. */
+/** What one hub has: the scenes of the whole home, a card for each room, one for what is in none,
+ * and a card for each zone. */
 export function HubRooms({
   profile,
-  hub: { vendor, name, problem, rooms, scenes, ...others },
+  hub: { vendor, name, problem, rooms, zones, scenes, ...others },
   home: { problems, switchTo, stop, recall },
 }: {
   profile: string
@@ -58,6 +58,27 @@ export function HubRooms({
     )
   const refused = (card: string) =>
     problems[card] && <Notice kind="error">{problems[card]}</Notice>
+  /** The card of a room, or of a zone, which has no fans and shades of its own. */
+  const grouped = (kind: 'rooms' | 'zones', group: Zone, fans: Fan[], shades: Shade[]) => {
+    const card = `${vendor}/${group.id}`
+    return (
+      <div className="card" key={group.id}>
+        {/* It is switched by its lights: with none, there is nothing to switch. */}
+        {group.lights.length > 0 ? (
+          <Lamp
+            heading
+            lamp={group}
+            onChange={(change) => switchTo(vendor, kind, group.id, change, card)}
+          />
+        ) : (
+          <h4>{group.name}</h4>
+        )}
+        {chips(group.scenes, group.name, card)}
+        {things(group.lights, fans, shades, card)}
+        {refused(card)}
+      </div>
+    )
+  }
 
   return (
     <>
@@ -72,26 +93,7 @@ export function HubRooms({
           {refused(`${vendor}/scenes`)}
         </div>
       )}
-      {rooms.map((room) => {
-        const card = `${vendor}/${room.id}`
-        return (
-          <div className="card" key={room.id}>
-            {/* A room is switched by its lights: with none, there is nothing to switch. */}
-            {room.lights.length > 0 ? (
-              <Lamp
-                heading
-                lamp={room}
-                onChange={(change) => switchTo(vendor, 'rooms', room.id, change, card)}
-              />
-            ) : (
-              <h4>{room.name}</h4>
-            )}
-            {chips(room.scenes, room.name, card)}
-            {things(room.lights, room.fans, room.shades, card)}
-            {refused(card)}
-          </div>
-        )
-      })}
+      {rooms.map((room) => grouped('rooms', room, room.fans, room.shades))}
       {loose > 0 && (
         <div className="card">
           <h4>In no room</h4>
@@ -99,7 +101,13 @@ export function HubRooms({
           {refused(`${vendor}/others`)}
         </div>
       )}
-      {!problem && rooms.length === 0 && loose === 0 && (
+      {zones.length > 0 && (
+        <>
+          <h3>Zones</h3>
+          {zones.map((zone) => grouped('zones', zone, [], []))}
+        </>
+      )}
+      {!problem && rooms.length === 0 && zones.length === 0 && loose === 0 && (
         <p className="muted">It has no rooms or lights.</p>
       )}
     </>

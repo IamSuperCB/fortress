@@ -307,6 +307,8 @@ Added on 2027-01-01, when Home Automation got Hue's zones:
 | A hub's zones are a list of their own, beside its rooms | A room of another kind | A light is in one room and may be in several zones, so it would be counted twice among the rooms |
 | A zone places no light: one in a zone and no room is still in no room | Count it as placed | "In no room" keeps its meaning |
 | A scene name that a room and a zone share is refused until `--room` or `--zone` says which | Take the room's | The Hue app gives rooms and zones the same names, and a guess could set the wrong lights |
+| A zone's card lists every light with its own controls, as a room's does, so a light is on the page twice | The lights folded away, or only their names | The owner's choice |
+| The overview has a switch for each zone, under a heading of its own | Rooms only | The owner's choice |
 
 ## Continuity
 

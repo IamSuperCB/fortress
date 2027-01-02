@@ -9,7 +9,7 @@ export function Hue({ profile, owner }: { profile: string; owner: boolean }) {
     <section>
       <h2>Philips Hue of {profile}</h2>
       <p>
-        The bridge’s rooms and lights are under Home Automation, on{' '}
+        The bridge’s rooms, zones and lights are under Home Automation, on{' '}
         <a href={rooms}>Philips Hue rooms</a>.
       </p>
       <ConnectionStatus

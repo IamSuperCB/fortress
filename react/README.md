@@ -41,8 +41,8 @@ The development server needs its app running (`uv run solitude serve` in `python
   your typing, which goes over the case as it is now, or drop it. Typing into a case removed meanwhile is dropped,
   and the page says so.
 - **Home Automation**, of the profile picked in the sidebar, for everyone signed in: an overview of the rooms of its
-  home systems, each with a switch. **Philips Hue rooms** and **Lutron Caséta rooms** under it dim, recall scenes and
-  switch single lights; Caséta's also sets fans and moves shades. See
+  home systems, and Hue's zones, each with a switch. **Philips Hue rooms** and **Lutron Caséta rooms** under it dim,
+  recall scenes and switch single lights; Caséta's also sets fans and moves shades. See
   [In the web UI](../python/src/iamsupercb/home/README.md#in-the-web-ui).
 - What ends after you have moved on, such as a long delete or move, is told where you now are and takes you nowhere,
   whether it worked or not. What fails after you have left the Archives page is told on your next visit there.

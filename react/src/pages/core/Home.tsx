@@ -1,5 +1,6 @@
 import { Lamp } from '../../home/Lamp.tsx'
 import { SYSTEMS } from '../../home/systems.ts'
+import type { Zone } from '../../home/types.ts'
 import { useHome } from '../../home/useHome.ts'
 import { Loadable } from '../../Loadable.tsx'
 import { Notice } from '../../Notice.tsx'
@@ -40,7 +41,8 @@ export function Home({
   )
 }
 
-/** The rooms of one system, to switch their lights on and off. The rest is on its own page. */
+/** The rooms and zones of one system, to switch their lights on and off. The rest is on its own
+ * page. */
 function Summary({
   profile,
   vendor,
@@ -54,46 +56,54 @@ function Summary({
 }) {
   const home = useHome(profile, vendor)
 
+  /** A line for each room or zone, and why any of them was refused. */
+  const switches = (kind: 'rooms' | 'zones', groups: Zone[]) => (
+    <>
+      <ul className="rows">
+        {groups.map((group) => (
+          <li key={group.id}>
+            {group.lights.length > 0 ? (
+              <Lamp
+                lamp={{ ...group, brightness: null }}
+                onChange={(change) =>
+                  home.switchTo(vendor, kind, group.id, change, `${vendor}/${group.id}`)
+                }
+              />
+            ) : (
+              <div className="lamp">
+                <span>{group.name}</span>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+      {groups.map((group) => {
+        const refused = home.problems[`${vendor}/${group.id}`]
+        return (
+          refused && (
+            <Notice key={group.id} kind="error">
+              {group.name}: {refused}
+            </Notice>
+          )
+        )
+      })}
+    </>
+  )
+
   return (
     <div className="card">
       <h3>
         <a href={href}>{title}</a>
       </h3>
       <Loadable resource={home.hub}>
-        {({ problem, rooms, other_lights: lights, other_fans: fans, other_shades: shades }) => {
+        {({ problem, rooms, zones, ...loose }) => {
+          const { other_lights: lights, other_fans: fans, other_shades: shades } = loose
           const others = lights.length + fans.length + shades.length
           const thing = others === lights.length ? 'light' : 'device'
           return (
             <>
               {problem && <Notice kind="warning">{problem}</Notice>}
-              <ul className="rows">
-                {rooms.map((room) => (
-                  <li key={room.id}>
-                    {room.lights.length > 0 ? (
-                      <Lamp
-                        lamp={{ ...room, brightness: null }}
-                        onChange={(change) =>
-                          home.switchTo(vendor, 'rooms', room.id, change, `${vendor}/${room.id}`)
-                        }
-                      />
-                    ) : (
-                      <div className="lamp">
-                        <span>{room.name}</span>
-                      </div>
-                    )}
-                  </li>
-                ))}
-              </ul>
-              {rooms.map((room) => {
-                const refused = home.problems[`${vendor}/${room.id}`]
-                return (
-                  refused && (
-                    <Notice key={room.id} kind="error">
-                      {room.name}: {refused}
-                    </Notice>
-                  )
-                )
-              })}
+              {switches('rooms', rooms)}
               {others > 0 && (
                 <p className="muted">
                   <a href={href}>
@@ -101,7 +111,13 @@ function Summary({
                   </a>
                 </p>
               )}
-              {!problem && rooms.length === 0 && others === 0 && (
+              {zones.length > 0 && (
+                <>
+                  <h4>Zones</h4>
+                  {switches('zones', zones)}
+                </>
+              )}
+              {!problem && rooms.length === 0 && zones.length === 0 && others === 0 && (
                 <p className="muted">It has no rooms or lights.</p>
               )}
             </>

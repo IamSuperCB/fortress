@@ -90,6 +90,7 @@
   "casetaStatus": { "method": "GET", "path": "/api/profiles/{profile}/vendors/lutron/caseta/status" },
   "homeHub": { "method": "GET", "path": "/api/profiles/{profile}/home/{vendor}" },
   "homeRoom": { "method": "PUT", "path": "/api/profiles/{profile}/home/{vendor}/rooms/{room_id}" },
+  "homeZone": { "method": "PUT", "path": "/api/profiles/{profile}/home/{vendor}/zones/{zone_id}" },
   "homeLight": { "method": "PUT", "path": "/api/profiles/{profile}/home/{vendor}/lights/{light_id}" },
   "homeFan": { "method": "PUT", "path": "/api/profiles/{profile}/home/{vendor}/fans/{fan_id}" },
   "homeShade": { "method": "PUT", "path": "/api/profiles/{profile}/home/{vendor}/shades/{shade_id}" },

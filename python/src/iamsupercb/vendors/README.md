@@ -197,7 +197,7 @@ Over the web, under `/api/profiles/{profile}/vendors/philips/hue`, for everyone 
 nothing of the key, and `GET status` asks the bridge. Pairing and changing the settings are not offered there.
 
 In the web UI, **Vendors > Philips Hue** shows those settings and whether the bridge answers, when the profile has
-`philips` on. Its rooms and lights are under [Home Automation](../home/README.md#in-the-web-ui).
+`philips` on. Its rooms, zones and lights are under [Home Automation](../home/README.md#in-the-web-ui).
 
 The requests follow the open-source clients [aiohue](https://github.com/home-assistant-libs/aiohue) and
 [openhue-api](https://github.com/openhue/openhue-api): Signify's own API documents need a developer account.

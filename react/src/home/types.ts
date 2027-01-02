@@ -38,6 +38,13 @@ export interface Room extends Light {
   shades: Shade[]
 }
 
+/** Lights grouped across rooms, switched and dimmed as one. Each of them is in its room too, or
+ * among those in none. */
+export interface Zone extends Light {
+  lights: Light[]
+  scenes: Scene[]
+}
+
 export interface Hub {
   vendor: string
   name: string
@@ -45,14 +52,15 @@ export interface Hub {
   problem: string | null
   rooms: Room[]
   other_lights: Light[]
-  /** The scenes of the whole home. A room's own are in the room. */
+  /** The scenes of the whole home. A room's or a zone's own are in it. */
   scenes: Scene[]
   other_fans: Fan[]
   other_shades: Shade[]
+  zones: Zone[]
 }
 
-/** What to make of one thing: of a room or a light, `on`, `brightness` or both, and a brightness
- * switches on; of a fan, a speed; of a shade, a position. */
+/** What to make of one thing: of a room, a zone or a light, `on`, `brightness` or both, and a
+ * brightness switches on; of a fan, a speed; of a shade, a position. */
 export interface Change {
   on?: boolean
   brightness?: number

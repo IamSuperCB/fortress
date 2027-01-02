@@ -37,6 +37,35 @@ const house = (): Hub => ({
   scenes: [],
   other_fans: [],
   other_shades: [],
+  zones: [],
+})
+
+/** The house with zones: one across the kitchen and the desk, one of the desk alone, and one with
+ * no light. */
+const zoned = (): Hub => ({
+  ...house(),
+  zones: [
+    {
+      id: 'z1',
+      name: 'Downstairs',
+      on: true,
+      brightness: 60,
+      lights: [
+        { id: 'l1', name: 'Ceiling', on: true, brightness: 80 },
+        { id: 'l3', name: 'Desk', on: false, brightness: 40 },
+      ],
+      scenes: [{ id: 's9', name: 'Evening' }],
+    },
+    {
+      id: 'z2',
+      name: 'Nook',
+      on: false,
+      brightness: 40,
+      lights: [{ id: 'l3', name: 'Desk', on: false, brightness: 40 }],
+      scenes: [{ id: 's8', name: 'Night' }],
+    },
+    { id: 'z3', name: 'Spare', on: false, brightness: null, lights: [], scenes: [] },
+  ],
 })
 
 /** What the Caséta hub has: its scenes are the whole home's. */
@@ -63,6 +92,7 @@ const flat = (): Hub => ({
   ],
   other_fans: [],
   other_shades: [],
+  zones: [],
 })
 
 /** A Caséta home of fans and shades, in a room that has no light and in none. */
@@ -86,6 +116,7 @@ const windows = (): Hub => ({
   scenes: [],
   other_fans: [{ id: '9', name: 'Attic fan', speed: null }],
   other_shades: [{ id: '10', name: 'Skylight', position: null }],
+  zones: [],
 })
 
 /** A hub that does what it is asked, when the test lets it. */
@@ -100,16 +131,20 @@ function bridge(has = house()) {
     const hub = state.house
     const things = [
       ...hub.rooms,
+      ...hub.zones,
       ...hub.other_lights,
       ...hub.other_fans,
       ...hub.other_shades,
       ...hub.rooms.flatMap((each) => [...each.lights, ...each.fans, ...each.shades]),
+      ...hub.zones.flatMap((each) => each.lights),
     ]
-    const thing = things.find((each) => each.id === id)
-    // A shade that is stopped is found where it got to.
-    if (action === 'stop' && thing) Object.assign(thing, { position: 52 })
-    else if (kind !== 'scenes' && thing) {
-      Object.assign(thing, body, body?.brightness !== undefined && { on: true })
+    // A light in a zone is told of twice, and is one light.
+    for (const thing of things.filter((each) => each.id === id)) {
+      // A shade that is stopped is found where it got to.
+      if (action === 'stop') Object.assign(thing, { position: 52 })
+      else if (kind !== 'scenes') {
+        Object.assign(thing, body, body?.brightness !== undefined && { on: true })
+      }
     }
     return new Response(null, { status: 204 })
   }
@@ -750,4 +785,125 @@ test('a slider let go shows what the hub said meanwhile, unless it was moved', a
   field.dispatchEvent(new window.Event('change', { bubbles: true }))
   await page.until(() => page.changes().length === 1)
   assert.deepEqual(page.changes()[0]!.body, { brightness: 66 })
+})
+
+/** The card with a heading, and what is in it. */
+function card(page: Page, title: string) {
+  const found = page
+    .all<HTMLElement>('main .card')
+    .find((each) => each.querySelector('h4')?.textContent === title)!
+  const one = <T extends Element>(selector: string) => found.querySelector<T>(selector)!
+  return {
+    lamp: (name: string) => one<HTMLButtonElement>(`[role=switch][aria-label="${name}"]`),
+    slider: (name: string) => one<HTMLInputElement>(`input[aria-label="Brightness of ${name}"]`),
+    isOn: (name: string) =>
+      one(`[role=switch][aria-label="${name}"]`).getAttribute('aria-checked') === 'true',
+    switches: () =>
+      [...found.querySelectorAll('[role=switch]')].map((each) => each.getAttribute('aria-label')),
+    scenes: () =>
+      [...found.querySelectorAll('[role=group] button')].map((each) => each.textContent),
+  }
+}
+
+const told = (page: Page) => page.changes().map((each) => [each.path.slice(HUE.length), each.body])
+
+test('zones are shown after the rooms, each with its scenes and lights', async (context) => {
+  const { page } = await at(context, bridge(zoned()))
+  assert.deepEqual(page.texts('main h3'), ['Philips Hue', 'Zones'])
+  assert.deepEqual(page.texts('main h4'), ['Kitchen', 'In no room', 'Downstairs', 'Nook', 'Spare'])
+  assert.deepEqual(card(page, 'Downstairs').switches(), ['Downstairs', 'Ceiling', 'Desk'])
+  assert.deepEqual(card(page, 'Downstairs').scenes(), ['Evening'])
+  assert.equal(card(page, 'Downstairs').slider('Downstairs').value, '60')
+  // With no light there is nothing to switch.
+  assert.deepEqual(card(page, 'Spare').switches(), [])
+  assert.deepEqual(page.alerts(), [])
+})
+
+test('a zone, its light and its scene each ask for just that', async (context) => {
+  const { page, asked } = await at(context, bridge(zoned()))
+  card(page, 'Downstairs').lamp('Downstairs').click()
+  await page.until(() => page.changes().length === 1 && asked() === 2)
+  assert.deepEqual(page.changes()[0], {
+    method: 'PUT',
+    path: `${HUE}/zones/z1`,
+    query: '',
+    body: { on: false },
+  })
+
+  // A light switched on its zone's card shows so wherever it is.
+  card(page, 'Downstairs').lamp('Ceiling').click()
+  await page.until(() => page.changes().length === 2 && asked() === 3)
+  assert.deepEqual(told(page)[1], ['/lights/l1', { on: false }])
+  await page.until(() => !card(page, 'Kitchen').isOn('Ceiling'))
+  assert.ok(!card(page, 'Downstairs').isOn('Ceiling'))
+
+  await page.press('Evening')
+  await page.until(() => page.changes().length === 3)
+  assert.equal(page.changes()[2]!.path, `${HUE}/scenes/s9/recall`)
+})
+
+test('a light asked of on one card shows so on the other before the hub says', async (context) => {
+  const { page, made } = await at(context, bridge(zoned()))
+  made.hold()
+  card(page, 'Kitchen').lamp('Ceiling').click()
+  await page.until(() => !card(page, 'Downstairs').isOn('Ceiling'))
+  assert.ok(!card(page, 'Kitchen').isOn('Ceiling'))
+  made.release()
+})
+
+test('a zone and a room with a light of both are switched in the order asked', async (context) => {
+  const { page, made } = await at(context, bridge(zoned()))
+  made.hold()
+  card(page, 'Kitchen').lamp('Kitchen').click()
+  await page.pause()
+  // The Nook has no light of the kitchen's, and does not wait. Downstairs has one of each.
+  card(page, 'Nook').lamp('Nook').click()
+  card(page, 'Downstairs').lamp('Downstairs').click()
+  await page.pause()
+  assert.deepEqual(told(page), [
+    ['/rooms/r1', { on: false }],
+    ['/zones/z2', { on: true }],
+  ])
+  made.release()
+  await page.until(() => page.changes().length === 3)
+  assert.deepEqual(told(page)[2], ['/zones/z1', { on: false }])
+})
+
+test('a zone’s scene waits for what was asked of its own lights alone', async (context) => {
+  const { page, made } = await at(context, bridge(zoned()))
+  made.hold()
+  card(page, 'Kitchen').lamp('Ceiling').click()
+  await page.pause()
+  // The Nook has the desk alone: its scene goes at once. Downstairs has the ceiling light.
+  await page.press('Night')
+  await page.press('Evening')
+  await page.pause()
+  assert.deepEqual(
+    page.changes().map((each) => each.path.slice(HUE.length)),
+    ['/lights/l1', '/scenes/s8/recall'],
+  )
+  made.release()
+  await page.until(() => page.changes().length === 3)
+  assert.equal(page.changes()[2]!.path, `${HUE}/scenes/s9/recall`)
+})
+
+test('the overview has a switch for each zone, under a heading of its own', async (context) => {
+  const { page, made } = await at(context, bridge(zoned()), OVERVIEW)
+  assert.deepEqual(page.texts('main h4'), ['Zones'])
+  assert.deepEqual(page.texts('main li'), [
+    'KitchenOn',
+    'DownstairsOn',
+    'NookOff',
+    'Spare',
+  ])
+  assert.equal(page.all('main input, main [role=group]').length, 0)
+
+  lamp(page, 'Downstairs').click()
+  await page.until(() => page.changes().length === 1)
+  assert.deepEqual(told(page), [['/zones/z1', { on: false }]])
+
+  made.state.refusal = 'the Hue bridge can’t be reached'
+  lamp(page, 'Nook').click()
+  await page.until(() => page.alerts().length === 1)
+  assert.deepEqual(page.alerts(), ['Nook: the Hue bridge can’t be reached'])
 })
